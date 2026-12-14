@@ -1,0 +1,37 @@
+# Secrets: never commit credentials
+.env
+.env.*
+!.env.example
+*.pem
+credentials
+credentials.*
+
+# Claude's durable working state (local only)
+.scratch/
+
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+.coverage
+coverage.xml
+htmlcov/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv
+
+# Runtime artefacts
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+logs/
+reports/
