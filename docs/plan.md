@@ -118,20 +118,23 @@ different subagent (gate G2) before it is committed.
 | WP | Commit message | Contents | Depends on |
 |---|---|---|---|
 | WP0 | `chore: scaffold workspace, plan and architecture` | pyproject, workspace members, tooling config, docs, CLAUDE.md, README skeleton | - |
-| WP1 | `feat(core): central errors, custom types and YAML config loading` | `errors/`, `types/`, `config/` | WP0 |
-| WP2 | `feat(testing): fake Bedrock server speaking the Messages wire protocol` | `testing/` | WP0 |
-| WP3 | `feat(models): Bedrock model client with prompt caching and usage` | `models/` | WP1, WP2 |
+| WP1 | `feat(core): central errors, custom types and YAML config loading` | `errors/` (incl. `recoverable_by_model`), `types/` (incl. `enumerations.py`), `config/` (incl. `FrozenMapping`, `updated_settings`) | WP0 |
+| WP2 | `feat(testing): fake Bedrock server speaking the Messages wire protocol` | `testing/` (incl. protocol validation) | WP0 |
+| WP3 | `feat(models): Bedrock model client with prompt caching and usage` | `models/` (incl. own retries and the run budget ledger) | WP1, WP2 (+ WP6's shared files, see below) |
 | WP4 | `feat(prompts): Jinja prompt library, git-backed versioning and skills` | `prompts/`, `prompt_templates/`, `skills/`, `.githooks/` | WP1 |
 | WP5 | `feat(tools): tool registry, injection, self-healing execution and tool library` | `tools/`, `tool_library/` | WP1 |
 | WP6 | `feat(runtime): observability, run context cascade and checkpointers` | `observability/`, `runtime/`, `checkpointing/` | WP1 |
-| WP7 | `feat(agents): structured output and ReAct / gated ReAct agents` | `structured_output/`, `agents/` (react core and gate) | WP3–WP6 |
-| WP8 | `feat(agents): supervisor agent, delegation and composition root` | `agents/` (supervisor, factory), `composition/` | WP7 |
-| WP9 | `feat(graphs): example three-stage sales-analysis workflow and CLI` | `graphs/` | WP8 |
+| WP7 | `feat(agents): structured output and ReAct / gated ReAct agents` | `structured_output/`, `agents/` (all agent settings, state, nodes, react core and gate) | WP3–WP6 |
+| WP8 | `feat(agents): supervisor agent, delegation and composition root` | `agents/` (supervisor, delegation, factory), `composition/` (incl. `validate_agent_tree`) | WP7 |
+| WP9 | `feat(graphs): example three-stage sales-analysis workflow and CLI` | `graphs/` (incl. `simulation.py` and the `demo` command) | WP8 |
 | WP10 | `feat(evals): configurable AI-as-a-judge eval CLI` | `evals/` | WP8 (WP9 for its packaged suite) |
 | WP11 | `docs: READMEs throughout, architecture tests and validation evidence` | READMEs, `tests/architecture/`, tracker | all |
 
 Packages that touch separate files run in parallel: WP1 with WP2; WP3, WP4, WP5 and WP6
-together; WP9 with WP10.
+together; WP9 with WP10. WP3 and WP5 import `EventScope` (`observability/event_scope.py`),
+and WP3 imports `RunBudgetSettings` (`runtime/run_budget_settings.py`) and `ModelPrice`
+(`observability/trace_settings.py`), all owned by WP6. The orchestrator creates these
+small files from `contracts/runtime.md` before spawning the wave, and WP6 owns them after.
 
 ## 5. Validation gates
 
@@ -176,8 +179,10 @@ regularly**. Their job is to break things, not to approve them.
 
 | WP | Status | Commit | Notes |
 |---|---|---|---|
-| WP0 | in progress | | |
-| WP1–WP11 | todo | | |
+| WP0 | done | e99e8cc | scaffold, plan, architecture, contracts |
+| WP1 | implemented; G0 delta in progress; G2 review pending | | delta: `recoverable_by_model`, two model errors, `ImmutableMapping`/`FrozenMapping`, `updated_settings`, `types/enumerations.py`, `InvocationIdentifier` + `new_invocation_identifier` |
+| WP2 | implemented; G0 delta in progress; G2 review pending | | delta: protocol validation (`messages_protocol_validation.py` + 3 helper modules), `validate_protocol=True` |
+| WP3–WP11 | todo | | contracts updated for G0 (2026-12-14) |
 
 ## 8. Decision log (append-only)
 
@@ -189,3 +194,19 @@ regularly**. Their job is to break things, not to approve them.
 | 2026-12-14 | Gate G0 (adversarial design review) added; G2 reviewers are adversarial, plus one cross-package review per wave | User instruction: maximum rigour, regular adversarial self-review |
 | 2026-12-14 | `anthropic[bedrock]` extra required | SigV4 signing needs botocore (research Q1) |
 | 2026-12-14 | Our own one-shot refusal fallback instead of `BetaRefusalFallbackMiddleware` | The SDK middleware only wraps `client.beta.messages`; our client uses `client.messages` |
+| 2026-12-14 | G0 resolutions applied to all contracts (`.scratch/g0-resolutions.md`); the rows below summarise them | G0 adversarial design review: 2 blockers, 11 major, 16 minor |
+| 2026-12-14 | History integrity: `task_text` lives in `AgentState`; `prepare_turn` closes an aborted turn's unanswered `tool_use`s; `emit_output` is accepted only when called alone (no held-back result blocks); empty responses are never appended; `StructuredCompletion` answers every `tool_use` id (R-F01–F03, F05, F06, F25) | A raising node left the thread permanently invalid; input-only keys never reach nodes; an emit beside other calls skipped their results |
+| 2026-12-14 | The fake server validates the Messages protocol by default and answers 400 like the API (R-F04) | Without it, history bugs passed every test |
+| 2026-12-14 | `HarnessError.recoverable_by_model` decides between an error tool result and propagation, in the executor and in delegations; errors are never classified by code prefix (R-F08) | Prefix checks missed `agent.configuration_invalid` and turned expired credentials into retry loops |
+| 2026-12-14 | Run budget (`RunBudgetSettings`, default 200 model calls per run) enforced in `BedrockModelClient` through a `RunBudgetLedger`; `ModelBudgetExceededError` (R-F09) | Per-agent caps multiply across supervisors, gates and fallbacks; the user requires a session budget in the one wrapper |
+| 2026-12-14 | SDK clients use `max_retries=0`; `BedrockModelClient` retries 429/5xx/connection errors itself and emits `ModelCallRetried` (R-F27) | Retries are a required metric and were invisible |
+| 2026-12-14 | Every event carries `EventScope{thread_id, run_identifier, agent_path}`; metrics are always on and aggregated per run and agent path; `AgentResult.usage` is cumulative (amended in the next row: per invocation), `own_usage` is the loop's; prompt versions reach logs via `AgentRunStarted` and model-call events (the prompt-rendering event is dropped) (R-F10) | Concurrent runs and nested usage could not be attributed |
+| 2026-12-14 | R-F10 amendment: usage is attributed per **invocation**, not per agent path. `InvocationIdentifier` (WP1); `EventScope.invocation_path` parallel to `agent_path`; `AgentRunner` mints one per agent run; the gate runs inside its agent's invocation; `MetricsRegistry.usage_for(run_identifier, invocation_path_prefix)`; `AgentResult.usage` is exact per invocation (failed recoverable subagent invocations included). Limit: metrics are in-process, so after a resume `usage` covers only post-resume calls | Per-agent-path attribution double-counted an agent invoked twice in one run |
+| 2026-12-14 | `config.FrozenMapping` for every mapping field; `config.updated_settings` replaces `model_copy(update=...)` (banned); validators raise `ValueError` only; mutable defaults use `default_factory` (R-F11, F14) | `MappingProxyType` broke dumps and deepcopy; `model_copy(update=)` skips validation; a `HarnessError` in a validator loses field paths |
+| 2026-12-14 | Tools: per-tool `ToolExecutionPolicy` (delegations have no timeout and no truncation); modules export `TOOL_SPECIFICATIONS`; tool configs go through `validate_settings`; `composition.validate_agent_tree` validates a whole tree eagerly, including the streaming/endpoint check (R-F07, F14, F23, F24) | Long subagents were cancelled and their JSON cut; late, context-free config errors |
+| 2026-12-14 | Refusal fallback stays per call in the client (usage of both calls counted); the agent pins the fallback model for the rest of the turn (R-F22) | The primary model would likely refuse again on the next call |
+| 2026-12-14 | Override targets: an agent name or `<agent>.gate`; `AgentRuntimeOverrides.trace_verbosity` removed (R-F20) | The verifier could not be targeted; the field had no consumer |
+| 2026-12-14 | All agent settings in WP7 (`agent_settings.py`, `agent_settings_union.py`), `kind` required; agent classes are not generic (`AgentResult.output_as`); `define_tool` overloads; `ArgumentsT` bound `BaseModel`; unique names across a workflow; delegation tool names capped at 64 (R-F15, F16, F26, F28) | Import cycle, union tag errors and `mypy --strict` failures |
+| 2026-12-14 | Graphs: database path via `${env:HARNESS_SALES_DATABASE:-...}`; `harness_graphs.simulation` shipped with a `demo` command; eval targets are async context managers opened once per suite and report prompt labels and usage (R-F12, F13) | Tool-list overrides were infeasible; eval isolation and score-versus-prompt tracking |
+| 2026-12-14 | `types/enumerations.py` (WP1) is the only home of `EffortLevel` and `TraceVerbosity`; `langchain-core` declared and upper bounds pinned (R-F17, F18) | Duplicate definitions; reliance on verified LangGraph internals |
+| 2026-12-14 | Automatic context management deferred: v1 documents it as a known limit and raises `ModelContextWindowExceededError` with an actionable hint (F21) | Out of scope for v1 |

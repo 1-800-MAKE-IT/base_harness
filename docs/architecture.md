@@ -9,7 +9,7 @@ flows, cross-cutting concerns and coding rules. The exact per-module contracts a
 ## 1. Layers and import rules
 
 The library (`src/base_harness/`) has a flat set of subpackages. Each one is a folder of
-small single-purpose files. A package may import only from packages in lower layers.
+small single-purpose files.
 
 ```
 layer 0  errors   types
@@ -20,20 +20,26 @@ layer 4  skills   structured_output
 layer 5  agents
 layer 6  composition                     (the library's reusable composition root)
 ------------------------------------------------------------------------------------
-side     testing   (fake Bedrock server; imports errors/types only; never imported by
-                    any other library package)
-outside  graphs/ (harness_graphs)  -> may import base_harness (incl. testing in tests)
+side     testing   (fake Bedrock server; standard library only; never imported by any
+                    other library package)
+outside  graphs/ (harness_graphs)  -> may import base_harness (testing only in
+                                      simulation.py and tests)
          evals/  (harness_evals)   -> may import base_harness; NOTHING imports it
 ```
 
 Rules, enforced by `tests/architecture/test_import_boundaries.py`:
-- No module imports from a higher layer. Same-layer imports are allowed only where the
-  contract says so: `skills` → `tools` and `structured_output` → `tools`/`models` are
-  layer 4 → layer 3, so they are legal.
+- A package may import any package in a **lower** layer (for example `skills` → `tools`,
+  `structured_output` → `models`, `models` → `runtime`).
+- Same-layer imports are allowed only for these three:
+  - `types` → `errors` (layer 0);
+  - `runtime` → `observability` (layer 2, `EventScope` only);
+  - `tool_library` → `tools` (layer 3).
 - `base_harness` never imports `harness_graphs`, `harness_evals` or `base_harness.testing`.
 - `harness_graphs` never imports `harness_evals`.
-- The library depends only on `anthropic`, `langgraph`, `langgraph-checkpoint-sqlite`,
-  `pydantic`, `jinja2` and `pyyaml`.
+- The library depends only on `anthropic[bedrock]` (`<3`), `langgraph` (`<2`),
+  `langchain-core` (`<2`, for the `RunnableConfig` type), `langgraph-checkpoint-sqlite`
+  (`<4`), `pydantic` (`<3`), `jinja2` and `pyyaml`. The upper bounds exist because the
+  design relies on verified internals (subgraph namespaces and resume behaviour).
 
 ## 2. Repository layout
 
@@ -48,25 +54,25 @@ base_harness/                         repo root = uv workspace root = the librar
 │   └── contracts/<package>.md        per-module contracts (the source of truth for APIs)
 ├── .githooks/                        pre-commit + prepare-commit-msg (prompt versioning)
 ├── src/base_harness/
-│   ├── errors/                       central error catalogue
-│   ├── types/                        NewType ids, token usage, message helpers, results
-│   ├── config/                       YAML loading, env interpolation, frozen settings base
-│   ├── observability/                events, LangChain-style trace sink, metrics, JSONL, logging
-│   ├── runtime/                      RunSettings, RunContext, RunnableConfig derivation
+│   ├── errors/                       central error catalogue (codes, recoverable_by_model)
+│   ├── types/                        NewType ids, enumerations, token usage, message helpers
+│   ├── config/                       YAML loading, env interpolation, FrozenMapping, settings base
+│   ├── observability/                event scope, events, trace sink, per-run metrics, JSONL, logging
+│   ├── runtime/                      RunSettings, run budget settings, RunContext, RunnableConfig derivation
 │   ├── checkpointing/                checkpointer settings + async factory
-│   ├── models/                       Bedrock model client, request building, caching, usage
+│   ├── models/                       Bedrock model client, caching, usage, retries, run budget ledger
 │   ├── prompts/                      Jinja prompt library, fingerprints, version manifest, git hooks
 │   ├── prompt_templates/             the library's default Jinja templates (+ prompt_versions.json)
 │   ├── tools/                        tool specs, registry, binding (config injection), execution
 │   ├── tool_library/                 built-in pure tools (calculator, sqlite, files, time)
 │   ├── skills/                       SKILL.md catalogue, skills index, load_skill tool
 │   ├── structured_output/            emit_output tool, validation feedback, structured completion
-│   ├── agents/                       ReactAgent, GatedReactAgent, SupervisorAgent + graph nodes
-│   ├── composition/                  HarnessSettings + HarnessRuntime (reusable wiring)
-│   └── testing/                      fake Bedrock server, simulated model policies, journal
+│   ├── agents/                       settings, ReactAgent, GatedReactAgent, SupervisorAgent + graph nodes
+│   ├── composition/                  HarnessRuntimeSettings, HarnessRuntime, validate_agent_tree
+│   └── testing/                      fake Bedrock server, protocol validation, simulated policies, journal
 ├── tests/                            library tests: unit/, integration/, architecture/
-├── graphs/                           workspace member: example workflow + Click CLI
-│   ├── src/harness_graphs/           workflow code, configs/, prompts/, skills/, data/
+├── graphs/                           workspace member: example workflow, simulation + Click CLI
+│   ├── src/harness_graphs/           workflow code, simulation.py, configs/, prompts/, skills/, data/
 │   └── tests/
 └── evals/                            workspace member: AI-as-a-judge eval CLI
     ├── src/harness_evals/            runner, judges, checks, datasets, suites/, prompts/
@@ -79,102 +85,123 @@ One graph builder (`agents/react_graph_builder.py`) produces both variants. The 
 variant adds `gate` and its routes.
 
 ```
-START → prepare_turn → call_model ─┬─(tool calls)──────────→ execute_tools ─┐
-             ▲                     └─(no tool calls)─→ remind_to_emit ──┐    │
-             │                                                          │    │
-             └──────────────────────── call_model ◄─────────────────────┘    │
-                                                                             ▼
-        route_after_tools: no valid candidate output ──────────────────→ call_model
-                           candidate output + gate enabled + gate not yet run → gate
-                           candidate output otherwise ─────────────────→ finalize → END
-        gate: approved → finalize → END ; rejected → call_model (feedback appended)
+START         → prepare_turn → call_model
+call_model    → execute_tools  when the response had tool calls
+              → remind         otherwise (no tool call, or an empty response)
+remind        → call_model
+execute_tools → call_model     no candidate output
+              → gate           candidate, gate enabled, gate not yet run this turn
+              → finalize       candidate otherwise
+gate          → finalize       approved
+              → call_model     rejected (feedback appended)
+finalize      → END
 ```
 
-- **prepare_turn** appends the new task as a user message and resets the per-turn
-  counters. The conversation history persists across turns when a checkpointer is set.
-- **call_model** builds a `ModelRequest` from three parts:
-  - the frozen system prompt (the rendered Jinja template plus the skills index);
-  - the full message history;
-  - the bound tool definitions, sorted by name, with `emit_output` last.
-
-  It calls `ModelClient.complete`, then appends the assistant message unchanged,
-  thinking blocks included. It raises `AgentIterationLimitError` past `max_model_calls`.
-- **execute_tools** handles every `tool_use` block of the last assistant message.
-  - It returns **one** user message holding all the `tool_result` blocks, in call order.
-  - Invalid arguments, unknown tools and tool exceptions become `is_error` results with
-    readable feedback (self-healing). Too many consecutive failures raise
+- **prepare_turn** first closes any open tail. A turn that raised can leave the stored
+  history ending in an assistant `tool_use` with no result (LangGraph discards a failing
+  node's writes). In that case it appends **one** user message holding an `is_error`
+  `tool_result` for each unanswered id, followed by the new task text. Otherwise it
+  appends the task as a plain user message. It then resets the per-turn state. The
+  history persists across turns when a checkpointer is set, and always stays a valid
+  conversation.
+- **call_model** builds a `ModelRequest` from the frozen system prompt (the rendered
+  Jinja template plus the skills index), the full message history, and the bound tool
+  definitions sorted by name with `emit_output` last. The request carries the run's
+  `EventScope` and budget. It appends the assistant message unchanged (thinking blocks
+  included), **except an empty one**, which is never appended. It raises
+  `AgentIterationLimitError` past `max_model_calls`. When a refusal fallback served the
+  response, the fallback model is pinned for the rest of the turn.
+- **execute_tools** handles the `tool_use` blocks of the last assistant message.
+  - It appends **one** user message holding all the `tool_result` blocks, in call order.
+  - Invalid arguments, unknown tools and recoverable tool errors become `is_error`
+    results with readable feedback (self-healing). Too many consecutive failures raise
     `ToolFailureLimitExceededError`.
-  - The `emit_output` call is validated against the output Pydantic model.
-    - Valid: the output becomes the turn's *candidate output*. Its `tool_result` is
-      deferred to `gate` or `finalize`, so the history stays valid.
-    - Invalid: the `tool_result` carries the validation feedback. Too many invalid
+  - `emit_output` is accepted **only when it is the sole `tool_use`** in the message, so
+    the model has always read every tool result before it answers.
+    - Valid: the output becomes the turn's *candidate output* and nothing is appended;
+      `gate` or `finalize` answers that one `tool_use`.
+    - Invalid: an error `tool_result` carries the validation feedback. Too many invalid
       attempts raise `StructuredOutputAttemptsExhaustedError`.
-- **remind_to_emit** runs when the model ends its turn without calling any tool. It
-  appends a user reminder to call `emit_output`. Repeated misses count as structured
-  output failures.
+    - Alongside other calls: the other calls run, and the emit gets an error result
+      asking to call it alone after reading the results (not an invalid attempt).
+- **remind** runs when the model ends its turn without calling any tool (or returned
+  nothing). It appends a user reminder to call `emit_output`. Repeated misses raise
+  `StructuredOutputAttemptsExhaustedError`.
 - **gate** (gated variant only) runs once per turn and never again in that turn.
   - It renders the transcript and the candidate output into the verifier prompt.
-  - It calls `StructuredCompletion` (a separate model call with its own settings) to get a
-    `GateVerdict{approved, feedback}`.
-  - Rejected: it appends the deferred `emit_output` `tool_result` carrying the feedback,
-    clears the candidate, and routes back to `call_model`.
+  - It calls `StructuredCompletion` (a separate model loop with its own settings and the
+    `"<agent>.gate"` override target) to get a `GateVerdict{approved, feedback}`.
+  - Rejected: it appends the emit's `tool_result` carrying the feedback, clears the
+    candidate, and routes back to `call_model`.
   - Approved: it routes to `finalize`.
   - Because `gate_run_count` is then 1, the next valid candidate goes straight to
     `finalize`.
-- **finalize** appends the deferred `emit_output` `tool_result` ("output accepted"), so
-  the stored history is always a valid conversation for the next turn. It also stores
-  the validated output as a JSON dict.
+- **finalize** appends the emit's `tool_result` ("Output accepted."), so the stored
+  history ends validly, and stores the validated output as a JSON dict.
 
-`AgentResult[OutputModel]` is returned. It holds:
-- the validated Pydantic output;
-- the thread id;
-- token usage;
-- the model and tool call counts;
-- the gate verdict;
-- the prompt version labels.
+`AgentResult[BaseModel]` is returned. It holds the validated Pydantic output (read with
+`output_as`), the thread, run and invocation ids, the token usage of this invocation (own loop,
+gate and every subagent invocation beneath it) and the own usage, the model and tool call counts, the gate verdict, and the
+prompt version labels.
 
 ## 4. Supervisor and subagents
 
 A `SupervisorAgent` is the same ReAct loop. Its toolset contains one **delegation tool**
 per injected subagent, for example `delegate_to_fact_checker(task, context)`.
 
-- A delegation tool calls `subagent.run(task, runnable_config=child_config)`. The child
-  config comes from `runtime.derive_child_runnable_config`, with the same `thread_id`
-  and the agent path extended by the subagent's name.
+- A delegation tool calls `subagent.run(task, runnable_config=context.runnable_config)`.
+  The subagent's `AgentRunner` derives the child config with
+  `runtime.derive_child_runnable_config`: the same `thread_id`, the agent path extended
+  by the subagent's name.
 - The subagent runs its own compiled graph with **its own state schema and its own
   message list**. The supervisor's messages never enter the subagent's state, and the
-  reverse is also true. Only the task text goes in, and only the validated output JSON
-  comes back as the tool result.
-- Subagent failures that are `HarnessError`s become error tool results, so the
-  supervisor can recover. Configuration errors propagate.
-- Delegation calls made in the same assistant message run sequentially (decision D3a in
-  `contracts/agents.md`). Ordinary tools run concurrently.
+  reverse is also true. Only the task goes in, and only the validated output JSON comes
+  back as the tool result.
+- Delegation tools have no timeout and no output truncation (their own caps and the run
+  budget bound them, and their JSON must arrive whole).
+- A subagent failure becomes an error tool result only when its `HarnessError` has
+  `recoverable_by_model` (for example its iteration limit or a refusal), so the
+  supervisor can retry or re-plan. Every other error propagates: authentication, budget,
+  configuration and any non-`HarnessError` bug.
+- Delegation calls made in the same assistant message run sequentially, after the
+  ordinary tools, which run concurrently (`contracts/tools.md`, `ToolExecutor.execute`).
+- Subagents are compiled with `checkpointer=None` and inherit the parent's saver. They
+  start fresh on each new delegation. On a parent resume, an interrupted child resumes
+  its pending checkpoint and a completed child returns its cached result without
+  re-running.
 
 ## 5. Configuration and the RunnableConfig cascade
 
 **Every config is validated by a Pydantic model and loaded through the shared loader
 functions in `base_harness.config`.**
-- These are `load_settings`, `load_packaged_settings`, `parse_settings_text` and
-  `validate_settings_sequence`.
+- These are `load_settings`, `load_packaged_settings`, `parse_settings_text`,
+  `validate_settings` and `validate_settings_sequence`.
 - This covers deployment YAML, packaged YAML, prompt and skill frontmatter, eval suites
   and eval datasets.
 - Only `config/yaml_loading.py` imports `yaml`, and an architecture test enforces it.
+- A changed copy of a settings object comes only from `config.updated_settings(model,
+  changes)`, which re-validates.
 
 Configuration comes from three layers. A higher layer overrides a lower one, and the
 result is a new frozen object each time:
 
 1. **Packaged defaults.** Pydantic field defaults, plus YAML that ships with a package
    (for example `harness_graphs/configs/*.yaml`).
-2. **Deployment YAML**, loaded with `config.load_settings(path, SettingsType, overrides)`.
-   It supports `${env:NAME}` and `${env:NAME:-default}` interpolation and deep-merges
-   override mappings.
+2. **Deployment YAML**, loaded with `config.load_settings(path, SettingsType, overrides=...,
+   environment=...)`. It supports `${env:NAME}` and `${env:NAME:-default}` interpolation
+   and deep-merges override mappings.
 3. **Run-scoped overrides**, set in a `RunSettings` built by the caller (for example
    from CLI flags). `runtime.build_root_runnable_config` places it in
    `config["configurable"]["base_harness_run_settings"]`.
-   - Each agent reads the `RunContext` from its `RunnableConfig` on every model call. It
-     applies `RunSettings.agent_overrides[agent_name]` with
-     `runtime.apply_agent_overrides(settings, overrides)`.
+   - The keys of `RunSettings.agent_overrides` are **override targets**: an agent name,
+     or `"<agent name>.gate"` for that agent's gate verifier.
+   - Each agent reads the `RunContext` from its `RunnableConfig` on every model call and
+     applies `run_settings.overrides_for(target)` with `runtime.apply_agent_overrides`.
    - Because subagents receive derived child configs, the overrides cascade to any depth.
+   - `RunSettings.budget` is a `RunBudgetSettings{max_model_calls, max_input_tokens,
+     max_output_tokens, max_estimated_cost}` for the whole run.
+     `HarnessRuntime.build_run_settings` fills it with
+     `HarnessRuntimeSettings.default_run_budget` (200 model calls) when it is `None`.
 
 Invariants, enforced by tests:
 - `thread_id` is identical for every agent in a run, at any depth.
@@ -192,7 +219,7 @@ Invariants, enforced by tests:
   - `PromptLibrary` searches a list of directories in order: the application's prompts
     first, then the library defaults in `base_harness/prompt_templates/`.
   - Rendering uses `StrictUndefined`, and the variables must match the declared `inputs`
-    exactly.
+    exactly (plus explicitly optional variables).
 - **Versioning.**
   - Each prompts directory has a `prompt_versions.json` manifest mapping
     `name → {version, fingerprint}`. The fingerprint is the sha256 of the template plus
@@ -200,17 +227,20 @@ Invariants, enforced by tests:
   - `.githooks/pre-commit` runs `base-harness-prompts pre-commit`. It recomputes the
     fingerprints from the **git index**, bumps the versions that changed, and stages the
     manifests.
-  - `.githooks/prepare-commit-msg` adds a `Prompt-Version: <name> v<N> (<fingerprint12>)`
-    trailer for each version changed in the commit, so `git log` shows which prompt
-    versions each commit introduced.
+  - `.githooks/prepare-commit-msg` adds a
+    `Prompt-Version: <dir>/<name> v<N> (<fingerprint12>)` trailer for each version
+    changed in the commit, so `git log` shows which prompt versions each commit
+    introduced.
   - At runtime `RenderedPrompt.version_label` is `name@v3#abcdef123456`, with a `+dirty`
-    suffix if the file differs from the manifest. Every model-call event, the trace log
-    and `AgentResult.prompt_versions` carry these labels.
+    suffix if the file differs from the manifest. The labels reach the logs through
+    `AgentRunStarted` (shown in the trace at summary verbosity), `ModelCallStarted` and
+    `ModelCallCompleted`, and are returned in `AgentResult.prompt_version_labels` and in
+    eval reports.
 - **Skills.**
   - A skill is `<skills_dir>/<skill-name>/SKILL.md`: YAML frontmatter (`name`,
     `description`) plus a Markdown body.
-  - An agent's `SkillSettings` selects skills. The system prompt then lists each skill's
-    name and description (the frozen skills index), and the agent gets a bound
+  - An agent's `skills` setting selects skills. The system prompt then lists each
+    skill's name and description (the frozen skills index), and the agent gets a bound
     `load_skill(skill_name)` tool that returns the body. This is progressive disclosure,
     as in Claude Code.
 
@@ -218,23 +248,44 @@ Invariants, enforced by tests:
 
 **Errors.**
 - Every error raised by the library is a `HarnessError` with an `error_code` (a
-  `StrEnum`), a `message`, an optional `hint` and `details`.
+  `StrEnum`, values like `model.rate_limited`), a `message`, an optional `hint` and
+  `details`.
+- `recoverable_by_model` (a class attribute) says whether the model can work around the
+  error. The tool executor and delegations read it to decide between an `is_error` tool
+  result and propagation. Nothing classifies errors by code prefix.
 - `HarnessError.render()` gives a readable multi-line message for terminals.
 - `errors/error_catalogue.py` maps every code to its class. A test checks that the
-  catalogue is complete.
+  catalogue is complete and pins the recoverable set.
 - SDK and LangGraph exceptions are translated at the boundary (`models/error_translation.py`,
   `agents/` for `GraphRecursionError`).
 
+**Model calls.** `BedrockModelClient` is the single wrapper around the SDK.
+- The SDK client is created with `max_retries=0`. The wrapper retries rate limits,
+  overloads and connection errors itself (exponential backoff with jitter, honouring
+  `retry-after`), and emits `ModelCallRetried`, so retries are visible in traces and
+  metrics.
+- Before every attempt (retries and refusal fallbacks included) it checks the run budget
+  in a `RunBudgetLedger` keyed by run identifier, and raises `ModelBudgetExceededError`
+  (not recoverable) once a cap would be exceeded.
+- A refusal can be retried once on a fallback model; the agent then pins the fallback for
+  the rest of the turn.
+
 **Observability.**
-- Nodes and tools emit typed, frozen events (`observability/events.py`) to an injected
-  `EventDispatcher`. The dispatcher fans each event out to sinks, and a failing sink is
-  logged, never raised.
+- Nodes, tools and the model client emit typed, frozen events (`observability/events.py`)
+  to an injected `EventDispatcher`. **Every event carries an `EventScope{thread_id,
+  run_identifier, agent_path, invocation_path}`**, built from the `RunContext`, so
+  concurrent runs and repeated invocations of one agent stay separable. Every run of an
+  agent gets a fresh invocation identifier; its gate runs inside that invocation. The dispatcher fans each event out to sinks; a failing sink is logged,
+  never raised.
 - Sinks:
   - `TraceLoggingSink`: LangChain-style readable lines on the `base_harness.trace`
     logger, indented by agent depth.
-  - `MetricsSink`: feeds a thread-safe `MetricsRegistry` that counts tokens (input,
-    output, cache write, cache read) per model and agent, tool successes and failures,
-    latency, structured output retries and gate verdicts.
+  - `MetricsSink`: feeds a thread-safe `MetricsRegistry`, always on, that aggregates per
+    run, per model, per agent path and per invocation path (plus a global total): tokens (input, output,
+    cache write, cache read), calls, failures, retries, latency, tool successes and
+    failures, structured output retries and gate verdicts. `AgentResult.usage` (exact
+    per invocation) and the CLIs read it. Metrics are in-process: after a resume, usage
+    covers only the calls made since.
   - `JsonlEventSink`: exports events for production analysis.
 
 **Prompt caching** (decision D6). `models/cache_breakpoints.py` adds cache markers to the
@@ -260,12 +311,19 @@ outgoing request parameters only; the stored history is never touched.
 
 **Fake Bedrock.**
 - `base_harness.testing.FakeBedrockServer` is a real HTTP server on `127.0.0.1` that
-  speaks the Bedrock Mantle Messages API, as JSON or as SSE streams.
+  speaks the Bedrock Mantle Messages API, as JSON or as chunked SSE streams, and
+  bedrock-runtime non-streaming `invoke`.
+- By default it **validates the Messages protocol** (`validate_protocol=True`) and
+  answers 400 as the real API would: unanswered `tool_use`s, misplaced `tool_result`s,
+  empty non-final messages, duplicate ids, too many cache markers, forced tool choice,
+  sampling parameters and bad tool names. Consecutive same-role messages are merged
+  first, as the API does. So history bugs fail tests instead of passing silently.
 - It is driven by a `SimulatedModelPolicy`: scripted, rule-based, or routed by system
-  prompt.
-- It records every request in a `RequestJournal`, so tests can assert on what crossed the
-  wire: cache markers, thinking blocks returned unchanged, tool results grouped in one
-  message, and model id and effort.
+  prompt marker.
+- It records every request and every server-side failure in a `RequestJournal`, so tests
+  can assert on what crossed the wire (cache markers, thinking blocks returned
+  unchanged, tool results grouped in one message, model id and effort) and call
+  `assert_no_failures()`.
 - The real SDK client signs requests with dummy AWS credentials and points at it through
   `base_url`.
 
@@ -276,10 +334,11 @@ outgoing request parameters only; the stored history is never touched.
 - **End-to-end tests** run the `harness-graphs` and `harness-evals` CLIs in-process with
   `CliRunner` and as real subprocesses.
 - **Architecture tests** cover:
-  - import boundaries;
+  - import boundaries (§1);
   - every module having a module docstring of at least 8 lines;
   - no source file over 200 lines;
-  - error catalogue completeness;
+  - error catalogue completeness and the recoverable set;
+  - no `model_copy(update=` anywhere;
   - the library importing without the workspace members.
 - **Live tests** (`@pytest.mark.live`) are skipped unless `BASE_HARNESS_LIVE_TESTS=1`
   is set and AWS credentials exist. They never run without the user's approval.
@@ -314,7 +373,8 @@ outgoing request parameters only; the stored history is never touched.
 9. Deterministic serialisation (`sort_keys=True`) for anything that reaches a prompt
    prefix.
 10. Type-check with `mypy --strict`, and lint with ruff (`pyproject.toml`). Keep
-    `# type: ignore` rare, with a code and a reason.
+    `# type: ignore` rare, with a code and a reason. Generic functions use PEP 695 type
+    parameters.
 11. Tests: unit tests for every public function, including at least one failing-input
     test per validator. Integration tests use `base_harness.testing`, not mocks. Never
     call real Bedrock.
@@ -323,3 +383,26 @@ outgoing request parameters only; the stored history is never touched.
     `Model.model_validate(raw_yaml)` anywhere else.
 13. Never read, print or commit secrets. Credentials come from the environment or the
     AWS profile chain only.
+14. Pydantic models:
+    - validators raise `ValueError` (or `PydanticCustomError`) only, never a
+      `HarnessError`; the loaders turn failures into `ConfigurationValidationError`;
+    - every `Mapping` field is a `config.FrozenMapping`; never a raw `dict` or
+      `MappingProxyType`;
+    - an empty `FrozenMapping` default is `= ImmutableMapping()`; other mutable defaults
+      use `Field(default_factory=...)` (tuples and frozen model instances may be plain
+      defaults);
+    - never `model_copy(update=...)` on settings: use `config.updated_settings`.
+
+## 10. Known limits (v1)
+
+- **No automatic context management.** Conversation threads are append-only and grow
+  without bound. A thread that reaches the model's context window fails with
+  `ModelContextWindowExceededError`; the remedy is a new thread or shorter inputs.
+  Compaction is deferred (G0, F21).
+- bedrock-runtime streaming (the AWS binary eventstream) is not simulated by the fake
+  server; agents on `bedrock_runtime` must set `streaming: false`
+  (`validate_agent_tree` enforces it).
+- **Usage after a resume.** Metrics are in-process and a resume is a new run, so after a
+  crash and resume (notably in a new process) `AgentResult.usage` covers only the calls
+  made since the resume, and the run budget starts afresh. `own_usage` comes from
+  checkpointed state and is unaffected.
