@@ -236,9 +236,9 @@ proportionate: one adversarial review plus one verification round per work packa
 | WP | Status | Commit | Notes |
 |---|---|---|---|
 | WP0 | done | e99e8cc | scaffold, plan, architecture, contracts |
-| WP1 | implemented; provider delta and rigid-edges delta pending; G2 review pending | | G0 delta landed (`recoverable_by_model`, two model errors, `ImmutableMapping`/`FrozenMapping`, `updated_settings`, `types/enumerations.py`, `InvocationIdentifier`). Provider delta (`.scratch/provider-redesign.md` §9): `ModelIdentifierField`/`validate_model_identifier`, provider-neutral `model_errors`. Rigid-edges delta (`.scratch/rigid-edges-steer.md` S1, `contracts/core.md`): delete `environment_interpolation.py`, `yaml_core_schema.py`, `deep_merge.py`, the override and packaged loaders, the sequence loaders and `EnvironmentVariableMissingError`; strict SafeLoader rejections; JSON-compatibility check; strict JSON-mode validation; strict `HarnessSettings`/`HarnessDataModel`; top-level `updated_settings`; `FrozenMapping` from `dict`/`ImmutableMapping` only; `TraceVerbosity.SILENT` |
-| WP2 | implemented; provider delta pending | | G0 delta and G2 fix round landed. Provider delta (`.scratch/provider-redesign.md` §7, §8; `contracts/testing.md`): `FakeClaudeServer`, three surfaces by path, AWS eventstream, `base_url_for`, `applied_fake_credentials`, `FakeClaude*` names, root `conftest.py` |
-| WP3–WP11 | todo | | contracts updated for G0, the provider redesign v2 (2026-12-14) and the rigid-edges steer (2026-12-15); G0-R2 review of the contract diff pending |
+| WP1 | committed; final G2 review pending | c070ff4, 47ff05c, 9e15c94, a8cff04, 987497f | errors, types, config; G0, provider and rigid-edges deltas landed (one strict loading pipeline; interpolation, scalar conversion and layered merging removed) |
+| WP2 | committed | d89642f..cbfdfe7 | `FakeClaudeServer` (three surfaces, protocol validation, SSE and AWS eventstream), `applied_fake_credentials`, root `conftest.py` safety net; G2 reviewed twice |
+| WP3–WP11 | todo | | contracts updated for G0, the provider redesign v2 (G0-R, G0-R2) and the rigid-edges steer (2026-12-15) |
 
 ## 8. Decision log (append-only)
 
