@@ -26,36 +26,41 @@ SDK facts are in `contracts/testing.md` and `.scratch/research/anthropic-sdk-bed
 |---|---|
 | `model_settings.py` | Settings models (all `HarnessSettings`), described below the table. |
 | `retry_settings.py` | `class RetrySettings(HarnessSettings){max_retries: int = 2 (0..10), retry_base_seconds: float = 1.0 (> 0)}`. `max_retries` is the number of retries `ClaudeModelClient` makes after the first attempt; it is **never** passed to an SDK client. `retry_base_seconds` is the first backoff delay. Held by `HarnessRuntimeSettings.retries` (agents.md). |
-| `model_request.py` | `@dataclass(frozen=True, slots=True) class ModelRequest{scope: EventScope, model_settings: ModelSettings, system_blocks: tuple[TextBlockParam, ...], messages: tuple[ConversationMessage, ...], tools: tuple[ToolParam, ...], prompt_version_labels: tuple[str, ...], budget: RunBudgetSettings \| None = None}`. `system_blocks` is the frozen system prompt with no cache markers; `tools` is already ordered; `budget` is the run's budget (`None` means no cap). Also `@dataclass(frozen=True, slots=True) class SystemPromptPart{text: str, version_label: str}` with `system_blocks_from_parts(parts) -> tuple[TextBlockParam, ...]`. |
+| `model_request.py` | `@dataclass(frozen=True, slots=True) class ModelRequest{scope: EventScope, model_settings: ModelSettings, system_blocks: tuple[TextBlockParam, ...], messages: tuple[ConversationMessage, ...], tools: tuple[ToolParam, ...], prompt_version_labels: tuple[str, ...]}`. `system_blocks` is the frozen system prompt with no cache markers; `tools` is already ordered. The request carries no budget: the client's `RunBudgetLedger` holds the runtime's run budget and applies it by `scope.run_identifier`. Also `@dataclass(frozen=True, slots=True) class SystemPromptPart{text: str, version_label: str}` with `system_blocks_from_parts(parts) -> tuple[TextBlockParam, ...]`. |
 | `request_parameters.py` | `build_request_parameters(request: ModelRequest, *, native_model_identifier: str) -> dict[str, object]` is pure. It builds `model` (the native id: **the only place** a provider's mapping is applied), `max_tokens`, `system`, `messages`, `tools` (omitted when empty) and `tool_choice={"type": "auto"}` (only with tools; plus `disable_parallel_tool_use` when `parallel_tool_calls` is false). It sets `output_config={"effort": ...}` only when effort is set, `thinking` from `ThinkingSettings`, and `metadata` when a user id is configured, then applies `apply_cache_breakpoints`. It **deep-copies** every message and block it places, so the graph state's history is never touched. |
 | `cache_breakpoints.py` | `apply_cache_breakpoints(parameters: dict, settings: PromptCachingSettings) -> dict` is pure and returns new dicts. Nothing when disabled. Otherwise: with `cache_system_prompt`, it marks the **last** system block `{"type": "ephemeral", "ttl": <ttl>}` (no `ttl` key for `5m`); with `automatic_conversation_caching`, it adds a top-level `cache_control` with the same TTL. At most 4 markers in total (the top-level one counts), TTL order valid (1h before 5m). `count_cache_breakpoints(parameters) -> int`. |
 | `response_conversion.py` | `@dataclass(frozen=True, slots=True) class ModelResponse{assistant_message: ConversationMessage, text: str, thinking_summaries: tuple[str, ...], tool_calls: tuple[ToolCall, ...], stop_reason: str, usage: TokenUsage, model_identifier: ModelIdentifier, request_identifier: str \| None, latency_seconds: float, served_by_fallback: bool = False}`. `assistant_message` has role `assistant` and blocks dumped with `model_dump(mode="json", exclude_none=True)`, so thinking signatures and tool ids survive byte for byte; its content may be empty (`[]`). `convert_sdk_message(message: anthropic.types.Message, *, model_identifier: ModelIdentifier, latency_seconds: float) -> ModelResponse`. **`model_identifier` is the neutral id that was requested**; nothing reads `message.model`. So pinning a fallback, metrics by model and prices all use neutral ids on every provider. An unknown block type is kept verbatim and logged at DEBUG. |
 | `error_translation.py` | `translate_sdk_error(error: Exception, *, model_identifier: ModelIdentifier, provider: ModelProvider) -> ModelError \| None`, described below the table. |
 | `retry_policy.py` | `MAXIMUM_RETRY_DELAY_SECONDS = 30.0`. `is_retryable(error: ModelError) -> bool`: true for `ModelRateLimitError`, `ModelOverloadedError` and `ModelConnectionError` only. `retry_delay_seconds(*, attempt: int, base_seconds: float, retry_after_seconds: float \| None, random_fraction: float) -> float`: the server's `retry_after_seconds` when present, else `base_seconds * 2 ** (attempt - 1)` scaled by `0.5 + random_fraction / 2` (equal jitter); either way capped at `MAXIMUM_RETRY_DELAY_SECONDS`. Pure. |
-| `run_budget_ledger.py` | `class RunBudgetLedger(price_table: PriceTable, *, maximum_tracked_runs: int = 1024)`, thread-safe (`threading.Lock`). The price table is the provider's. Per `run_identifier` it keeps the call count and the usage per model; the least recently used run is dropped past `maximum_tracked_runs`. `check(scope: EventScope, budget: RunBudgetSettings \| None, model_identifier: ModelIdentifier) -> None` and `record(scope: EventScope, usage: TokenUsage, model_identifier: ModelIdentifier) -> None`, described below the table. |
+| `run_budget_ledger.py` | `class RunBudgetLedger(price_table: PriceTable, budget: RunBudgetSettings, *, maximum_tracked_runs: int = 1024)`, thread-safe (`threading.Lock`). The price table is the provider's; the budget is the runtime's `run_budget` (agents.md), applied to every run alike. Per `run_identifier` it keeps the call count and the usage per model; the least recently used run is dropped past `maximum_tracked_runs`. `check(scope: EventScope, model_identifier: ModelIdentifier) -> None` and `record(scope: EventScope, usage: TokenUsage, model_identifier: ModelIdentifier) -> None`, described below the table. |
 | `stop_reason_policy.py` | `check_stop_reason(response: ModelResponse, settings: ModelSettings) -> None` raises `ModelRefusalError` (category and explanation from `stop_details`) for `refusal`, `ModelOutputTruncatedError` for `max_tokens`, `ModelContextWindowExceededError` for `model_context_window_exceeded` (R-F21), and `ModelResponseInvalidError` for `pause_turn` (no server tools are used). `end_turn`, `tool_use` and `stop_sequence` pass. |
 | `model_client.py` | `class ModelClient(Protocol)`: `async complete(request: ModelRequest) -> ModelResponse`. `class ClaudeModelClient` implements it, as described below the table. |
 | `__init__.py` | Re-exports, including `EffortLevel` (from `types/enumerations.py`). |
 
-**`model_settings.py`.** All of these are `HarnessSettings`.
+**`model_settings.py`.** All of these are `HarnessSettings`. Each default below is
+defined only here, as `Field(default=..., description=...)` (core.md); the prompt-caching
+defaults are the brief's "caching on by default".
 - `EffortLevel` is defined in `types/enumerations.py` (WP1) and re-exported here.
 - `ThinkingSettings`:
   - `mode: Literal["adaptive", "omitted"] = "adaptive"`. `"omitted"` sends no `thinking`.
   - `display: Literal["summarized", "omitted"] = "summarized"`.
 - `CacheTimeToLive(StrEnum)`: `five_minutes = "5m"`, `one_hour = "1h"`.
-- `PromptCachingSettings`: `enabled: bool = True`, `time_to_live: CacheTimeToLive = "5m"`,
+- `PromptCachingSettings`: `enabled: bool = True`,
+  `time_to_live: CacheTimeToLive = CacheTimeToLive.five_minutes`,
   `cache_system_prompt: bool = True`, `automatic_conversation_caching: bool = True`.
 - `ModelSettings`:
   - `model_identifier: ModelIdentifierField`. **Required**, a neutral id, for example
     `claude-opus-5-5`.
-  - `effort: EffortLevel | None`. **Required key**; `null` means the model default.
+  - `effort: EffortLevel | None`. **Required key** with no default (there is no
+    universally right effort, D11); `null` means the model's own default.
   - `max_output_tokens: int = 32000`, within `1..128000`.
   - `thinking: ThinkingSettings = ThinkingSettings()`
   - `streaming: bool = True`
   - `prompt_caching: PromptCachingSettings = PromptCachingSettings()`
   - `parallel_tool_calls: bool = True`
-  - `refusal_fallback_model_identifier: ModelIdentifierField | None = None`
-  - `metadata_user_identifier: str | None = None`
+  - `refusal_fallback_model_identifier: ModelIdentifierField | None = None`: `None`
+    means no refusal fallback.
+  - `metadata_user_identifier: str | None = None`: `None` means no `metadata` is sent.
 
   Validator (raises `ValueError`): `max_output_tokens > 16000` with `streaming=False` is
   rejected, with a hint to enable streaming. Every provider supports streaming, so the
@@ -91,9 +96,10 @@ Hints for server-side 401, 403 and 404 are neutral (they name no provider). Deta
 credentials.
 
 **`RunBudgetLedger`** (R-F09).
-- `check` does nothing when `budget` is `None` or `scope.run_identifier` is `None`.
-  Otherwise it raises `ModelBudgetExceededError` (details: `run_identifier`, the limit
-  name, its value, the usage so far) when:
+- `check` does nothing when `scope.run_identifier` is `None` (work outside any run, such
+  as eval judges). Otherwise it raises `ModelBudgetExceededError` (details:
+  `run_identifier`, the limit name, its value, the usage so far) when, for a cap that
+  is set (a `None` cap is no cap on that dimension):
   - the run's call count + 1 would exceed `max_model_calls`;
   - the run's total input tokens (`total_input_tokens`, cache included) have reached
     `max_input_tokens`;
@@ -117,8 +123,8 @@ it.
    `native_model_identifier=provider.native_model_identifier(model)`.
 2. Runs the **attempt loop** for the request's model. For attempt `n` (1 to
    `retries.max_retries + 1`):
-   - `budget_ledger.check(request.scope, request.budget, model)`; every attempt, retries
-     and fallbacks included, passes this check first.
+   - `budget_ledger.check(request.scope, model)`; every attempt, retries and fallbacks
+     included, passes this check first.
    - Takes `messages = provider.messages()` (a `ConfigurationError` from a provider that
      is not open, or is used from another event loop, propagates unchanged; nothing was
      sent).

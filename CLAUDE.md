@@ -13,9 +13,24 @@ Read before changing anything:
 - **No live calls to either provider** without explicit user approval and cost limits. Tests use
   `base_harness.testing.FakeClaudeServer` (the real SDK against a local wire-compatible server)
   inside the root `conftest.py` safety net (`applied_fake_credentials()`); never weaken it.
+  Keep tests lean: one sharp test per behaviour, no duplicate coverage; the fake server is
+  feature-complete (no new protocol rules or features unless a package cannot be tested
+  without them); every work package keeps an end-to-end test against the fake server.
 - Model ids are neutral (`claude-opus-5-5`) everywhere outside `providers/`.
-- Every config is a frozen Pydantic model loaded through `base_harness.config` loaders. Only
-  `config/yaml_loading.py` imports `yaml`.
+- Every config is a strict, frozen Pydantic model loaded through the one `base_harness.config`
+  pipeline (`load_settings` for a file, `validate_settings` for parsed data). Only
+  `config/yaml_loading.py` imports `yaml`. No environment interpolation, no type conversion,
+  no override files or deep merge: one named file is one model, and `updated_settings`
+  replaces top-level fields only.
+- Fail fast: a missing, unknown or wrongly typed input raises at once with its field path and
+  a hint. A default is defined once, as `Field(default=...)` on its settings-model field,
+  and nothing restates it (no CLI option defaults, no `value or fallback`, no packaged YAML
+  repeating it). Fields with no universally correct value (provider kind, model ids, Bedrock
+  region, prompts, output models, tool names, file paths) are required.
+- CLIs name their config explicitly (a file or a packaged config by name); run-time values
+  such as a database path are passed by the composition root as typed values.
+- Flexibility lives in the architecture (dependency injection, protocols, composition),
+  never in lenient inputs.
 - Every agent (including supervisors) ends in Pydantic-validated output via `emit_output`.
 - Respect the import layers (architecture §1). The library never imports `harness_graphs`,
   `harness_evals` or `base_harness.testing`; nothing imports `harness_evals`.

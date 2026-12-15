@@ -44,15 +44,15 @@ requested, never to the wire value.
 
 | File | Contract |
 |---|---|
-| `provider_settings.py` | `TimeoutSettings(HarnessSettings){request_timeout_seconds: float = 600.0, connect_timeout_seconds: float = 10.0}` (both `> 0`). `AnthropicProviderSettings`, `BedrockProviderSettings`, the `ProviderSettings` union and `ProviderSettingsDocument`, described below the table. |
+| `provider_settings.py` | `TimeoutSettings(HarnessSettings){request_timeout_seconds: float = 600.0, connect_timeout_seconds: float = 10.0}` (both `> 0`; these model fields are the only definition of the timeouts). `AnthropicProviderSettings`, `BedrockProviderSettings`, the `ProviderSettings` union and `ProviderSettingsDocument`, described below the table. |
 | `model_pricing.py` | `ModelPrice(HarnessSettings){model_identifier: ModelIdentifierField, input_per_million, output_per_million, cache_write_per_million, cache_read_per_million}` (floats `>= 0`, USD per million tokens) with `cost_of(usage: TokenUsage) -> float`, **the one cost formula**: input, output, cache-write and cache-read tokens, each times its price. `PriceTable(prices: Sequence[ModelPrice])`: the ids must be unique (`ConfigurationError` naming the duplicate). `price_for(model: ModelIdentifier) -> ModelPrice \| None`; `cost_of(model, usage) -> float \| None` (`None` when the model is unpriced); `cost_of_usage_by_model(usage_by_model: Mapping[ModelIdentifier, TokenUsage]) -> float \| None` (`None` when any used model is unpriced). |
 | `model_provider.py` | `class ModelProvider(Protocol)`, described below the table. |
 | `sdk_client_options.py` | `sdk_client_options(timeouts: TimeoutSettings, *, base_url: str \| None) -> dict[str, object]`. The result always contains `max_retries=0` and `timeout=anthropic.Timeout(request_timeout_seconds, connect=connect_timeout_seconds)`, plus `base_url` when it is not `None`. Both built-in providers construct their SDK clients only through it. |
 | `anthropic_provider.py` | `class AnthropicProvider(settings: AnthropicProviderSettings)`, `provider_name = "anthropic"`. Behaviour below the table. |
 | `bedrock_provider.py` | `class BedrockProvider(settings: BedrockProviderSettings)`, `provider_name = "bedrock"`. Behaviour below the table. |
 | `provider_factory.py` | `build_model_provider(settings: ProviderSettings) -> ModelProvider`: a `match` on `kind` that returns an **unopened** provider. The caller opens it with `async with`. |
-| `provider_presets.py` | `ProviderPresetName = Literal["anthropic", "bedrock"]`. `load_provider_preset(name, *, environment=None) -> ProviderSettings` loads the packaged preset `presets/<name>.yaml` (a `ProviderSettingsDocument`) through `config.load_packaged_settings`. `select_provider_settings(*, preset: ProviderPresetName \| None, config_path: Path \| None, environment=None) -> ProviderSettings` returns the preset, or the document at `config_path` (`config.load_settings`). Exactly one must be given; otherwise it raises `ConfigurationError` whose hint names `--provider` and `--provider-config`. The CLIs use it (graphs.md, evals.md). |
-| `presets/anthropic.yaml`, `presets/bedrock.yaml` | The packaged presets, each a `ProviderSettingsDocument` with an **empty** price table (`model_prices: []`): the library ships no price it cannot verify. `bedrock.yaml` uses `endpoint: mantle`, `aws_region: ${env:AWS_REGION:-us-east-1}` and `model_identifier_prefix: "anthropic."`. A user who needs prices (for a cost cap or a cost report), a cross-region inference profile (`global.anthropic.`) or the runtime endpoint writes a provider config file (shape below the table). |
+| `provider_presets.py` | `ProviderPresetName = Literal["anthropic", "bedrock"]`. `provider_preset_text(name: ProviderPresetName) -> str`: the packaged preset `presets/<name>.yaml`, read unchanged with `config.read_packaged_configuration` (the CLIs' `export-config --provider NAME` writes it to a file). `load_provider_preset(name: ProviderPresetName) -> ProviderSettings` parses that text with `config.parse_yaml_mapping`, validates it as a `ProviderSettingsDocument` with `config.validate_settings` (source description from `describe_packaged_resource`) and returns its `provider`. `select_provider_settings(*, preset: ProviderPresetName \| None, config_path: Path \| None) -> ProviderSettings` returns the named preset, or the document at `config_path` (`config.load_settings`); `None` means "not chosen". Exactly one must be given; otherwise it raises `ConfigurationError` whose hint names `--provider` and `--provider-config`. The CLIs use it (graphs.md, evals.md). |
+| `presets/anthropic.yaml`, `presets/bedrock.yaml` | The packaged presets, each a `ProviderSettingsDocument` that writes only the required keys: `anthropic.yaml` is `provider: {kind: anthropic}`; `bedrock.yaml` writes `kind: bedrock`, `aws_region: us-east-1` and `model_identifier_prefix: "anthropic."`. Neither writes `model_prices`, so both have the model default, an empty price table: the library ships no price it cannot verify. A user who needs prices (for a cost cap or a cost report), another region, a cross-region inference profile (`global.anthropic.`) or the runtime endpoint exports a preset with `export-config --provider NAME`, edits it, and passes it with `--provider-config PATH` (shape below the table). |
 | `__init__.py` | Re-exports every public name above. |
 
 **Prices.** A provider config file carries its prices in the YAML shape below, copied from
@@ -62,7 +62,6 @@ for `bedrock`, which sets its prices separately), with a `# source, date` commen
 ```yaml
 provider:
   kind: bedrock
-  endpoint: mantle
   aws_region: us-east-1
   model_identifier_prefix: "anthropic."
   model_prices:
@@ -76,28 +75,35 @@ provider:
 
 An unpriced model stays unpriced: `cost_of` returns `None`, the CLIs print "unpriced",
 and a `max_estimated_cost` cap raises `ConfigurationError` naming the model (models.md).
-The runtime's default run budget caps model calls only, so it never needs prices.
+The default of `HarnessRuntimeSettings.run_budget` (agents.md) caps model calls only, so
+it never needs prices.
 
 **Settings models** (`provider_settings.py`). All are `HarnessSettings`, and **none has a
-credential field**: credentials come only from the SDK and AWS credential chains.
+credential field**: credentials are secrets, not configuration, and come only from the
+SDK and AWS credential chains. Each default below is defined only here, as
+`Field(default=..., description=...)` (core.md).
 - `AnthropicProviderSettings`:
-  - `kind: Literal["anthropic"]` (required);
-  - `base_url: str | None = None`;
+  - `kind: Literal["anthropic"]`: **required**;
+  - `base_url: str | None = None`: `None` means the provider's official endpoint;
   - `timeouts: TimeoutSettings = TimeoutSettings()`;
-  - `model_prices: tuple[ModelPrice, ...] = ()` (unique ids; the validator raises
-    `ValueError` stating the rule).
+  - `model_prices: tuple[ModelPrice, ...] = ()`: empty means every model is unpriced
+    (unique ids; the validator raises `ValueError` stating the rule).
 - `BedrockProviderSettings`:
-  - `kind: Literal["bedrock"]` (required);
+  - `kind: Literal["bedrock"]`: **required**;
+  - `aws_region: str`: **required** and non-empty; there is no fallback to the
+    `AWS_REGION` variable;
+  - `model_identifier_prefix: str`: **required** (for example `anthropic.` or
+    `global.anthropic.`);
   - `endpoint: Literal["mantle", "runtime"] = "mantle"`;
-  - `aws_region: str | None = None`, `aws_profile: str | None = None`,
-    `base_url: str | None = None`;
+  - `aws_profile: str | None = None`: `None` means the default AWS credential chain;
+  - `base_url: str | None = None`: `None` means the official Bedrock endpoint for
+    `aws_region`;
   - `timeouts: TimeoutSettings = TimeoutSettings()`;
-  - `model_identifier_prefix: str`: **required**, with no hidden default (for example
-    `anthropic.` or `global.anthropic.`);
   - `model_identifier_overrides: FrozenMapping[ModelIdentifierField, str] = ImmutableMapping()`:
     a neutral id mapped to a native id, an inference profile id or an ARN (non-empty
-    values);
-  - `model_prices: tuple[ModelPrice, ...] = ()` (unique ids).
+    values); a model without an entry uses `model_identifier_prefix`;
+  - `model_prices: tuple[ModelPrice, ...] = ()`: empty means every model is unpriced
+    (unique ids).
 - `ProviderSettings = Annotated[AnthropicProviderSettings | BedrockProviderSettings, Field(discriminator="kind")]`.
 - `ProviderSettingsDocument(HarnessSettings){provider: ProviderSettings}`: the YAML
   document shape (`provider: {kind: ..., ...}`), always loaded through the config
@@ -147,8 +153,8 @@ The contract every implementation keeps:
 
 **`BedrockProvider`.**
 - `__aenter__` builds `AsyncAnthropicBedrockMantle` (`endpoint: mantle`) or
-  `AsyncAnthropicBedrock` (`endpoint: runtime`) through `sdk_client_options`, passing
-  `aws_region` and `aws_profile` only when set.
+  `AsyncAnthropicBedrock` (`endpoint: runtime`) through `sdk_client_options`, always
+  passing `aws_region`, and passing `aws_profile` only when it is not `None`.
 - It then runs a **credential preflight** that mirrors the SDK's own choice of
   authentication (verified against the installed SDK source). The SDK uses a bearer key
   instead of SigV4 when one is set: on Mantle `AWS_BEARER_TOKEN_BEDROCK` or
@@ -161,7 +167,7 @@ The contract every implementation keeps:
   credential chain or the profile). The preflight never uses the SDK's process-cached
   session.
 - A construction `AnthropicError` or `ValueError` becomes `ConfigurationError`, for
-  example Mantle without a region or base URL, or only one of the two AWS keys.
+  example only one of the two AWS keys.
 - `native_model_identifier(model)`: the override for `model` when present, else
   `model_identifier_prefix + model`.
 - `translate_provider_error` maps to `ModelAuthenticationError`:
@@ -173,11 +179,12 @@ The contract every implementation keeps:
 ## Tests
 
 **Unit tests:**
-- settings: `kind` required; the Bedrock prefix required; override keys and price ids
-  checked by the neutral-id allow-list; duplicate price ids rejected; timeouts `> 0`; no
-  credential fields; the `provider:` document shape; both packaged presets load,
-  validate and price nothing;
+- settings: `kind` required; the Bedrock `aws_region` and prefix required (no
+  `AWS_REGION` fallback); override keys and price ids checked by the neutral-id
+  allow-list; duplicate price ids rejected; timeouts `> 0`; no credential fields; the
+  `provider:` document shape; both packaged presets load, validate and price nothing;
 - `select_provider_settings`: preset, config file, neither and both;
+  `provider_preset_text` returns the packaged file unchanged;
 - `PriceTable`: the cost formula, unique ids, `price_for`, `None` for an unpriced model
   in `cost_of` and `cost_of_usage_by_model`;
 - `sdk_client_options`: `max_retries=0` and the timeout always present; `base_url`
@@ -190,8 +197,7 @@ The contract every implementation keeps:
   raises `ModelAuthenticationError`; the identity id mapping;
 - `BedrockProvider`: the preflight with a fresh `boto3.Session` and no credentials raises
   `ModelAuthenticationError`; a bearer key skips the preflight; on runtime a bearer key
-  with `aws_profile` raises `ConfigurationError`; Mantle without a region raises `ConfigurationError`; the
-  prefix and override mapping; `translate_provider_error` for a `BotoCoreError`, the
+  with `aws_profile` raises `ConfigurationError`; the prefix and override mapping; `translate_provider_error` for a `BotoCoreError`, the
   exact SDK `RuntimeError`, and an unrelated `RuntimeError` (`None`). No test relies on
   the SDK's cached boto3 session.
 

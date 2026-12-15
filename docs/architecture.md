@@ -66,7 +66,7 @@ base_harness/                         repo root = uv workspace root = the librar
 ├── src/base_harness/
 │   ├── errors/                       central error catalogue (codes, recoverable_by_model)
 │   ├── types/                        NewType ids, enumerations, token usage, message helpers
-│   ├── config/                       YAML loading, env interpolation, FrozenMapping, settings base
+│   ├── config/                       strict settings pipeline, FrozenMapping, updated_settings, settings base
 │   ├── observability/                event scope, events, trace sink, per-run metrics, JSONL, logging
 │   ├── runtime/                      RunSettings, run budget settings, RunContext, RunnableConfig derivation
 │   ├── checkpointing/                checkpointer settings + async factory
@@ -119,7 +119,7 @@ finalize      → END
 - **call_model** builds a `ModelRequest` from the frozen system prompt (the rendered
   Jinja template plus the skills index), the full message history, and the bound tool
   definitions sorted by name with `emit_output` last. The request carries the run's
-  `EventScope` and budget. It appends the assistant message unchanged (thinking blocks
+  `EventScope`, by which the model client's ledger enforces the run budget. It appends the assistant message unchanged (thinking blocks
   included), **except an empty one**, which is never appended. It raises
   `AgentIterationLimitError` past `max_model_calls`. When a refusal fallback served the
   response, the fallback model is pinned for the rest of the turn.
@@ -184,15 +184,35 @@ per injected subagent, for example `delegate_to_fact_checker(task, context)`.
 
 ## 5. Configuration and the RunnableConfig cascade
 
-**Every config is validated by a Pydantic model and loaded through the shared loader
-functions in `base_harness.config`.**
-- These are `load_settings`, `load_packaged_settings`, `parse_settings_text`,
-  `validate_settings` and `validate_settings_sequence`.
-- This covers deployment YAML, packaged YAML, prompt and skill frontmatter, eval suites
-  and eval datasets.
+**One rigid pipeline.** Every config is a strict, frozen Pydantic model loaded through
+`base_harness.config` (core.md).
+- `load_settings(path, SettingsType)` reads the file as UTF-8, parses it with the strict
+  YAML loader (which rejects duplicate keys, anchors, aliases, the merge key and
+  non-standard tags, and never converts), requires a mapping root and JSON-compatible
+  data, validates in strict JSON mode, and returns the frozen model.
+- `validate_settings(data, SettingsType, source_description=...)` applies the same rule
+  to data that is already parsed: packaged documents, prompt and skill frontmatter, tool
+  configurations and structured task inputs.
+- There is nothing else: no environment interpolation, no override files or layered
+  loading, no deep merge and no type conversion. One file is one model.
+- A missing file, section or key, an unknown key or a wrongly typed value fails at once,
+  with the field path and a hint.
+- A default is defined once, on its settings-model field (`Field(default=...)`). A field
+  with no universally correct value is required. A `None` default has one documented
+  meaning.
 - Only `config/yaml_loading.py` imports `yaml`, and an architecture test enforces it.
 - A changed copy of a settings object comes only from `config.updated_settings(model,
-  changes)`, which re-validates.
+  changes)`, which replaces top-level fields and re-validates strictly.
+
+**Selecting a config.** Every CLI command names its configuration explicitly: a file
+(`--config PATH`, `--provider-config PATH`, `--suite PATH`) or a packaged config by name
+(`--packaged-config NAME`, `--provider NAME`). An `export-config` command writes a
+packaged config to a file for editing. Packaged configs write only the required keys and
+the values that deliberately differ from the model defaults. Values that exist only at
+run time are passed by the composition root as typed values, never through the config
+files: for example, the graphs CLI builds the sqlite tools' typed configuration from a
+required `--database PATH` and hands it over as a provided tool configuration
+(tools.md).
 
 **The provider is not part of these settings.** A provider is configured by its own
 document (`ProviderSettingsDocument`: a packaged preset chosen with `--provider`, or a
@@ -201,27 +221,20 @@ opened by the caller and injected into `HarnessRuntime.open`. There is no defaul
 provider, and every model setting names a neutral model id, so one agent YAML runs on
 either provider unchanged.
 
-Configuration comes from three layers. A higher layer overrides a lower one, and the
-result is a new frozen object each time:
+**Run-scoped overrides** live in a frozen `RunSettings` built by the caller (for example
+from CLI flags). `runtime.build_root_runnable_config` places it in
+`config["configurable"]["base_harness_run_settings"]`.
+- The keys of `RunSettings.agent_overrides` are **override targets**: an agent name, or
+  `"<agent name>.gate"` for that agent's gate verifier.
+- Each agent reads the `RunContext` from its `RunnableConfig` on every model call and
+  applies `run_settings.overrides_for(target)` with `runtime.apply_agent_overrides`.
+- Because subagents receive derived child configs, the overrides cascade to any depth.
 
-1. **Packaged defaults.** Pydantic field defaults, plus YAML that ships with a package
-   (for example `harness_graphs/configs/*.yaml`).
-2. **Deployment YAML**, loaded with `config.load_settings(path, SettingsType, overrides=...,
-   environment=...)`. It supports `${env:NAME}` and `${env:NAME:-default}` interpolation
-   and deep-merges override mappings.
-3. **Run-scoped overrides**, set in a `RunSettings` built by the caller (for example
-   from CLI flags). `runtime.build_root_runnable_config` places it in
-   `config["configurable"]["base_harness_run_settings"]`.
-   - The keys of `RunSettings.agent_overrides` are **override targets**: an agent name,
-     or `"<agent name>.gate"` for that agent's gate verifier.
-   - Each agent reads the `RunContext` from its `RunnableConfig` on every model call and
-     applies `run_settings.overrides_for(target)` with `runtime.apply_agent_overrides`.
-   - Because subagents receive derived child configs, the overrides cascade to any depth.
-   - `RunSettings.budget` is a `RunBudgetSettings{max_model_calls, max_input_tokens,
-     max_output_tokens, max_estimated_cost}` for the whole run; the cost is estimated
-     with the injected provider's price table.
-     `HarnessRuntime.build_run_settings` fills it with
-     `HarnessRuntimeSettings.default_run_budget` (200 model calls) when it is `None`.
+**The run budget** is runtime configuration: `HarnessRuntimeSettings.run_budget`, a
+`RunBudgetSettings{max_model_calls, max_input_tokens, max_output_tokens,
+max_estimated_cost}`. The runtime's `RunBudgetLedger` holds it and enforces it per run
+identifier on every model call of the run; the cost is estimated with the injected
+provider's price table.
 
 Invariants, enforced by tests:
 - `thread_id` is identical for every agent in a run, at any depth.
@@ -303,9 +316,9 @@ provider.
   limits, overloads and connection errors itself (exponential backoff with jitter,
   honouring `retry-after`), and emits `ModelCallRetried`, so retries are visible in
   traces and metrics.
-- Before every attempt (retries and refusal fallbacks included) it checks the run budget
-  in a `RunBudgetLedger` keyed by run identifier, and raises `ModelBudgetExceededError`
-  (not recoverable) once a cap would be exceeded.
+- Before every attempt (retries and refusal fallbacks included) it checks the runtime's
+  run budget in a `RunBudgetLedger` keyed by run identifier, and raises
+  `ModelBudgetExceededError` (not recoverable) once a cap would be exceeded.
 - A refusal can be retried once on a fallback model, client-side on every provider; the
   agent then pins the fallback (its neutral id) for the rest of the turn.
 
@@ -333,8 +346,9 @@ provider.
 outgoing request parameters only; the stored history is never touched.
 - One explicit `cache_control` goes on the last system block.
 - Top-level automatic `cache_control` covers the conversation tail.
-- Settings: `enabled` (default true), `time_to_live` (`5m` or `1h`), `cache_system_prompt`
-  and `automatic_conversation_caching`.
+- Settings (`PromptCachingSettings`, models.md, which defines their defaults): `enabled`,
+  `time_to_live` (`5m` or `1h`), `cache_system_prompt` and
+  `automatic_conversation_caching`.
 
 **Checkpointing.**
 - `CheckpointerSettings{kind: none | memory | sqlite, sqlite_path}`.
@@ -370,6 +384,9 @@ outgoing request parameters only; the stored history is never touched.
   can assert on what crossed the wire (cache markers, thinking blocks returned
   unchanged, tool results grouped in one message, model id and effort) and call
   `assert_no_failures()`.
+- It is **feature-complete**: three surfaces, protocol validation and AWS eventstream.
+  No further protocol rules or features are added unless a later work package cannot be
+  tested without them.
 - The real SDK clients authenticate with dummy credentials (an API key, or SigV4 with
   dummy AWS keys) and point at it through `base_url=server.base_url_for(surface)`.
 
@@ -386,8 +403,15 @@ surfaces. The layers above `models` are provider-blind, so they run on the `anth
 surface, plus one smoke test per runtime or CLI on `bedrock_mantle` and one on
 `bedrock_runtime`.
 
+**Lean tests; validation stays paramount.** Tests are few and sharp: one test per
+behaviour or contract clause, parametrised only where the input genuinely varies, with
+no duplicate coverage across unit and integration tests. Every work package still has an
+end-to-end integration test against `FakeClaudeServer` with the real SDK, because the
+system must work the first time it runs.
+
 **Test levels.**
-- **Unit tests** cover each module, including failing-input tests for every validator.
+- **Unit tests** cover each module's contract clauses, including one failing-input test
+  per validator rule.
 - **Integration tests** run real graphs against the fake server with real tools, real
   SQLite checkpointers, real prompt and skill files, and a real event pipeline.
 - **End-to-end tests** run the `harness-graphs` and `harness-evals` CLIs in-process with
@@ -404,9 +428,10 @@ surface, plus one smoke test per runtime or CLI on `bedrock_mantle` and one on
   `BASE_HARNESS_LIVE_TESTS=1 uv run python -m pytest -m live`, and only with the user's
   approval. The root `conftest.py` decides the mode in `pytest_configure`: normally it
   skips every live test and applies the safety net; in live mode it deselects every
-  other test and does not apply the net. A live test builds its real provider settings
-  (Anthropic API or Bedrock) from its own environment, skips on
-  `ModelAuthenticationError` at open, and always runs under a call and cost cap.
+  other test and does not apply the net. A live test loads its real provider settings
+  (Anthropic API or Bedrock) from an explicit provider config file, skips on
+  `ModelAuthenticationError` at open, and always runs under a run budget with a call
+  cap and a cost cap.
 
 ## 9. Coding rules (give these to every subagent)
 
@@ -425,7 +450,8 @@ surface, plus one smoke test per runtime or CLI on `bedrock_mantle` and one on
    - `NewType` ids;
    - frozen `@dataclass(frozen=True, slots=True)` for internal values;
    - frozen Pydantic models (`extra="forbid"`) at every boundary: YAML, tool arguments,
-     tool configs and outputs;
+     tool configs and outputs; settings and boundary data use the strict bases
+     `HarnessSettings` and `HarnessDataModel` (rule 14);
    - `TypedDict` for LangGraph state;
    - `Protocol` for injected collaborators.
 6. Composition over inheritance. No class hierarchies beyond the errors, Pydantic models
@@ -441,29 +467,56 @@ surface, plus one smoke test per runtime or CLI on `bedrock_mantle` and one on
     (both configured in `pyproject.toml`). Keep
     `# type: ignore` rare, with a code and a reason. Generic functions use PEP 695 type
     parameters.
-11. Tests: unit tests for every public function, including at least one failing-input
-    test per validator. Integration tests use `base_harness.testing`, not mocks. Never
-    call a real provider (the Anthropic API or Bedrock), and never weaken the root
-    `conftest.py` safety net.
-12. Every config (YAML files, frontmatter, eval suites and datasets) is a Pydantic model
-    loaded through the shared `base_harness.config` loaders. Never call `yaml.*` or
-    `Model.model_validate(raw_yaml)` anywhere else.
+11. Tests are lean and sharp: one test per behaviour or contract clause (including one
+    failing-input test per validator rule), parametrised only where the input genuinely
+    varies, with no duplicate coverage across unit and integration tests. Every work
+    package has an end-to-end integration test against `base_harness.testing` with the
+    real SDK, not mocks. Do not add fake-server features or protocol rules unless a
+    package cannot be tested without them. Never call a real provider (the Anthropic API
+    or Bedrock), and never weaken the root `conftest.py` safety net.
+12. Every config (YAML files, frontmatter, eval suites and datasets, tool
+    configurations) is a strict Pydantic model loaded through the one
+    `base_harness.config` pipeline: `load_settings` for a file, `validate_settings` for
+    parsed data. Never call `yaml.*` or `Model.model_validate(raw_yaml)` anywhere else.
+    No environment interpolation, no override files or layered loading, no deep merge,
+    no type conversion: one file is one model.
 13. Never read, print or commit secrets. Credentials come only from the SDK credential
     chains (Anthropic: environment, profile or federation; AWS: the credential chain or
     a profile); no settings model has a credential field.
 14. Pydantic models:
+    - settings models subclass `HarnessSettings` and boundary data `HarnessDataModel`,
+      both `ConfigDict(strict=True, frozen=True, extra="forbid", validate_default=True)`;
+      code that builds settings in Python passes exact types (enum members, tuples,
+      `Path`s, model instances, dicts for mappings);
+    - a default is defined **once**, on its settings-model field, as
+      `Field(default=..., description=...)` with its meaning stated; nothing restates or
+      overrides it (no CLI option default mirroring it, no `value or fallback` in code,
+      no second constant, no packaged YAML repeating it);
+    - a field with no universally correct value is required: provider `kind`, model ids,
+      Bedrock `aws_region`, prompt template names, output models, tool names and file
+      paths;
+    - an optional feature may default to `None`, with one documented meaning of `None`;
+    - internal frozen dataclasses that are not configuration (requests, responses,
+      events, policies) may keep code-level defaults that are part of a function's API;
     - validators raise `ValueError` (or `PydanticCustomError`) only, never a
-      `HarnessError`; the loaders turn failures into `ConfigurationValidationError`;
+      `HarnessError`; the pipeline turns failures into `ConfigurationValidationError`;
     - every `Mapping` field is a `config.FrozenMapping`; never a raw `dict` or
-      `MappingProxyType`;
-    - an empty `FrozenMapping` default is `= ImmutableMapping()`; other mutable defaults
-      use `Field(default_factory=...)` (tuples and frozen model instances may be plain
-      defaults);
-    - never `model_copy(update=...)` on settings: use `config.updated_settings`;
+      `MappingProxyType`; an empty default is `Field(default=ImmutableMapping())`, other
+      mutable defaults use `Field(default_factory=...)`;
+    - never `model_copy(update=...)` on settings: use `config.updated_settings`, which
+      replaces **top-level fields only** and re-validates strictly (build a nested model
+      with its own `updated_settings` call, then pass it whole);
     - validator messages state the rule, never the value.
 15. Providers: only `providers/` constructs SDK clients or imports `boto3`/`botocore`;
     every SDK client is built with `max_retries=0`. Outside `providers/`, model ids are
     neutral (`ModelIdentifierField`) and nothing reads `message.model`.
+16. Fail fast. Missing inputs, unknown keys, wrong types, missing files, missing prices
+    under a cost cap, and unknown agent or tool names raise immediately, with the field
+    path and an actionable hint. Nothing is guessed, coerced, silently defaulted or
+    skipped, and no error echoes a secret value.
+17. Flexibility lives in the architecture, never in lenient inputs: dependency
+    injection, protocols, composition and small modules with rigid contracts make
+    providers, model clients, tools, prompts and agents swappable.
 
 ## 10. Known limits (v1)
 

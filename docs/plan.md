@@ -10,6 +10,36 @@ in `docs/contracts/`, one file per package.
 
 ---
 
+## Design principles
+
+1. **Simple, rigid edges that fail fast.** Every configuration boundary (config files,
+   frontmatter, tool configurations, eval suites and datasets) is validated by a strict
+   Pydantic model with no type conversion. A missing, unknown or wrongly typed input
+   fails at once, with its source, field path and an actionable hint. Nothing is
+   guessed, coerced or skipped. Model-facing inputs (tool arguments, emitted output) are
+   validated against their schemas too, and failures go back to the model as readable
+   feedback (self-healing).
+2. **No silent defaults.** A default is defined once, explicitly, on its settings-model
+   field, with its meaning documented; nothing else restates or overrides it. A field
+   with no universally correct value (provider kind, model ids, Bedrock region, prompts,
+   output models, tool names, file paths) is required. `None` has one documented
+   meaning per field.
+3. **No environment interpolation and no type conversion.** One named file is loaded by
+   one pipeline into one model. Values are never pulled from the environment, converted,
+   merged from layers or override files, or inferred. Values that exist only at run time
+   (a database path on the command line) are passed by the composition root as typed
+   values. Credentials are secrets, not configuration: they come only from each
+   provider's credential chain.
+4. **Flexibility lives in the architecture.** Dependency injection, protocols,
+   composition and small modules with rigid, traceable contracts make providers, model
+   clients, tools, prompts and agents swappable. Flexibility never means lenient inputs.
+5. **Lean tests; validation stays paramount.** One sharp test per behaviour or contract
+   clause, with no duplicate coverage. The fake server is feature-complete. Every work
+   package has an end-to-end integration test against the fake server with the real SDK,
+   because the system must work the first time it runs.
+
+---
+
 ## 1. Goal
 
 Ship three packages in one uv workspace:
@@ -47,8 +77,10 @@ Required agent classes:
 - **Claude through the Anthropic API or Amazon Bedrock**, chosen by the injected
   `ModelProvider` and reached through the official `anthropic` SDK clients; never OpenAI.
 - **No live calls to either provider** without explicit user approval and cost limits.
-- **Configuration.** Everything is configurable in YAML and validated by frozen Pydantic
-  models with `extra="forbid"`. The model id and effort have no hidden defaults.
+- **Configuration.** Everything is configurable in YAML and validated by strict, frozen
+  Pydantic models with `extra="forbid"`, through the one `base_harness.config` pipeline
+  (design principles 1–3). Every CLI command names its configuration explicitly (a file
+  or a packaged config by name). The model id and effort have no hidden defaults.
 - **Design.**
   - Vanilla LangGraph: `StateGraph` plus small custom modules. No prebuilt agents and no
     LangChain chat models.
@@ -89,7 +121,8 @@ Required agent classes:
 - **Tools.** A tool library of pure functions, registered and injected per agent. Each
   tool has a typed config object that lives in the agent's YAML.
 - **Testing.**
-  - Many unit tests.
+  - Unit tests for every contract clause, kept lean: one sharp test per behaviour, no
+    duplicate coverage (user, 2026-12-15).
   - Integration tests mock only the unreachable provider services: a local fake Claude
     server speaks the real wire protocols of the Anthropic API, Bedrock Mantle and
     bedrock-runtime, so the real SDK, authentication, HTTP, graphs, SQLite and files all
@@ -111,7 +144,7 @@ Required agent classes:
 | D8 | The fake Claude server ships in the library as `base_harness.testing`. It is stdlib-only, and the core library never imports it. | Downstream projects reuse it to test their own agents offline. The user requires realistic, minimally mocked tests. |
 | D9 | Run-scoped overrides travel in `RunnableConfig["configurable"]` under one key, as a frozen `RunSettings`. Children get derived configs; the thread id is checked and never changed. | The brief asks for config cascading through `RunnableConfig`, with immutability and a constant `thread_id`. |
 | D10 | Operator reminders (missing `emit_output`, gate feedback) are sent as user-turn text or `tool_result` content, not mid-conversation system messages. | This works on every Claude model and endpoint. Mid-conversation system messages are model-gated. |
-| D11 | Default models: `claude-opus-5-5` (a neutral id). Effort `xhigh` for hard roles (supervisor, gated analyst, verifier, judge) and `low` for easy roles and subagents. Every value is set in YAML. | This mirrors the user's hard/easy rule from `CLAUDE.md` and uses one model, so there is one cache namespace. |
+| D11 | Models in the packaged configs: `claude-opus-5-5` (a neutral id). Effort `xhigh` for hard roles (supervisor, gated analyst, verifier, judge) and `low` for easy roles and subagents. Model id and effort are required settings with no default, so every value is written in YAML. | This mirrors the user's hard/easy rule from `CLAUDE.md` and uses one model, so there is one cache namespace. |
 | D12 | No live calls to either provider without explicit user approval and cost limits. Gate G6 stays `blocked` until then. | No live credentials are authorised for this library (see the user's `CLAUDE.md`). |
 | D13 | Neutral model identifiers everywhere outside `providers/`: `ModelIdentifierField`, an allow-list (`^[a-z0-9]+(-[a-z0-9]+)*$`) on every neutral-id field. A response's identity is the neutral id that was requested, never `message.model`. | Wire ids differ per provider (`anthropic.` prefixes, inference profiles, ARNs); one agent YAML must run on either provider, and fallback pinning, metrics and prices must not leak wire ids. |
 | D14 | The refusal fallback is client-side on every provider. | Bedrock has no server-side `fallbacks`; one mechanism behaves the same everywhere. |
@@ -161,14 +194,15 @@ starts.
 Every gate is run by an agent that did not write the code under test.
 
 The user requires maximum rigour, with **adversarial self-review subagents spawned
-regularly**. Their job is to break things, not to approve them.
+regularly**. Their job is to break things, not to approve them. Reviews are
+proportionate: one adversarial review plus one verification round per work package.
 
 | Gate | What is verified | How |
 |---|---|---|
 | G0 Adversarial design review | The contracts are consistent, complete and implementable against the real SDK and LangGraph versions. There are no API-protocol violations (tool_result grouping, append-only history, forced tool choice), no layering cycles, and no gaps against the brief. | An adversarial reviewer reads every contract plus the research notes before implementation. Findings are fixed in the contracts first |
 | G1 Static + unit | Lint, format, strict type checking and the full suite | `uv run ruff check`, `uv run ruff format --check`, `uv run python -m mypy`, `uv run python -m pytest` |
-| G2 Adversarial review (per WP, plus one cross-package review per wave) | The code conforms to `docs/contracts/`. Tests are not vacuous: deleting a check makes a test fail. Edge cases are covered and there are no band-aids. Docstrings, naming and length follow the rules. | A reviewer subagent reads the diff and the contract, runs probes and mutants on copies, and reports findings, which are fixed before the commit |
-| G3 Live example (offline) | The real `harness-graphs` CLI runs end to end in a subprocess against the fake Claude server, with `--provider-config` on the Anthropic API surface and a smoke run on each Bedrock surface. The trace log is readable, the SQLite checkpoint resumes, the thread id is constant and caching markers are on the wire. `harness-evals run` produces a report. | A validation subagent runs the commands and inspects the logs, the journal and the report |
+| G2 Adversarial review (per WP, plus one cross-package review per wave) | The code conforms to `docs/contracts/`. Edges are rigid: bad inputs fail fast with a field path and hint, and no default is defined twice. Tests are lean and not vacuous: deleting a check makes a test fail. Edge cases are covered and there are no band-aids. Docstrings, naming and length follow the rules. | One reviewer subagent reads the diff and the contract, runs probes and **at least 5 mutants on the riskiest logic** on copies, and reports findings; after the fixes, one verification round confirms them before the commit |
+| G3 Live example (offline) | The real `harness-graphs` CLI runs end to end in a subprocess against the fake Claude server, with an explicit `--config` or `--packaged-config`, `--database` and `--provider-config` on the Anthropic API surface, and a smoke run on each Bedrock surface. The trace log is readable, the SQLite checkpoint resumes, the thread id is constant and caching markers are on the wire. `harness-evals run` produces a report. | A validation subagent runs the commands and inspects the logs, the journal and the report |
 | G4 Clean-room install | A fresh clone with `uv sync --locked` passes the suite. The library wheel builds alone, installs into a clean venv, and runs an agent against the fake server without `graphs`/`evals` installed. | A validation subagent works in a temporary directory |
 | G5 Docs | A cold-start agent can find each pattern from the READMEs alone | A reviewer answers a fixed question list using only the docs |
 | G6 Live smoke | A live smoke run on **one** provider: real-model behaviour and evals, and a check that Bedrock responses carry the `request-id` header (F19) | `BASE_HARNESS_LIVE_TESTS=1 uv run python -m pytest -m live` in its own process (the root `conftest.py` then deselects every other test and does not apply the safety net). **Blocked** until the user approves, and credentials, verified prices and a cost cap exist (D12) |
@@ -202,9 +236,9 @@ regularly**. Their job is to break things, not to approve them.
 | WP | Status | Commit | Notes |
 |---|---|---|---|
 | WP0 | done | e99e8cc | scaffold, plan, architecture, contracts |
-| WP1 | implemented; provider delta pending; G2 review pending | | G0 delta landed (`recoverable_by_model`, two model errors, `ImmutableMapping`/`FrozenMapping`, `updated_settings`, `types/enumerations.py`, `InvocationIdentifier`, strict YAML 1.2 loader). Provider delta (`.scratch/provider-redesign.md` §9): `ModelIdentifierField`/`validate_model_identifier`, provider-neutral `model_errors` |
+| WP1 | implemented; provider delta and rigid-edges delta pending; G2 review pending | | G0 delta landed (`recoverable_by_model`, two model errors, `ImmutableMapping`/`FrozenMapping`, `updated_settings`, `types/enumerations.py`, `InvocationIdentifier`). Provider delta (`.scratch/provider-redesign.md` §9): `ModelIdentifierField`/`validate_model_identifier`, provider-neutral `model_errors`. Rigid-edges delta (`.scratch/rigid-edges-steer.md` S1, `contracts/core.md`): delete `environment_interpolation.py`, `yaml_core_schema.py`, `deep_merge.py`, the override and packaged loaders, the sequence loaders and `EnvironmentVariableMissingError`; strict SafeLoader rejections; JSON-compatibility check; strict JSON-mode validation; strict `HarnessSettings`/`HarnessDataModel`; top-level `updated_settings`; `FrozenMapping` from `dict`/`ImmutableMapping` only; `TraceVerbosity.SILENT` |
 | WP2 | implemented; provider delta pending | | G0 delta and G2 fix round landed. Provider delta (`.scratch/provider-redesign.md` §7, §8; `contracts/testing.md`): `FakeClaudeServer`, three surfaces by path, AWS eventstream, `base_url_for`, `applied_fake_credentials`, `FakeClaude*` names, root `conftest.py` |
-| WP3–WP11 | todo | | contracts updated for G0 and the provider redesign v2 (2026-12-14); G0-R2 review of the contract diff pending |
+| WP3–WP11 | todo | | contracts updated for G0, the provider redesign v2 (2026-12-14) and the rigid-edges steer (2026-12-15); G0-R2 review of the contract diff pending |
 
 ## 8. Decision log (append-only)
 
@@ -244,3 +278,10 @@ regularly**. Their job is to break things, not to approve them.
 | 2026-12-14 | Documented commands use module invocation: `uv run python -m mypy`, `uv run python -m pytest` | Works everywhere without launcher executables |
 | 2026-12-15 | G0-R2 resolutions (R2-01–R2-08): live tests run in their own process (`-m live`, no safety net, other tests deselected); the fake `anthropic` surface accepts `x-api-key` or Bearer; the safety net scrubs every credential-chain variable of botocore and the SDK; 408 and 409 are retryable like the SDK, `APIResponseValidationError` → `ModelResponseInvalidError`; workspace composition roots may import `providers`; the demo passes the fake server's region explicitly; presets ship empty price tables; per-endpoint Bedrock bearer variables documented | Adversarial pass on the redesign contract diff (`.scratch/g0r-provider-review.md`, G0-R2) |
 | 2026-12-15 | Authors run in layer-ordered waves (§4 table); a package spanning two layers has one author per part and one commit; no orchestrator-written stub files | `models/` and `tools/` need WP6's events and dispatcher, not just three small files; stubs would put authors on unlanded code |
+| 2026-12-15 | S1, the config pipeline: one rigid path, `load_settings(path, model)` (UTF-8 read → strict `SafeLoader` that only rejects duplicate keys, anchors, aliases, the merge key and non-standard tags → mapping root → JSON-compatible data → strict JSON-mode validation → frozen model) plus `validate_settings` for parsed data. Deleted: `${env:}` interpolation and every `environment=` parameter, `yaml_core_schema.py`, `deep_merge.py`, override and layered loading, `load_packaged_settings`, `parse_settings_text`, the sequence loaders and `EnvironmentVariableMissingError`. `HarnessSettings`/`HarnessDataModel` are strict; `updated_settings` replaces top-level fields only; `FrozenMapping` validates from a `dict` (or its own `ImmutableMapping`) only; `TraceVerbosity` is `silent`/`summary`/`full`; eval datasets are a `{cases: [...]}` mapping document | User steer (`.scratch/rigid-edges-steer.md`): rigid edges, no interpolation, no type conversion; one file is one model |
+| 2026-12-15 | S1, defaults: a default is defined once, explicitly, as `Field(default=..., description=...)` on its settings-model field; nothing else restates or overrides it (no CLI option defaults, no `value or fallback`, no second constant, no packaged YAML repeating it). Required: provider `kind`, model ids, Bedrock `aws_region` (no `AWS_REGION` fallback), prompt template names, output models, tool names (emit tool names included) and file paths. `None` defaults have one documented meaning | User clarification: "config models can declare defaults, so long as they are consistently defined in one place only and nicely explicit" |
+| 2026-12-15 | S1, explicit selection: every CLI command names its config (`--config PATH` or `--packaged-config NAME`, `--provider NAME` or `--provider-config PATH`, `--suite PATH`); `export-config` commands write packaged configs to files. Run-time values are typed values from the composition root: the graphs CLI requires `--database PATH` and passes the sqlite tools' typed configuration as `provided_tool_configurations` (bindings write `configuration: null`). **R-F12 (`${env:HARNESS_SALES_DATABASE:-...}`) superseded** | No implicit config fallbacks; interpolation is gone |
+| 2026-12-15 | The run budget is runtime configuration: `HarnessRuntimeSettings.run_budget`, held and enforced by the `RunBudgetLedger`. `RunSettings.budget`, `ModelRequest.budget`, the `budget` parameter of `StructuredCompletion.complete` and `HarnessRuntime.build_run_settings` removed | `RunSettings.budget = None` meant "the runtime default" or "no cap" depending on whether `build_run_settings` had run: a silent fallback with two meanings |
+| 2026-12-15 | S2: fail fast everywhere. Missing inputs, unknown keys, wrong types, missing files, missing prices under a cost cap, and unknown agent or tool names raise at once with the field path and a hint; nothing is guessed, coerced, defaulted or skipped; errors never echo secrets | User steer: silent defaults cause unpredictable, hard-to-trace behaviour |
+| 2026-12-15 | S3: lean tests. The fake server is feature-complete (three surfaces, protocol validation, eventstream): no new protocol rules or features unless a later WP cannot be tested without them. One test per behaviour or contract clause; parametrise only where inputs vary; no duplicate unit/integration coverage; every WP keeps an end-to-end test against `FakeClaudeServer` with the real SDK. G2 is one adversarial review plus one verification round, with at least 5 mutants on the riskiest logic | User steer: the testing system was over the top; validation stays paramount |
+| 2026-12-15 | S4: flexibility lives in the architecture (dependency injection, protocols, composition, small modules with rigid contracts), never in lenient inputs | User steer |
