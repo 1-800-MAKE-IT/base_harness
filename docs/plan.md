@@ -130,9 +130,9 @@ different subagent (gate G2) before it is committed.
 | WP0 | `chore: scaffold workspace, plan and architecture` | pyproject, workspace members, tooling config, docs, CLAUDE.md, README skeleton | - |
 | WP1 | `feat(core): central errors, custom types and YAML config loading` | `errors/` (incl. `recoverable_by_model`), `types/` (incl. `enumerations.py`), `config/` (incl. `FrozenMapping`, `updated_settings`) | WP0 |
 | WP2 | `feat(testing): fake Claude server speaking the Messages wire protocols` | `testing/` (incl. protocol validation, the three surfaces and AWS eventstream), the root `conftest.py` safety net | WP0 |
-| WP3 | `feat(models): model providers and the Claude model client with prompt caching and usage` | `providers/` (`contracts/providers.md`: Anthropic API and Bedrock providers, prices, presets) and `models/` (`contracts/models.md`: own retries and the run budget ledger) | WP1, WP2 (+ WP6's shared files, see below) |
-| WP4 | `feat(prompts): Jinja prompt library, git-backed versioning and skills` | `prompts/`, `prompt_templates/`, `skills/`, `.githooks/` | WP1 |
-| WP5 | `feat(tools): tool registry, injection, self-healing execution and tool library` | `tools/`, `tool_library/` | WP1 |
+| WP3 | `feat(models): model providers and the Claude model client with prompt caching and usage` | `providers/` (`contracts/providers.md`: Anthropic API and Bedrock providers, prices, presets) and `models/` (`contracts/models.md`: own retries and the run budget ledger) | WP1, WP2; `models/` also WP6 |
+| WP4 | `feat(prompts): Jinja prompt library, git-backed versioning and skills` | `prompts/`, `prompt_templates/`, `skills/`, `.githooks/` | WP1; `skills/` also WP5 |
+| WP5 | `feat(tools): tool registry, injection, self-healing execution and tool library` | `tools/`, `tool_library/` | WP1, WP6 |
 | WP6 | `feat(runtime): observability, run context cascade and checkpointers` | `observability/`, `runtime/`, `checkpointing/` | WP1 |
 | WP7 | `feat(agents): structured output and ReAct / gated ReAct agents` | `structured_output/`, `agents/` (all agent settings, state, nodes, react core and gate) | WP3–WP6 |
 | WP8 | `feat(agents): supervisor agent, delegation and composition root` | `agents/` (supervisor, delegation, factory), `composition/` (incl. `validate_agent_tree`) | WP7 |
@@ -140,12 +140,21 @@ different subagent (gate G2) before it is committed.
 | WP10 | `feat(evals): configurable AI-as-a-judge eval CLI` | `evals/` | WP8 (WP9 for its packaged suite) |
 | WP11 | `docs: READMEs throughout, architecture tests and validation evidence` | READMEs, `tests/architecture/`, tracker | all |
 
-Packages that touch separate files run in parallel: WP1 with WP2; WP3, WP4, WP5 and WP6
-together; WP9 with WP10. WP3 and WP5 import `EventScope` (`observability/event_scope.py`),
-and WP3 imports `RunBudgetSettings` (`runtime/run_budget_settings.py`), both owned by
-WP6. The orchestrator creates the small shared files `event_scope.py`,
-`trace_settings.py` (no prices) and `run_budget_settings.py` from `contracts/runtime.md`
-before spawning the wave, and WP6 owns them after.
+Authors are scheduled in waves that follow the import layers (architecture §1), so every
+author builds on landed code and never on stubs. A work package that spans two layers has
+one author per part and is committed once, when both parts have passed G2:
+
+| Wave | Runs in parallel | Layer |
+|---|---|---|
+| A | WP1 ∥ WP2 | 0–1, testing |
+| B | WP6 (observability, runtime, checkpointing) ∥ WP3 part 1 (`providers/`) ∥ WP4 part 1 (`prompts/`, `prompt_templates/`, `.githooks/`) | 2, and 3 for prompts (needs only layers 0–1) |
+| C | WP3 part 2 (`models/`) ∥ WP5 (`tools/`, `tool_library/`) | 3 |
+| D | WP4 part 2 (`skills/`) | 4 |
+| E | WP7, then WP8 | 4–6 |
+| F | WP9 ∥ WP10, then WP11 | members, docs |
+
+Each wave ends with a cross-package adversarial review of its packages before the next wave
+starts.
 
 ## 5. Validation gates
 
@@ -234,3 +243,4 @@ regularly**. Their job is to break things, not to approve them.
 | 2026-12-14 | `anthropic[bedrock]` stays mandatory for every user (F18) | One install path; no raw `ModuleNotFoundError` branch |
 | 2026-12-14 | Documented commands use module invocation: `uv run python -m mypy`, `uv run python -m pytest` | Works everywhere without launcher executables |
 | 2026-12-15 | G0-R2 resolutions (R2-01–R2-08): live tests run in their own process (`-m live`, no safety net, other tests deselected); the fake `anthropic` surface accepts `x-api-key` or Bearer; the safety net scrubs every credential-chain variable of botocore and the SDK; 408 and 409 are retryable like the SDK, `APIResponseValidationError` → `ModelResponseInvalidError`; workspace composition roots may import `providers`; the demo passes the fake server's region explicitly; presets ship empty price tables; per-endpoint Bedrock bearer variables documented | Adversarial pass on the redesign contract diff (`.scratch/g0r-provider-review.md`, G0-R2) |
+| 2026-12-15 | Authors run in layer-ordered waves (§4 table); a package spanning two layers has one author per part and one commit; no orchestrator-written stub files | `models/` and `tools/` need WP6's events and dispatcher, not just three small files; stubs would put authors on unlanded code |
