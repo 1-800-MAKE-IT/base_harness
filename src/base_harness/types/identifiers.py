@@ -28,7 +28,7 @@ Public names:
 Invariants:
 - Rules are checked with a full match, so a trailing newline is rejected.
 - Error messages, hints and details state the rule, never the rejected value: a value
-  may come from the environment and hold a secret (the field path or caller locates it).
+  may be a secret pasted into the wrong field (the field path or caller locates it).
 
 This module does NOT validate thread ids or tool call identifiers: they come from
 callers or the API and are only wrapped.

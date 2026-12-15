@@ -10,10 +10,11 @@ Public names:
   - It is hashable when its values are hashable (``TypeError`` otherwise).
   - It survives ``copy.copy``, ``copy.deepcopy`` (which detaches nested values) and
     ``pickle``, keeping its type.
-  - Its Pydantic schema validates from any mapping (also in strict mode, where a plain
-    ``dict`` schema would accept only ``dict``) and dumps a plain dict.
-    ``base_harness.config.FrozenMapping`` uses this schema; annotate model fields with
-    ``FrozenMapping``, not with this class.
+  - Its Pydantic schema is a ``dict[K, V]`` schema that stores an ``ImmutableMapping``
+    and dumps a plain dict. In strict mode (every settings model) it accepts only a
+    ``dict``, which is what a JSON object parses to; other mappings are rejected, never
+    converted. ``base_harness.config.FrozenMapping`` uses this schema; annotate model
+    fields with ``FrozenMapping``, not with this class.
 
 Users: ``ToolCall.arguments``, ``FrozenMapping`` fields in settings and data models.
 
@@ -90,27 +91,14 @@ class ImmutableMapping[KeyT, ValueT](Mapping[KeyT, ValueT]):
             keys_schema=handler.generate_schema(key_type),
             values_schema=handler.generate_schema(value_type),
         )
-        immutable_mapping_schema = core_schema.no_info_after_validator_function(
-            cls, plain_dict_schema
-        )
 
-        # Strict mode makes dict_schema accept only dict instances, so other mappings
-        # (an ImmutableMapping from another model, a MappingProxyType) become dicts first.
-        return core_schema.no_info_before_validator_function(
-            _plain_dict_from_mapping,
-            immutable_mapping_schema,
+        return core_schema.no_info_after_validator_function(
+            cls,
+            plain_dict_schema,
             serialization=core_schema.plain_serializer_function_ser_schema(
                 dict, return_schema=plain_dict_schema
             ),
         )
-
-
-def _plain_dict_from_mapping(value: object) -> object:
-    """Return a non-dict ``Mapping`` as a dict; leave every other value for validation."""
-    if isinstance(value, Mapping) and not isinstance(value, dict):
-        return dict(value)
-
-    return value
 
 
 def _key_and_value_types(source_type: Any) -> tuple[Any, Any]:
