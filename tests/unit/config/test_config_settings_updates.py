@@ -7,10 +7,11 @@ Contract under test
   the old values), and a mapping field becomes exactly the given mapping.
 - Unchanged fields keep their values exactly (tuple, ``Path``, enum, float, frozen
   mapping, nested model), and the original model is never changed.
-- Changes are validated in strict JSON mode: an enum's string value is accepted, a
-  string for an int fails with the field path, and model validators run again.
+- Changes may be typed Python values (a ``Path``, an enum member, a tuple) or JSON
+  forms (an enum's string value); they are validated in strict JSON mode, so a string
+  for an int fails with the field path, and model validators run again.
 - A key that is not a field raises ``ConfigurationValidationError`` listing it; a value
-  that is not JSON-compatible (a ``Path``) raises ``ConfigurationParseError``.
+  that cannot be serialised raises ``ConfigurationParseError``.
 """
 
 from pathlib import Path
@@ -107,8 +108,19 @@ def test_unknown_fields_are_rejected_before_validation() -> None:
     ]
 
 
-def test_changes_must_be_json_compatible() -> None:
+def test_typed_python_values_are_accepted() -> None:
+    updated = updated_settings(
+        ORIGINAL,
+        {"workspace": Path("elsewhere"), "effort": EffortLevel.MAX, "stop_words": ("STOP",)},
+    )
+
+    assert updated.workspace == Path("elsewhere")
+    assert updated.effort is EffortLevel.MAX
+    assert updated.stop_words == ("STOP",)
+
+
+def test_values_that_cannot_become_json_are_rejected() -> None:
     with pytest.raises(ConfigurationParseError) as caught:
-        updated_settings(ORIGINAL, {"workspace": Path("elsewhere")})
+        updated_settings(ORIGINAL, {"workspace": object()})
 
     assert caught.value.details["field_path"] == "workspace"
