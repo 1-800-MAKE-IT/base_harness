@@ -2,8 +2,11 @@
 
 Contract under test
 -------------------
-- Plain scalars resolve exactly as in PyYAML's ``SafeLoader`` (``off`` is false, ``017``
-  is 15); a quoted value stays a string. A leading byte order mark and CRLF work.
+- Unambiguous plain scalars resolve as in PyYAML's ``SafeLoader``; quoted and ``!!str``
+  scalars stay strings. A leading byte order mark and CRLF work.
+- A plain scalar that YAML 1.1 and 1.2 read differently raises with its line, column and
+  a hint to quote it: one case per family (boolean word, leading zero, binary, underscores,
+  sexagesimal).
 - Each loader rule rejects with ``ConfigurationParseError``, the 1-based line and
   column and a hint: a repeated key (also in ``details["key"]``), an anchor, an alias,
   a date (the hint says to quote it), a merge key, an explicit ``!!set``, a Python tag
@@ -31,13 +34,47 @@ def parse_error(text: str) -> ConfigurationParseError:
     return caught.value
 
 
-# ---- Standard resolution ----
+# ---- Plain scalars ----
 
 
-def test_scalars_resolve_as_in_safe_loader_and_quotes_keep_strings() -> None:
-    text = '﻿switch: off\r\noctal: 017\r\nquoted: "off"\r\nitems: [1, 2.5, null]\r\n'
+def test_unambiguous_scalars_resolve_and_quoted_scalars_stay_strings() -> None:
+    text = (
+        "\ufeffflag: true\r\ncount: 15\r\nratio: 0.5\r\nnothing: null\r\n"
+        "quoted: 'off'\r\nzero_padded: \"017\"\r\ntagged: !!str yes\r\n"
+    )
 
-    assert parse(text) == {"switch": False, "octal": 15, "quoted": "off", "items": [1, 2.5, None]}
+    assert parse(text) == {
+        "flag": True,
+        "count": 15,
+        "ratio": 0.5,
+        "nothing": None,
+        "quoted": "off",
+        "zero_padded": "017",
+        "tagged": "yes",
+    }
+
+
+@pytest.mark.parametrize(
+    ("value", "description"),
+    [
+        ("off", "a YAML 1.1 boolean word"),
+        ("017", "a number with a leading zero"),
+        ("0b101", "a binary or signed hexadecimal number"),
+        ("1_000.5", "a number with underscores"),
+        ("10:30", "a sexagesimal number"),
+    ],
+)
+def test_plain_scalars_read_differently_by_yaml_versions_are_rejected(
+    value: str, description: str
+) -> None:
+    error = parse_error(f"name: a\nvalue: {value}\n")
+
+    assert error.message == (
+        f"Invalid YAML in settings.yaml at line 2, column 8: this plain value is "
+        f"{description}, which YAML 1.1 and YAML 1.2 read differently."
+    )
+    assert error.hint is not None
+    assert "Quote it" in error.hint
 
 
 # ---- Loader rules ----

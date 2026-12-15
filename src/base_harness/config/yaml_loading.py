@@ -9,13 +9,14 @@ Public name:
   frontmatter) call it and then ``validate_settings``.
 
 Strict loader rules (a ``yaml.SafeLoader`` subclass that only rejects, never converts):
-- Plain scalars resolve exactly as in PyYAML's ``SafeLoader`` (YAML 1.1): ``yes``,
-  ``no``, ``on`` and ``off`` are booleans, ``017`` is the octal 15 and ``1:20`` is 80.
-  Strict validation then rejects a value of the wrong type, so quote every string that
-  looks like a number, a boolean or null.
+- Plain scalars resolve as in PyYAML's ``SafeLoader`` (YAML 1.1), but a plain scalar
+  that YAML 1.1 and 1.2 read differently raises (line, column) before any conversion:
+  ``yes``/``no``/``on``/``off``/``y``/``n`` in any case, a leading zero (``017``),
+  ``0b101``, ``+0x1F``, underscores (``1_000``) and sexagesimal (``10:30``). Quoted and
+  ``!!str`` scalars are not checked. Quote every string that looks like a number, a
+  boolean or null: strict validation rejects a value of the wrong type.
 - A key repeated in one mapping raises (key, line, column).
-- Anchors (``&name``) and aliases (``*name``) raise: write each value out in full (this
-  also rules out alias bombs).
+- Anchors (``&name``) and aliases (``*name``) raise (no alias bombs): write values out.
 - Only the standard null, bool, int, float, str, seq and map types are allowed, written
   plainly or tagged (``!!int``). Anything else raises with its line and column: dates
   and times (quote them), merge keys (``<<``), ``!!set``, ``!!omap``, ``!!binary``,
@@ -25,13 +26,13 @@ Strict loader rules (a ``yaml.SafeLoader`` subclass that only rejects, never con
   as ``1:`` or ``true:`` and infinite or NaN numbers raise.
 - A leading byte order mark is skipped.
 
-Errors: ``ConfigurationParseError``. Details: ``source``; the 1-based ``line`` and
-``column`` when known; ``key`` for a repeated key; ``field_path`` for JSON-incompatible
-data.
+Errors: ``ConfigurationParseError``. Details: ``source``; 1-based ``line``/``column`` when
+known; ``key`` for a repeated key; ``field_path`` for JSON-incompatible data.
 
 This module does NOT read files (``settings_loading.py`` does) or validate.
 """
 
+import re
 from collections.abc import Hashable
 from typing import Any, ClassVar, NoReturn
 
@@ -47,6 +48,7 @@ _ALLOWED_TAGS = tuple(
     f"{_STANDARD_TAG_PREFIX}{name}"
     for name in ("null", "bool", "int", "float", "str", "seq", "map")
 )
+_STRING_TAG = f"{_STANDARD_TAG_PREFIX}str"
 
 _ANCHOR_HINT = "Remove anchors and aliases; write each value out in full."
 _DUPLICATE_KEY_HINT = "Keep each key once per mapping; combine the repeated entries."
@@ -55,6 +57,23 @@ _TYPE_HINT = (
     "booleans and null are allowed (no merge keys, sets or custom tags)."
 )
 _ROOT_HINT = "Write the document as a mapping of key: value pairs."
+_AMBIGUOUS_HINT = "Quote it if it is a string; otherwise write plain decimal, true or false."
+
+# Plain scalar spellings that YAML 1.1 (PyYAML) and YAML 1.2 read differently (full match).
+_AMBIGUOUS_PLAIN_SCALARS = tuple(
+    (description, re.compile(pattern))
+    for description, pattern in (
+        ("a YAML 1.1 boolean word", r"(?i:yes|no|on|off|y|n)"),
+        ("a number with a leading zero", r"[-+]?0[0-9_]+"),
+        ("a binary or signed hexadecimal number", r"[-+]?0b[01_]+|[-+]0x[0-9a-fA-F_]+"),
+        (
+            "a number with underscores",
+            r"(?=.*_)[-+]?(?:[0-9][0-9_]*(?:\.[0-9_]*)?|\.[0-9_]+|0x[0-9a-fA-F_]+)"
+            r"(?:[eE][-+]?[0-9]+)?",
+        ),
+        ("a sexagesimal number", r"[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+(?:\.[0-9_]*)?"),
+    )
+)
 
 
 class _LoaderRuleViolation(yaml.MarkedYAMLError):
@@ -71,6 +90,17 @@ def _reject_unsupported_type(_loader: yaml.SafeLoader, node: yaml.Node) -> NoRet
     raise _LoaderRuleViolation(
         f"unsupported YAML type {type_name!r}", node.start_mark, hint=_TYPE_HINT
     )
+
+
+def _reject_ambiguous_plain_scalar(event: yaml.ScalarEvent) -> None:
+    """Raise when a plain scalar's text means one thing in YAML 1.1 and another in 1.2."""
+    for description, pattern in _AMBIGUOUS_PLAIN_SCALARS:
+        if pattern.fullmatch(event.value) is not None:
+            raise _LoaderRuleViolation(
+                f"this plain value is {description}, which YAML 1.1 and YAML 1.2 read differently",
+                event.start_mark,
+                hint=_AMBIGUOUS_HINT,
+            )
 
 
 class _StrictLoader(yaml.SafeLoader):
@@ -90,6 +120,10 @@ class _StrictLoader(yaml.SafeLoader):
             raise _LoaderRuleViolation(
                 "anchors and aliases are not supported", event.start_mark, hint=_ANCHOR_HINT
             )
+
+        # Plain style only: quoted and !!str scalars are strings in every YAML version.
+        if isinstance(event, yaml.ScalarEvent) and event.style is None and event.tag != _STRING_TAG:
+            _reject_ambiguous_plain_scalar(event)
 
         return super().compose_node(parent, index)
 
