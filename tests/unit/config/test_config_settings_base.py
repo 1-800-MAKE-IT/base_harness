@@ -7,7 +7,8 @@ Contract under test
   tuple are rejected (no coercion).
 - Instances are frozen: assigning a field raises ``ValidationError``.
 - Unknown keys are rejected (``extra="forbid"``).
-- A missing value takes the default declared on the field.
+- A missing value takes the default declared on the field; a default written in the
+  wrong type fails as soon as the model is used (``validate_default=True``).
 
 Both bases are tested with the same cases through parametrisation.
 """
@@ -31,6 +32,14 @@ class ExampleData(HarnessDataModel):
     retries: int = Field(default=3, description="Retries after the first attempt.")
     effort: EffortLevel = Field(default=EffortLevel.LOW, description="Model effort.")
     tools: tuple[str, ...] = Field(default=(), description="Tool names; none by default.")
+
+
+class WrongDefaultSettings(HarnessSettings):
+    retries: int = Field(default="3", description="Wrong type.")  # type: ignore[assignment]
+
+
+class WrongDefaultData(HarnessDataModel):
+    retries: int = Field(default="3", description="Wrong type.")  # type: ignore[assignment]
 
 
 MODEL_TYPES: list[type[BaseModel]] = [ExampleSettings, ExampleData]
@@ -76,3 +85,11 @@ def test_unknown_keys_are_rejected(model_type: type[BaseModel]) -> None:
 
     assert caught.value.errors()[0]["type"] == "extra_forbidden"
     assert caught.value.errors()[0]["loc"] == ("nmae",)
+
+
+@pytest.mark.parametrize("model_type", [WrongDefaultSettings, WrongDefaultData])
+def test_defaults_in_the_wrong_type_fail(model_type: type[BaseModel]) -> None:
+    with pytest.raises(ValidationError) as caught:
+        model_type.model_validate({})
+
+    assert caught.value.errors()[0]["loc"] == ("retries",)

@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 from pydantic import Field, model_validator
 
-from base_harness.config import FrozenMapping, HarnessSettings, ImmutableMapping, updated_settings
+from base_harness.config import FrozenMapping, HarnessSettings, updated_settings
 from base_harness.errors import ConfigurationParseError, ConfigurationValidationError
 from base_harness.types import EffortLevel
 
@@ -37,7 +37,7 @@ class ModelSettings(HarnessSettings):
     temperature: float = Field(default=1.0, description="Sampling temperature.")
     stop_words: tuple[str, ...] = Field(default=(), description="Stop sequences.")
     workspace: Path | None = Field(default=None, description="None means no workspace.")
-    headers: FrozenMapping[str, str] = Field(default=ImmutableMapping(), description="Extra.")
+    headers: FrozenMapping[str, str] = Field(default={}, description="Extra.")
     caching: CachingSettings = Field(default=CachingSettings(), description="Caching.")
 
     @model_validator(mode="after")

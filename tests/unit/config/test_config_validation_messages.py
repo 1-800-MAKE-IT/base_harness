@@ -35,7 +35,6 @@ from pydantic import (
 from base_harness.config import (
     FrozenMapping,
     HarnessSettings,
-    ImmutableMapping,
     load_settings,
     validate_settings,
 )
@@ -80,8 +79,8 @@ class EveryFieldType(HarnessSettings):
     item: Annotated[FirstKind | SecondKind, Field(discriminator="kind")] | None = None
     plain_union: int | bool = 0
     model_union: Inner | FirstKind | None = None
-    mapping: FrozenMapping[str, int] = ImmutableMapping()
-    int_keys: FrozenMapping[int, Inner] = ImmutableMapping()
+    mapping: FrozenMapping[str, int] = Field(default={}, description="Counts.")
+    int_keys: FrozenMapping[int, Inner] = Field(default={}, description="By number.")
     nested: Inner = Inner()
     numbers: tuple[int, ...] = ()
     text_or_list: str | list[str] = ""

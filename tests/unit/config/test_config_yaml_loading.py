@@ -1,4 +1,4 @@
-"""Unit tests for the strict YAML loader: ``base_harness.config.parse_yaml_mapping_text``.
+"""Unit tests for the strict YAML loader: ``base_harness.config.parse_yaml_mapping``.
 
 Contract under test
 -------------------
@@ -18,13 +18,13 @@ Contract under test
 
 import pytest
 
-from base_harness.config import parse_yaml_mapping_text
+from base_harness.config import parse_yaml_mapping
 from base_harness.errors import ConfigurationParseError
 
 
 def parse(text: str) -> dict[str, object]:
     """Parse mapping-rooted YAML text with a fixed source description."""
-    return parse_yaml_mapping_text(text, source_description="settings.yaml")
+    return parse_yaml_mapping(text, source_description="settings.yaml")
 
 
 def parse_error(text: str) -> ConfigurationParseError:

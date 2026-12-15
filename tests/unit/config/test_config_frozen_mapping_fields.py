@@ -2,15 +2,17 @@
 
 Contract under test
 -------------------
-- Validation accepts a ``dict`` in code or a JSON object, validates keys and values
-  strictly, and stores ``ImmutableMapping`` values, nested ``FrozenMapping`` values
-  included.
-- Any other mapping (``MappingProxyType``, another model's ``ImmutableMapping``), a
-  loosely typed value and a non-mapping input fail with field paths.
+- Validation accepts a JSON object, and in code a ``dict`` or an ``ImmutableMapping``
+  (its own stored form, items validated again); it stores ``ImmutableMapping`` values,
+  nested ``FrozenMapping`` values included.
+- Any other mapping (``MappingProxyType``), a loosely typed value (also inside an
+  ``ImmutableMapping``) and a non-mapping input fail with field paths.
 - ``model_dump`` and ``model_dump_json`` give plain dicts and JSON objects, nested
   values included; a JSON dump validates back to an equal model.
-- Frozen models holding such fields are hashable, deep-copyable and picklable.
-- A declared ``ImmutableMapping()`` default is the frozen empty mapping.
+- Frozen models holding such fields are hashable and survive ``copy.deepcopy``,
+  ``model_copy(deep=True)`` and pickling.
+- A declared ``{}`` default is validated into a frozen ``ImmutableMapping`` in both
+  validation modes.
 - The JSON schema is a plain object schema without ``$defs`` entries for the mapping.
 
 Building ``Pipeline(stages={...})`` with dict literals also proves that mypy --strict
@@ -35,10 +37,10 @@ class Stage(HarnessSettings):
 class Pipeline(HarnessSettings):
     limits: FrozenMapping[str, int]
     nested: FrozenMapping[str, FrozenMapping[str, int]] = Field(
-        default=ImmutableMapping(), description="Nested limits; none by default."
+        default={}, description="Nested limits; none by default."
     )
     stages: FrozenMapping[str, Stage] = Field(
-        default=ImmutableMapping(), description="Stages by name; none by default."
+        default={}, description="Stages by name; none by default."
     )
 
 
@@ -56,16 +58,17 @@ def build_pipeline() -> Pipeline:
 def test_dicts_and_json_objects_become_immutable_mappings() -> None:
     from_code = Pipeline(limits={"calls": 3})
     from_json = Pipeline.model_validate_json('{"limits": {"calls": 3}}')
+    from_stored_form = Pipeline(limits=from_code.limits)
 
     assert type(from_code.limits) is ImmutableMapping
-    assert from_json == from_code
+    assert from_json == from_code == from_stored_form
 
 
 @pytest.mark.parametrize(
     ("limits", "location"),
     [
         (MappingProxyType({"calls": 3}), ("limits",)),
-        (ImmutableMapping({"calls": 3}), ("limits",)),
+        (ImmutableMapping({"calls": "3"}), ("limits", "calls")),
         ({"calls": "3"}, ("limits", "calls")),
         ([("calls", 3)], ("limits",)),
     ],
@@ -88,10 +91,12 @@ def test_nested_values_are_immutable_mappings() -> None:
 
 
 def test_declared_default_is_the_frozen_empty_mapping() -> None:
-    pipeline = Pipeline(limits={})
+    from_code = Pipeline(limits={})
+    from_json = Pipeline.model_validate_json('{"limits": {}}', strict=True)
 
-    assert type(pipeline.nested) is ImmutableMapping
-    assert pipeline.nested == {}
+    assert type(from_code.nested) is ImmutableMapping
+    assert type(from_json.nested) is ImmutableMapping
+    assert from_code.nested == from_json.nested == {}
 
 
 def test_field_values_cannot_be_mutated() -> None:
@@ -153,8 +158,8 @@ def test_models_survive_deepcopy_and_pickle() -> None:
     pipeline = build_pipeline()
 
     copied = copy.deepcopy(pipeline)
+    model_copied = pipeline.model_copy(deep=True)
     restored = pickle.loads(pickle.dumps(pipeline))
 
-    assert copied == pipeline
-    assert restored == pipeline
+    assert copied == model_copied == restored == pipeline
     assert type(restored.nested["outer"]) is ImmutableMapping

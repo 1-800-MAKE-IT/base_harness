@@ -11,10 +11,11 @@ Public names:
   - It survives ``copy.copy``, ``copy.deepcopy`` (which detaches nested values) and
     ``pickle``, keeping its type.
   - Its Pydantic schema is a ``dict[K, V]`` schema that stores an ``ImmutableMapping``
-    and dumps a plain dict. In strict mode (every settings model) it accepts only a
-    ``dict``, which is what a JSON object parses to; other mappings are rejected, never
-    converted. ``base_harness.config.FrozenMapping`` uses this schema; annotate model
-    fields with ``FrozenMapping``, not with this class.
+    and dumps a plain dict. It accepts a ``dict`` (what a JSON object parses to) or an
+    ``ImmutableMapping`` (its own stored form, whose items are validated again); in
+    strict mode (every settings model) any other mapping is rejected, never converted.
+    ``base_harness.config.FrozenMapping`` uses this schema; annotate model fields with
+    ``FrozenMapping``, not with this class.
 
 Users: ``ToolCall.arguments``, ``FrozenMapping`` fields in settings and data models.
 
@@ -91,14 +92,29 @@ class ImmutableMapping[KeyT, ValueT](Mapping[KeyT, ValueT]):
             keys_schema=handler.generate_schema(key_type),
             values_schema=handler.generate_schema(value_type),
         )
+        immutable_mapping_schema = core_schema.no_info_after_validator_function(
+            cls, plain_dict_schema
+        )
 
-        return core_schema.no_info_after_validator_function(
-            cls,
-            plain_dict_schema,
+        # JSON input goes straight to the dict schema, which keeps Pydantic's JSON-key
+        # handling ("1" for an int key); only Python input may be the stored form itself.
+        return core_schema.json_or_python_schema(
+            json_schema=immutable_mapping_schema,
+            python_schema=core_schema.no_info_before_validator_function(
+                _items_of_own_stored_form, immutable_mapping_schema
+            ),
             serialization=core_schema.plain_serializer_function_ser_schema(
                 dict, return_schema=plain_dict_schema
             ),
         )
+
+
+def _items_of_own_stored_form(value: object) -> object:
+    """Unwrap an ``ImmutableMapping`` into a dict for re-validation; leave all else as is."""
+    if isinstance(value, ImmutableMapping):
+        return dict(value)
+
+    return value
 
 
 def _key_and_value_types(source_type: Any) -> tuple[Any, Any]:

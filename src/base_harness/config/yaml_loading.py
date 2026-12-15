@@ -3,10 +3,10 @@
 Contract
 --------
 Public name:
-- ``parse_yaml_mapping_text(text, *, source_description) -> dict[str, object]``: parse
+- ``parse_yaml_mapping(text, *, source_description) -> dict[str, object]``: parse
   one YAML document whose root is a mapping and whose data is JSON-compatible.
-  ``load_settings`` uses it for files; owners of other YAML text (prompt and skill
-  frontmatter) call it and then ``validate_settings``.
+  ``load_settings`` uses it for files; owners of other YAML text (packaged documents,
+  prompt and skill frontmatter) call it and then ``validate_settings``.
 
 Strict loader rules (a ``yaml.SafeLoader`` subclass that only rejects, never converts):
 - Plain scalars resolve as in PyYAML's ``SafeLoader`` (YAML 1.1), but a plain scalar
@@ -29,7 +29,7 @@ Strict loader rules (a ``yaml.SafeLoader`` subclass that only rejects, never con
 Errors: ``ConfigurationParseError``. Details: ``source``; 1-based ``line``/``column`` when
 known; ``key`` for a repeated key; ``field_path`` for JSON-incompatible data.
 
-This module does NOT read files (``settings_loading.py`` does) or validate.
+This module does NOT read files (``configuration_files.py`` does) or validate.
 """
 
 import re
@@ -152,7 +152,7 @@ class _StrictLoader(yaml.SafeLoader):
 # ---- Public parser ----
 
 
-def parse_yaml_mapping_text(text: str, *, source_description: str) -> dict[str, object]:
+def parse_yaml_mapping(text: str, *, source_description: str) -> dict[str, object]:
     """Parse one YAML document whose root is a mapping of JSON-compatible data."""
     try:
         document = yaml.load(text, Loader=_StrictLoader)

@@ -53,7 +53,7 @@ class AgentSettings(HarnessSettings):
     tools: tuple[str, ...] = Field(default=(), description="Tool names; none by default.")
     workspace: Path | None = Field(default=None, description="None means no workspace.")
     limits: LimitSettings | None = Field(default=None, description="None means no limits.")
-    labels: FrozenMapping[str, str] = Field(default=ImmutableMapping(), description="Tags.")
+    labels: FrozenMapping[str, str] = Field(default={}, description="Tags.")
 
 
 def write_settings(tmp_path: Path, text: str) -> Path:
