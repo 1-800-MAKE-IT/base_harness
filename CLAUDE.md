@@ -8,9 +8,12 @@ Read before changing anything:
    the source of truth; update them in the same commit as any API change.
 
 ## Hard rules
-- Claude on Amazon Bedrock only, via the official `anthropic` SDK Bedrock clients. Never OpenAI.
-- **No live Bedrock calls** without explicit user approval and AWS cost limits. Tests use
-  `base_harness.testing.FakeBedrockServer` (the real SDK against a local wire-compatible server).
+- Claude through the Anthropic API or Amazon Bedrock, chosen by the injected `ModelProvider`
+  (official `anthropic` SDK clients, built only in `providers/`). Never OpenAI.
+- **No live calls to either provider** without explicit user approval and cost limits. Tests use
+  `base_harness.testing.FakeClaudeServer` (the real SDK against a local wire-compatible server)
+  inside the root `conftest.py` safety net (`applied_fake_credentials()`); never weaken it.
+- Model ids are neutral (`claude-opus-5-5`) everywhere outside `providers/`.
 - Every config is a frozen Pydantic model loaded through `base_harness.config` loaders. Only
   `config/yaml_loading.py` imports `yaml`.
 - Every agent (including supervisors) ends in Pydantic-validated output via `emit_output`.
@@ -19,7 +22,7 @@ Read before changing anything:
 - Every file starts with a long contract docstring; ≤200 lines; no acronyms in names.
 - Message history is append-only; all `tool_result`s for one assistant message go in one user
   message; never force `tool_choice`.
-- Never read, print or commit secrets (`.env`, AWS credentials).
+- Never read, print or commit secrets (`.env`, API keys, AWS credentials).
 - Verify unfamiliar `anthropic`/`langgraph` APIs against `.venv/Lib/site-packages` (versions are
   newer than model training data).
 
@@ -27,7 +30,7 @@ Read before changing anything:
 ```
 uv sync --locked
 uv run ruff format && uv run ruff check
-uv run mypy
-uv run pytest
+uv run python -m mypy
+uv run python -m pytest
 git config core.hooksPath .githooks     # once per clone: prompt-version hooks
 ```

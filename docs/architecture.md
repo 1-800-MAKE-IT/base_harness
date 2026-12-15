@@ -1,7 +1,9 @@
 # Architecture
 
 This document describes how `base-harness` fits together: layers, import rules, runtime
-flows, cross-cutting concerns and coding rules. The exact per-module contracts are in
+flows, cross-cutting concerns and coding rules. The library runs Claude through the
+**Anthropic API or Amazon Bedrock**, chosen by the injected `ModelProvider`; never
+OpenAI. The exact per-module contracts are in
 `docs/contracts/<package>.md`.
 
 ---
@@ -14,13 +16,13 @@ small single-purpose files.
 ```
 layer 0  errors   types
 layer 1  config
-layer 2  observability   runtime   checkpointing
+layer 2  providers   observability   runtime   checkpointing
 layer 3  models   prompts   tools   tool_library
 layer 4  skills   structured_output
 layer 5  agents
 layer 6  composition                     (the library's reusable composition root)
 ------------------------------------------------------------------------------------
-side     testing   (fake Bedrock server; standard library only; never imported by any
+side     testing   (fake Claude server; standard library only; never imported by any
                     other library package)
 outside  graphs/ (harness_graphs)  -> may import base_harness (testing only in
                                       simulation.py and tests)
@@ -29,17 +31,25 @@ outside  graphs/ (harness_graphs)  -> may import base_harness (testing only in
 
 Rules, enforced by `tests/architecture/test_import_boundaries.py`:
 - A package may import any package in a **lower** layer (for example `skills` → `tools`,
-  `structured_output` → `models`, `models` → `runtime`).
+  `structured_output` → `models`, `models` → `providers`, `models` → `runtime`).
 - Same-layer imports are allowed only for these three:
   - `types` → `errors` (layer 0);
   - `runtime` → `observability` (layer 2, `EventScope` only);
   - `tool_library` → `tools` (layer 3).
+- `providers` imports only `errors`, `types` and `config` from the library (no
+  same-layer import). It is the only package that constructs SDK clients or imports
+  `boto3`/`botocore`. Inside the library, only `models` and `composition` import
+  `providers`. The composition roots, CLIs and eval targets of the workspace members
+  (`harness_graphs`, `harness_evals`) may import it.
 - `base_harness` never imports `harness_graphs`, `harness_evals` or `base_harness.testing`.
 - `harness_graphs` never imports `harness_evals`.
 - The library depends only on `anthropic[bedrock]` (`<3`), `langgraph` (`<2`),
   `langchain-core` (`<2`, for the `RunnableConfig` type), `langgraph-checkpoint-sqlite`
   (`<4`), `pydantic` (`<3`), `jinja2` and `pyyaml`. The upper bounds exist because the
   design relies on verified internals (subgraph namespaces and resume behaviour).
+- `anthropic[bedrock]` (with `boto3`/`botocore`) is **mandatory**, also for users of the
+  Anthropic API only: one install path, and no lazy-import branch that would fail with
+  a raw, untranslated `ModuleNotFoundError` when a Bedrock provider is chosen.
 
 ## 2. Repository layout
 
@@ -60,7 +70,8 @@ base_harness/                         repo root = uv workspace root = the librar
 │   ├── observability/                event scope, events, trace sink, per-run metrics, JSONL, logging
 │   ├── runtime/                      RunSettings, run budget settings, RunContext, RunnableConfig derivation
 │   ├── checkpointing/                checkpointer settings + async factory
-│   ├── models/                       Bedrock model client, caching, usage, retries, run budget ledger
+│   ├── providers/                    ModelProvider seam: Anthropic API and Bedrock providers, prices, presets
+│   ├── models/                       provider-neutral Claude model client, caching, retries, run budget ledger
 │   ├── prompts/                      Jinja prompt library, fingerprints, version manifest, git hooks
 │   ├── prompt_templates/             the library's default Jinja templates (+ prompt_versions.json)
 │   ├── tools/                        tool specs, registry, binding (config injection), execution
@@ -69,7 +80,8 @@ base_harness/                         repo root = uv workspace root = the librar
 │   ├── structured_output/            emit_output tool, validation feedback, structured completion
 │   ├── agents/                       settings, ReactAgent, GatedReactAgent, SupervisorAgent + graph nodes
 │   ├── composition/                  HarnessRuntimeSettings, HarnessRuntime, validate_agent_tree
-│   └── testing/                      fake Bedrock server, protocol validation, simulated policies, journal
+│   └── testing/                      fake Claude server (3 surfaces), protocol validation, policies, journal
+├── conftest.py                       test safety net: fake credentials for every session (all test trees)
 ├── tests/                            library tests: unit/, integration/, architecture/
 ├── graphs/                           workspace member: example workflow, simulation + Click CLI
 │   ├── src/harness_graphs/           workflow code, simulation.py, configs/, prompts/, skills/, data/
@@ -182,6 +194,13 @@ functions in `base_harness.config`.**
 - A changed copy of a settings object comes only from `config.updated_settings(model,
   changes)`, which re-validates.
 
+**The provider is not part of these settings.** A provider is configured by its own
+document (`ProviderSettingsDocument`: a packaged preset chosen with `--provider`, or a
+file passed with `--provider-config`), built with `providers.build_model_provider`,
+opened by the caller and injected into `HarnessRuntime.open`. There is no default
+provider, and every model setting names a neutral model id, so one agent YAML runs on
+either provider unchanged.
+
 Configuration comes from three layers. A higher layer overrides a lower one, and the
 result is a new frozen object each time:
 
@@ -199,7 +218,8 @@ result is a new frozen object each time:
      applies `run_settings.overrides_for(target)` with `runtime.apply_agent_overrides`.
    - Because subagents receive derived child configs, the overrides cascade to any depth.
    - `RunSettings.budget` is a `RunBudgetSettings{max_model_calls, max_input_tokens,
-     max_output_tokens, max_estimated_cost}` for the whole run.
+     max_output_tokens, max_estimated_cost}` for the whole run; the cost is estimated
+     with the injected provider's price table.
      `HarnessRuntime.build_run_settings` fills it with
      `HarnessRuntimeSettings.default_run_budget` (200 model calls) when it is `None`.
 
@@ -257,35 +277,56 @@ Invariants, enforced by tests:
 - `errors/error_catalogue.py` maps every code to its class. A test checks that the
   catalogue is complete and pins the recoverable set.
 - SDK and LangGraph exceptions are translated at the boundary (`models/error_translation.py`,
-  `agents/` for `GraphRecursionError`).
+  which first asks the provider about its own exceptions; `agents/` for
+  `GraphRecursionError`).
 
-**Model calls.** `BedrockModelClient` is the single wrapper around the SDK.
-- The SDK client is created with `max_retries=0`. The wrapper retries rate limits,
-  overloads and connection errors itself (exponential backoff with jitter, honouring
-  `retry-after`), and emits `ModelCallRetried`, so retries are visible in traces and
-  metrics.
+**Model providers.** A `ModelProvider` (`providers/`) says where Claude is served, how to
+reach it and what it costs there: `AnthropicProvider` (`AsyncAnthropic`) or
+`BedrockProvider` (`AsyncAnthropicBedrockMantle` or `AsyncAnthropicBedrock`). The three
+SDK clients expose the same `messages` resource, so providers differ only in client
+construction and credentials, the wire model id, provider-specific exceptions and prices.
+- The composition flow is: the CLI (or application) resolves `ProviderSettings`, opens
+  `async with build_model_provider(settings) as provider`, and passes the provider to
+  `HarnessRuntime.open(settings, provider=provider, ...)`, which builds the
+  `ClaudeModelClient` and the run budget ledger from it. The provider's lifetime is that
+  `async with` scope, bound to one event loop; the runtime never opens or closes it.
+- Each provider checks its credentials when it opens and raises
+  `ModelAuthenticationError` with a provider-specific hint. Credentials come only from
+  the SDK and AWS credential chains; no settings model has a credential field.
+- Model identifiers are **neutral** (`claude-opus-5-5`) everywhere outside `providers/`.
+  The provider maps them to wire ids only when a request is built, and responses carry
+  the neutral id that was requested.
+
+**Model calls.** `ClaudeModelClient` is the single wrapper around the SDK, on every
+provider.
+- The provider builds its SDK client with `max_retries=0`. The wrapper retries rate
+  limits, overloads and connection errors itself (exponential backoff with jitter,
+  honouring `retry-after`), and emits `ModelCallRetried`, so retries are visible in
+  traces and metrics.
 - Before every attempt (retries and refusal fallbacks included) it checks the run budget
   in a `RunBudgetLedger` keyed by run identifier, and raises `ModelBudgetExceededError`
   (not recoverable) once a cap would be exceeded.
-- A refusal can be retried once on a fallback model; the agent then pins the fallback for
-  the rest of the turn.
+- A refusal can be retried once on a fallback model, client-side on every provider; the
+  agent then pins the fallback (its neutral id) for the rest of the turn.
 
 **Observability.**
 - Nodes, tools and the model client emit typed, frozen events (`observability/events.py`)
   to an injected `EventDispatcher`. **Every event carries an `EventScope{thread_id,
   run_identifier, agent_path, invocation_path}`**, built from the `RunContext`, so
   concurrent runs and repeated invocations of one agent stay separable. Every run of an
-  agent gets a fresh invocation identifier; its gate runs inside that invocation. The dispatcher fans each event out to sinks; a failing sink is logged,
-  never raised.
+  agent gets a fresh invocation identifier; its gate runs inside that invocation.
+  Every model-call event also names the `provider_name` that served it. The dispatcher
+  fans each event out to sinks; a failing sink is logged, never raised.
 - Sinks:
   - `TraceLoggingSink`: LangChain-style readable lines on the `base_harness.trace`
     logger, indented by agent depth.
   - `MetricsSink`: feeds a thread-safe `MetricsRegistry`, always on, that aggregates per
-    run, per model, per agent path and per invocation path (plus a global total): tokens (input, output,
-    cache write, cache read), calls, failures, retries, latency, tool successes and
+    run, per model, per agent path and per invocation path (plus a global total):
+    tokens (input, output, cache write, cache read), calls, failures, retries, latency, tool successes and
     failures, structured output retries and gate verdicts. `AgentResult.usage` (exact
     per invocation) and the CLIs read it. Metrics are in-process: after a resume, usage
-    covers only the calls made since.
+    covers only the calls made since. Observability never knows prices: a caller
+    prices `MetricsSnapshot.usage_by_model()` with its provider's `PriceTable`.
   - `JsonlEventSink`: exports events for production analysis.
 
 **Prompt caching** (decision D6). `models/cache_breakpoints.py` adds cache markers to the
@@ -309,23 +350,41 @@ outgoing request parameters only; the stored history is never touched.
 
 ## 8. Testing strategy
 
-**Fake Bedrock.**
-- `base_harness.testing.FakeBedrockServer` is a real HTTP server on `127.0.0.1` that
-  speaks the Bedrock Mantle Messages API, as JSON or as chunked SSE streams, and
-  bedrock-runtime non-streaming `invoke`.
+**Fake Claude server.**
+- `base_harness.testing.FakeClaudeServer` is a real HTTP server on `127.0.0.1` that
+  speaks the three surfaces the providers use, told apart by path: the Anthropic API
+  (`/v1/messages`), Bedrock Mantle (`/anthropic/v1/messages`) and bedrock-runtime
+  (`/model/{id}/invoke` and `invoke-with-response-stream`). It answers as JSON, chunked
+  SSE, or AWS eventstream on bedrock-runtime.
 - By default it **validates the Messages protocol** (`validate_protocol=True`) and
-  answers 400 as the real API would: unanswered `tool_use`s, misplaced `tool_result`s,
-  empty non-final messages, duplicate ids, too many cache markers, forced tool choice,
-  sampling parameters and bad tool names. Consecutive same-role messages are merged
-  first, as the API does. So history bugs fail tests instead of passing silently.
+  answers 400 as the real API would: unanswered `tool_use`s, misplaced or duplicate
+  `tool_result`s, undeclared tools, empty messages or text, a trailing assistant
+  message (prefill), misplaced `system` messages, edited thinking blocks, duplicate
+  ids, too many or misordered cache markers, forced tool choice, non-adaptive thinking,
+  sampling parameters and bad tool names (full list: `contracts/testing.md`).
+  Consecutive same-role messages are merged first, as the API does. So history bugs
+  fail tests instead of passing silently.
 - It is driven by a `SimulatedModelPolicy`: scripted, rule-based, or routed by system
   prompt marker.
 - It records every request and every server-side failure in a `RequestJournal`, so tests
   can assert on what crossed the wire (cache markers, thinking blocks returned
   unchanged, tool results grouped in one message, model id and effort) and call
   `assert_no_failures()`.
-- The real SDK client signs requests with dummy AWS credentials and points at it through
-  `base_url`.
+- The real SDK clients authenticate with dummy credentials (an API key, or SigV4 with
+  dummy AWS keys) and point at it through `base_url=server.base_url_for(surface)`.
+
+**Test safety net.** A repo-root `conftest.py` (covering `tests/`, `graphs/tests` and
+`evals/tests`) applies `applied_fake_credentials()` to every normal test session with an
+empty Anthropic config directory: dummy keys, tripwire base URLs on a closed local port,
+every other credential-chain variable of botocore and the SDK removed or pointed at
+nonexistent files (tokens, profiles, federation, web identity, container credentials,
+`BOTO_CONFIG`). Subprocess tests inherit it. No normal test can reach a real host or use
+a real credential.
+
+**Provider granularity.** Model-client and provider integration tests run on all three
+surfaces. The layers above `models` are provider-blind, so they run on the `anthropic`
+surface, plus one smoke test per runtime or CLI on `bedrock_mantle` and one on
+`bedrock_runtime`.
 
 **Test levels.**
 - **Unit tests** cover each module, including failing-input tests for every validator.
@@ -339,9 +398,15 @@ outgoing request parameters only; the stored history is never touched.
   - no source file over 200 lines;
   - error catalogue completeness and the recoverable set;
   - no `model_copy(update=` anywhere;
+  - only `providers/` importing `boto3`/`botocore` or constructing SDK clients;
   - the library importing without the workspace members.
-- **Live tests** (`@pytest.mark.live`) are skipped unless `BASE_HARNESS_LIVE_TESTS=1`
-  is set and AWS credentials exist. They never run without the user's approval.
+- **Live tests** (`@pytest.mark.live`) run only in their own pytest process,
+  `BASE_HARNESS_LIVE_TESTS=1 uv run python -m pytest -m live`, and only with the user's
+  approval. The root `conftest.py` decides the mode in `pytest_configure`: normally it
+  skips every live test and applies the safety net; in live mode it deselects every
+  other test and does not apply the net. A live test builds its real provider settings
+  (Anthropic API or Bedrock) from its own environment, skips on
+  `ModelAuthenticationError` at open, and always runs under a call and cost cap.
 
 ## 9. Coding rules (give these to every subagent)
 
@@ -372,17 +437,20 @@ outgoing request parameters only; the stored history is never touched.
    the trace sink.
 9. Deterministic serialisation (`sort_keys=True`) for anything that reaches a prompt
    prefix.
-10. Type-check with `mypy --strict`, and lint with ruff (`pyproject.toml`). Keep
+10. Type-check with `uv run python -m mypy` (strict) and lint with `uv run ruff check`
+    (both configured in `pyproject.toml`). Keep
     `# type: ignore` rare, with a code and a reason. Generic functions use PEP 695 type
     parameters.
 11. Tests: unit tests for every public function, including at least one failing-input
     test per validator. Integration tests use `base_harness.testing`, not mocks. Never
-    call real Bedrock.
+    call a real provider (the Anthropic API or Bedrock), and never weaken the root
+    `conftest.py` safety net.
 12. Every config (YAML files, frontmatter, eval suites and datasets) is a Pydantic model
     loaded through the shared `base_harness.config` loaders. Never call `yaml.*` or
     `Model.model_validate(raw_yaml)` anywhere else.
-13. Never read, print or commit secrets. Credentials come from the environment or the
-    AWS profile chain only.
+13. Never read, print or commit secrets. Credentials come only from the SDK credential
+    chains (Anthropic: environment, profile or federation; AWS: the credential chain or
+    a profile); no settings model has a credential field.
 14. Pydantic models:
     - validators raise `ValueError` (or `PydanticCustomError`) only, never a
       `HarnessError`; the loaders turn failures into `ConfigurationValidationError`;
@@ -391,7 +459,11 @@ outgoing request parameters only; the stored history is never touched.
     - an empty `FrozenMapping` default is `= ImmutableMapping()`; other mutable defaults
       use `Field(default_factory=...)` (tuples and frozen model instances may be plain
       defaults);
-    - never `model_copy(update=...)` on settings: use `config.updated_settings`.
+    - never `model_copy(update=...)` on settings: use `config.updated_settings`;
+    - validator messages state the rule, never the value.
+15. Providers: only `providers/` constructs SDK clients or imports `boto3`/`botocore`;
+    every SDK client is built with `max_retries=0`. Outside `providers/`, model ids are
+    neutral (`ModelIdentifierField`) and nothing reads `message.model`.
 
 ## 10. Known limits (v1)
 
@@ -399,9 +471,9 @@ outgoing request parameters only; the stored history is never touched.
   without bound. A thread that reaches the model's context window fails with
   `ModelContextWindowExceededError`; the remedy is a new thread or shorter inputs.
   Compaction is deferred (G0, F21).
-- bedrock-runtime streaming (the AWS binary eventstream) is not simulated by the fake
-  server; agents on `bedrock_runtime` must set `streaming: false`
-  (`validate_agent_tree` enforces it).
+- **Request ids on Bedrock.** `request_identifier` (events and error details) is read
+  from the `request-id` header. Whether real Bedrock sends it is checked at gate G6; if
+  it does not, the provider will name the header to read.
 - **Usage after a resume.** Metrics are in-process and a resume is a new run, so after a
   crash and resume (notably in a new process) `AgentResult.usage` covers only the calls
   made since the resume, and the run budget starts afresh. `own_usage` comes from

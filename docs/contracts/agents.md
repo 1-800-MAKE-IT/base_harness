@@ -54,7 +54,8 @@ LangGraph facts (`.scratch/research/langgraph-semantics.md`, G0 experiments):
 - **Empty** (`content == []`): never appended (R-F05). Append the reminder as a user
   message (consecutive user messages are legal). Counts one missing attempt.
 - A response with `served_by_fallback` pins the fallback model for the remaining
-  attempts, as the model node does.
+  attempts, as the model node does: `response.model_identifier` is the neutral fallback
+  id (models.md), so `updated_settings` re-validates it on every provider.
 
 Exhausting either limit raises `StructuredOutputAttemptsExhaustedError` with the last
 feedback in its details. Model errors propagate unchanged. `StructuredCompletionResult`
@@ -219,7 +220,8 @@ finalize      → END
 4. Writes `model_call_count + 1`, the new `usage`, `last_response_had_tool_calls` and
    `last_response_was_empty`. When the response has `served_by_fallback`, it sets
    `active_model_identifier = response.model_identifier` for the rest of the turn
-   (R-F22). It appends the assistant message verbatim **unless its content is empty**
+   (R-F22). That value is the neutral id that was requested, never the wire value, so
+   step 1 re-validates it with the neutral-id allow-list on every provider. It appends the assistant message verbatim **unless its content is empty**
    (R-F05).
 
 **`tool_node.py`.** The node (R-F03, R-F25):
@@ -332,9 +334,9 @@ and `issues: tuple[str, ...] = ()`.
 
 | File | Contract |
 |---|---|
-| `runtime_settings.py` | `class HarnessRuntimeSettings(HarnessSettings)`: `connection: BedrockConnectionSettings = BedrockConnectionSettings()`, `checkpointer: CheckpointerSettings = CheckpointerSettings()`, `observability: ObservabilitySettings = ObservabilitySettings()`, `logging: LoggingSettings = LoggingSettings()`, `prompt_directories: tuple[Path, ...] = ()`, `skill_directories: tuple[Path, ...] = ()`, `tool_modules: tuple[str, ...] = ()`, `include_built_in_tools: bool = True`, `default_run_budget: RunBudgetSettings = RunBudgetSettings(max_model_calls=200)`. `resolve_relative_paths(settings, base_directory: Path) -> HarnessRuntimeSettings` resolves relative paths (including `sqlite_path` and `jsonl_event_path`) with `config.updated_settings`. |
-| `agent_tree_validation.py` | `validate_agent_tree(settings: AgentSettings, *, registry: ToolRegistry, skill_catalogue: SkillCatalogue, connection: BedrockConnectionSettings) -> None` walks the whole tree eagerly, before anything is built (R-F14, R-F23): binds every agent's tools (`bind_tools`, so tool configs are validated with their YAML context), checks the selected skills exist, checks agent and gate model settings with `check_endpoint_compatibility`, checks tool-name uniqueness per agent, checks each `task_template` against its `input_model` (R-F29), and calls `validate_unique_agent_names([settings])`. It raises the first `HarnessError` found. |
-| `harness_runtime.py` | `class HarnessRuntime`, an async context manager. `HarnessRuntime.open(settings, *, base_directory: Path, configure_process_logging: bool = True)`, in order:<br>1. Resolves paths.<br>2. Configures logging, when requested.<br>3. Builds the `MetricsRegistry` and the event dispatcher (metrics always wired).<br>4. Opens the checkpointer.<br>5. Builds the `RunBudgetLedger(observability.model_prices)` and opens the `ModelClientPool(connection, events=..., budget_ledger=...)`.<br>6. Builds the prompt library (`prompt_directories` + `default_prompt_directory()`).<br>7. Builds the tool registry (built-ins + `tool_modules`).<br>8. Builds the skill catalogue.<br>Exposes `settings`, `dependencies: AgentDependencies`, `checkpointer`, `metrics: MetricsRegistry`, `validate_agent_tree(settings)` (the function above with this runtime's registry, catalogue and connection), `build_agent(settings, *, nested: bool = False)` (validates the tree, then builds; top-level agents get the runtime's checkpointer, `nested=True` agents, such as workflow nodes, get `None` and inherit the workflow's), and `build_run_settings(run_settings: RunSettings \| None = None) -> RunSettings` (returns `RunSettings()` when `None`, and fills `budget` with `default_run_budget` when the budget is `None`). `__aexit__` closes everything in reverse order, even when a step fails. |
+| `runtime_settings.py` | `class HarnessRuntimeSettings(HarnessSettings)`: `retries: RetrySettings = RetrySettings()`, `checkpointer: CheckpointerSettings = CheckpointerSettings()`, `observability: ObservabilitySettings = ObservabilitySettings()`, `logging: LoggingSettings = LoggingSettings()`, `prompt_directories: tuple[Path, ...] = ()`, `skill_directories: tuple[Path, ...] = ()`, `tool_modules: tuple[str, ...] = ()`, `include_built_in_tools: bool = True`, `default_run_budget: RunBudgetSettings = RunBudgetSettings(max_model_calls=200)`. It has **no provider field**: the provider is injected into `HarnessRuntime.open`, so the settings validate and default without one. `resolve_relative_paths(settings, base_directory: Path) -> HarnessRuntimeSettings` resolves relative paths (including `sqlite_path` and `jsonl_event_path`) with `config.updated_settings`. |
+| `agent_tree_validation.py` | `validate_agent_tree(settings: AgentSettings, *, registry: ToolRegistry, skill_catalogue: SkillCatalogue) -> None` walks the whole tree eagerly, before anything is built (R-F14, R-F23): binds every agent's tools (`bind_tools`, so tool configs are validated with their YAML context), checks the selected skills exist, checks tool-name uniqueness per agent, checks each `task_template` against its `input_model` (R-F29), and calls `validate_unique_agent_names([settings])`. It raises the first `HarnessError` found. It needs no provider: model settings are provider-neutral and already validated, so a tree valid for one provider is valid for every provider. |
+| `harness_runtime.py` | `class HarnessRuntime`, an async context manager. `HarnessRuntime.open(settings, *, provider: ModelProvider, base_directory: Path, configure_process_logging: bool = True)`. The `provider` is **required, already opened and owned by the caller**: the runtime never builds, opens or closes it, and keeps no ownership flag. In order:<br>1. Resolves paths.<br>2. Configures logging, when requested.<br>3. Builds the `MetricsRegistry` and the event dispatcher (metrics always wired).<br>4. Opens the checkpointer.<br>5. Builds the `RunBudgetLedger(provider.price_table)` and the `ClaudeModelClient(provider, settings.retries, events, budget_ledger)`.<br>6. Builds the prompt library (`prompt_directories` + `default_prompt_directory()`).<br>7. Builds the tool registry (built-ins + `tool_modules`).<br>8. Builds the skill catalogue.<br>Exposes `settings`, `dependencies: AgentDependencies`, `checkpointer`, `metrics: MetricsRegistry`, `validate_agent_tree(settings)` (the function above with this runtime's registry and catalogue), `build_agent(settings, *, nested: bool = False)` (validates the tree, then builds; top-level agents get the runtime's checkpointer, `nested=True` agents, such as workflow nodes, get `None` and inherit the workflow's), and `build_run_settings(run_settings: RunSettings \| None = None) -> RunSettings` (returns `RunSettings()` when `None`, and fills `budget` with `default_run_budget` when the budget is `None`). `__aexit__` closes everything it opened in reverse order, even when a step fails; the provider stays open for its owner. Agents receive the `ModelClient` through `AgentDependencies` and never see the provider. |
 | `__init__.py` | Re-exports. |
 
 ## Prompt templates shipped in `src/base_harness/prompt_templates/` (WP7)
@@ -377,17 +379,20 @@ the prompts stay cache-stable; `prompt_versions.json` is recorded with the versi
 and failure-count rules; empty responses; fallback pinning; transcript rendering; task
 input (template fields, the subset rule); settings validators (`kind` required, the
 derived tool name length); `validate_unique_agent_names` across trees;
-`validate_agent_tree` failures (bad tool config with its YAML context, missing skill,
-streaming on `bedrock_runtime`).
+`validate_agent_tree` failures (bad tool config with its YAML context, missing skill);
+`HarnessRuntimeSettings()` valid with no provider.
 
-**Integration tests** run the real agents through real graphs against `FakeBedrockServer`
-(protocol validation **on**) with the real SDK. They cover:
+**Integration tests** run the real agents through real graphs against `FakeClaudeServer`
+(protocol validation **on**) with the real SDK, on the `anthropic` surface (the layers
+above `models` are provider-blind). One `HarnessRuntime` smoke test runs on
+`bedrock_mantle` and one on `bedrock_runtime`. They cover:
 - **The ReAct loop and output repair:** a happy path with tools; invalid emit, then
   repair; no tool call, then a reminder, then emit; an empty response, then a reminder;
   an emit alongside other tools (the emit gets the "call alone" error, all results land
   in one user message, the next lone emit is accepted); consecutive tool failures
   reaching the limit; max model calls; refusal mapping and fallback pinning for the
-  rest of the turn; the run budget stopping a supervisor tree.
+  rest of the turn (on a Bedrock surface too, where the wire id differs from the neutral
+  id); the run budget stopping a supervisor tree.
 - **`StructuredCompletion`:** an invalid emit then a repair, accepted by the validating
   server.
 - **Gating:** the gate rejecting, then a revision, then finalize without a second gate
@@ -409,3 +414,4 @@ streaming on `bedrock_runtime`).
   gate and subagents.
 - **Workflow integration:** an agent used as a node in a tiny parent workflow, using
   `agent_workflow_node`.
+- **Provider ownership:** `HarnessRuntime` leaves the injected provider open on exit.

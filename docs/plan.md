@@ -1,7 +1,8 @@
 # Build plan: base-harness
 
 `base-harness` is a reusable, production-ready agent library in vanilla LangGraph, for
-Claude models on Amazon Bedrock. It is the second stage of the long-term plan in
+Claude models through the Anthropic API or Amazon Bedrock, chosen by the injected
+`ModelProvider`. It is the second stage of the long-term plan in
 `../READ_ME_BEFORE_WORKING.md`, built from scratch as its own repository.
 
 Read this file and `docs/architecture.md` before changing anything. Module contracts live
@@ -15,7 +16,7 @@ Ship three packages in one uv workspace:
 
 | Package | Import name | What it is | May import |
 |---|---|---|---|
-| `base-harness` (root) | `base_harness` | The library: agents, tools, prompts, skills, structured output, model client, observability, checkpointing, config | third-party only |
+| `base-harness` (root) | `base_harness` | The library: agents, tools, prompts, skills, structured output, model providers, model client, observability, checkpointing, config | third-party only |
 | `base-harness-graphs` (`graphs/`) | `harness_graphs` | Example three-stage workflow plus a Click CLI | `base_harness` |
 | `base-harness-evals` (`evals/`) | `harness_evals` | Configurable AI-as-a-judge eval CLI | `base_harness` (it loads targets by import string) |
 
@@ -43,7 +44,9 @@ Required agent classes:
 
 ## 2. Non-negotiable rules (from the brief)
 
-- **Claude on Bedrock only.** The Anthropic SDK's Bedrock clients, never OpenAI.
+- **Claude through the Anthropic API or Amazon Bedrock**, chosen by the injected
+  `ModelProvider` and reached through the official `anthropic` SDK clients; never OpenAI.
+- **No live calls to either provider** without explicit user approval and cost limits.
 - **Configuration.** Everything is configurable in YAML and validated by frozen Pydantic
   models with `extra="forbid"`. The model id and effort have no hidden defaults.
 - **Design.**
@@ -87,9 +90,10 @@ Required agent classes:
   tool has a typed config object that lives in the agent's YAML.
 - **Testing.**
   - Many unit tests.
-  - Integration tests mock only the unreachable Bedrock service: a local fake Bedrock
-    server speaks the real wire protocol, so the real SDK, HTTP, graphs, SQLite and files
-    all run.
+  - Integration tests mock only the unreachable provider services: a local fake Claude
+    server speaks the real wire protocols of the Anthropic API, Bedrock Mantle and
+    bedrock-runtime, so the real SDK, authentication, HTTP, graphs, SQLite and files all
+    run. A root test fixture keeps every test away from real hosts and credentials.
 - **Docs.** Ample `README.md` files throughout, written so that a future agent can keep
   contributing without breaking the established patterns.
 
@@ -97,18 +101,24 @@ Required agent classes:
 
 | # | Decision | Reason |
 |---|---|---|
-| D1 | The model client uses the official `anthropic` SDK Bedrock client (Mantle Messages endpoint) behind our own `ModelClient` protocol. It does not use `langchain-aws`. | We get native prompt caching, effort, adaptive thinking, strict tools and usage fields. We own message types, with no conversion layer, and the brief asks for no heavy abstractions. |
+| D1 | The model client uses the official `anthropic` SDK clients (`AsyncAnthropic`, `AsyncAnthropicBedrockMantle`, `AsyncAnthropicBedrock`) behind an injected `ModelProvider` (`providers/`, layer 2) and our own `ModelClient` protocol. It does not use `langchain-anthropic` or `langchain-aws`. | The three clients share one `messages` resource, so the providers differ only in construction and credentials, wire model ids, exceptions and prices. We get native prompt caching, effort, adaptive thinking, strict tools and usage fields on both providers, own the message types with no conversion layer, and keep abstractions light. |
 | D2 | LangGraph state stores Anthropic-format message dicts (`MessageParam`) with an append-only reducer. History is never edited. | Preserved-thinking models reject edited history, and append-only history keeps the prompt cache prefix valid. Plain dicts also serialise cleanly in every checkpointer. |
 | D3 | One `SupervisorAgent` class takes any `DelegatableAgent` (a `ReactAgent` or `GatedReactAgent`). The two required supervisor variants are two packaged YAML configs plus the example workflow. | Composition over inheritance: two near-identical classes would duplicate the loop. The difference is purely which subagent is injected. |
 | D4 | Both ReAct variants are built by one graph builder. The gated variant adds the gate node and its route. No agent subclasses another. | Composition. The only difference is one node and one routing branch. |
 | D5 | Structured output uses an `emit_output` tool with `tool_choice: auto`, plus a reminder when the model ends its turn without calling it. | Forced `tool_choice` returns a 400 on Claude Opus 5.5 and Sonnet 5.5. The brief asks for self-healing output built from scratch. |
 | D6 | Prompt caching (default): one explicit breakpoint on the last system block, plus top-level automatic caching for the conversation tail. Tool definitions are sorted by name, and system prompts are frozen (no dates or ids). | This is the recommended agent-loop pattern. Deterministic prefixes avoid silent cache invalidation. |
 | D7 | Workspace members (`graphs/`, `evals/`) instead of subpackages. | Packaging makes the import direction structural, and the library wheel builds and ships alone. |
-| D8 | The fake Bedrock server ships in the library as `base_harness.testing`. It is stdlib-only, and the core library never imports it. | Downstream projects reuse it to test their own agents offline. The user requires realistic, minimally mocked tests. |
+| D8 | The fake Claude server ships in the library as `base_harness.testing`. It is stdlib-only, and the core library never imports it. | Downstream projects reuse it to test their own agents offline. The user requires realistic, minimally mocked tests. |
 | D9 | Run-scoped overrides travel in `RunnableConfig["configurable"]` under one key, as a frozen `RunSettings`. Children get derived configs; the thread id is checked and never changed. | The brief asks for config cascading through `RunnableConfig`, with immutability and a constant `thread_id`. |
 | D10 | Operator reminders (missing `emit_output`, gate feedback) are sent as user-turn text or `tool_result` content, not mid-conversation system messages. | This works on every Claude model and endpoint. Mid-conversation system messages are model-gated. |
-| D11 | Default models: `anthropic.claude-opus-5-5`. Effort `xhigh` for hard roles (supervisor, gated analyst, verifier, judge) and `low` for easy roles and subagents. Every value is set in YAML. | This mirrors the user's hard/easy rule from `CLAUDE.md` and uses one model, so there is one cache namespace. |
-| D12 | No live Bedrock calls without explicit user approval and AWS cost limits. Gate G6 stays `blocked` until then. | No AWS credentials are authorised (see the user's `CLAUDE.md`). |
+| D11 | Default models: `claude-opus-5-5` (a neutral id). Effort `xhigh` for hard roles (supervisor, gated analyst, verifier, judge) and `low` for easy roles and subagents. Every value is set in YAML. | This mirrors the user's hard/easy rule from `CLAUDE.md` and uses one model, so there is one cache namespace. |
+| D12 | No live calls to either provider without explicit user approval and cost limits. Gate G6 stays `blocked` until then. | No live credentials are authorised for this library (see the user's `CLAUDE.md`). |
+| D13 | Neutral model identifiers everywhere outside `providers/`: `ModelIdentifierField`, an allow-list (`^[a-z0-9]+(-[a-z0-9]+)*$`) on every neutral-id field. A response's identity is the neutral id that was requested, never `message.model`. | Wire ids differ per provider (`anthropic.` prefixes, inference profiles, ARNs); one agent YAML must run on either provider, and fallback pinning, metrics and prices must not leak wire ids. |
+| D14 | The refusal fallback is client-side on every provider. | Bedrock has no server-side `fallbacks`; one mechanism behaves the same everywhere. |
+| D15 | No default provider. The provider is injected, already opened, into `HarnessRuntime.open`; runtime settings have no provider field; CLIs that call a model require `--provider anthropic\|bedrock` or `--provider-config PATH`. | One source of truth, no ownership flag, and no silent spend on an unintended provider. |
+| D16 | Prices live with the provider (`PriceTable` from its settings). Packaged presets ship empty price tables; prices are copied into a provider config from the provider's pricing page, and a cost cap without prices fails fast. Observability is price-free; callers price usage with `provider.price_table`. | Prices differ per provider and per Bedrock inference profile; the cost cap must use the prices of the provider that serves the calls. |
+| D17 | A provider's SDK client lives exactly as long as its `async with` scope, created in `__aenter__` and bound to that event loop; `messages()` refuses use when not open, closed or on another loop. | Reusing an SDK client across event loops or after close fails with retryable connection errors that burn retries and budget. |
+| D18 | The test safety net: a root autouse session fixture applies `applied_fake_credentials()` (dummy keys, tripwire base URLs on a closed local port, removed tokens, profiles and federation variables, nonexistent AWS config files) with an isolated Anthropic config directory. | A missing `base_url` means a real host, and developer machines hold real keys and profiles; no test may make a billed call or send real tokens. |
 
 ## 4. Work packages (one commit each, in order)
 
@@ -119,8 +129,8 @@ different subagent (gate G2) before it is committed.
 |---|---|---|---|
 | WP0 | `chore: scaffold workspace, plan and architecture` | pyproject, workspace members, tooling config, docs, CLAUDE.md, README skeleton | - |
 | WP1 | `feat(core): central errors, custom types and YAML config loading` | `errors/` (incl. `recoverable_by_model`), `types/` (incl. `enumerations.py`), `config/` (incl. `FrozenMapping`, `updated_settings`) | WP0 |
-| WP2 | `feat(testing): fake Bedrock server speaking the Messages wire protocol` | `testing/` (incl. protocol validation) | WP0 |
-| WP3 | `feat(models): Bedrock model client with prompt caching and usage` | `models/` (incl. own retries and the run budget ledger) | WP1, WP2 (+ WP6's shared files, see below) |
+| WP2 | `feat(testing): fake Claude server speaking the Messages wire protocols` | `testing/` (incl. protocol validation, the three surfaces and AWS eventstream), the root `conftest.py` safety net | WP0 |
+| WP3 | `feat(models): model providers and the Claude model client with prompt caching and usage` | `providers/` (`contracts/providers.md`: Anthropic API and Bedrock providers, prices, presets) and `models/` (`contracts/models.md`: own retries and the run budget ledger) | WP1, WP2 (+ WP6's shared files, see below) |
 | WP4 | `feat(prompts): Jinja prompt library, git-backed versioning and skills` | `prompts/`, `prompt_templates/`, `skills/`, `.githooks/` | WP1 |
 | WP5 | `feat(tools): tool registry, injection, self-healing execution and tool library` | `tools/`, `tool_library/` | WP1 |
 | WP6 | `feat(runtime): observability, run context cascade and checkpointers` | `observability/`, `runtime/`, `checkpointing/` | WP1 |
@@ -132,9 +142,10 @@ different subagent (gate G2) before it is committed.
 
 Packages that touch separate files run in parallel: WP1 with WP2; WP3, WP4, WP5 and WP6
 together; WP9 with WP10. WP3 and WP5 import `EventScope` (`observability/event_scope.py`),
-and WP3 imports `RunBudgetSettings` (`runtime/run_budget_settings.py`) and `ModelPrice`
-(`observability/trace_settings.py`), all owned by WP6. The orchestrator creates these
-small files from `contracts/runtime.md` before spawning the wave, and WP6 owns them after.
+and WP3 imports `RunBudgetSettings` (`runtime/run_budget_settings.py`), both owned by
+WP6. The orchestrator creates the small shared files `event_scope.py`,
+`trace_settings.py` (no prices) and `run_budget_settings.py` from `contracts/runtime.md`
+before spawning the wave, and WP6 owns them after.
 
 ## 5. Validation gates
 
@@ -146,12 +157,12 @@ regularly**. Their job is to break things, not to approve them.
 | Gate | What is verified | How |
 |---|---|---|
 | G0 Adversarial design review | The contracts are consistent, complete and implementable against the real SDK and LangGraph versions. There are no API-protocol violations (tool_result grouping, append-only history, forced tool choice), no layering cycles, and no gaps against the brief. | An adversarial reviewer reads every contract plus the research notes before implementation. Findings are fixed in the contracts first |
-| G1 Static + unit | Lint, format, `mypy --strict` and the full suite | `uv run ruff check`, `uv run ruff format --check`, `uv run mypy`, `uv run pytest` |
+| G1 Static + unit | Lint, format, strict type checking and the full suite | `uv run ruff check`, `uv run ruff format --check`, `uv run python -m mypy`, `uv run python -m pytest` |
 | G2 Adversarial review (per WP, plus one cross-package review per wave) | The code conforms to `docs/contracts/`. Tests are not vacuous: deleting a check makes a test fail. Edge cases are covered and there are no band-aids. Docstrings, naming and length follow the rules. | A reviewer subagent reads the diff and the contract, runs probes and mutants on copies, and reports findings, which are fixed before the commit |
-| G3 Live example (offline) | The real `harness-graphs` CLI runs end to end in a subprocess against the fake Bedrock server. The trace log is readable, the SQLite checkpoint resumes, the thread id is constant and caching markers are on the wire. `harness-evals run` produces a report. | A validation subagent runs the commands and inspects the logs, the journal and the report |
+| G3 Live example (offline) | The real `harness-graphs` CLI runs end to end in a subprocess against the fake Claude server, with `--provider-config` on the Anthropic API surface and a smoke run on each Bedrock surface. The trace log is readable, the SQLite checkpoint resumes, the thread id is constant and caching markers are on the wire. `harness-evals run` produces a report. | A validation subagent runs the commands and inspects the logs, the journal and the report |
 | G4 Clean-room install | A fresh clone with `uv sync --locked` passes the suite. The library wheel builds alone, installs into a clean venv, and runs an agent against the fake server without `graphs`/`evals` installed. | A validation subagent works in a temporary directory |
 | G5 Docs | A cold-start agent can find each pattern from the READMEs alone | A reviewer answers a fixed question list using only the docs |
-| G6 Live Bedrock | Real-model behaviour and evals | **Blocked** until the user provides AWS credentials and cost limits (D12) |
+| G6 Live smoke | A live smoke run on **one** provider: real-model behaviour and evals, and a check that Bedrock responses carry the `request-id` header (F19) | `BASE_HARNESS_LIVE_TESTS=1 uv run python -m pytest -m live` in its own process (the root `conftest.py` then deselects every other test and does not apply the safety net). **Blocked** until the user approves, and credentials, verified prices and a cost cap exist (D12) |
 
 ## 6. Runbook (for a resuming session)
 
@@ -159,13 +170,15 @@ regularly**. Their job is to break things, not to approve them.
    every step: spawning or finishing an agent, a gate result, a commit, a push.
 1. Read this file, `docs/architecture.md`, and the contract file for the package being
    worked on.
-2. Check health: `uv sync --locked`, `uv run ruff check`, `uv run mypy`, `uv run pytest`.
+2. Check health: `uv sync --locked`, `uv run ruff check`, `uv run python -m mypy`,
+   `uv run python -m pytest`. Tests run inside the root `conftest.py` safety net; never
+   weaken it, and never run live tests without the user's approval.
 3. Verify unfamiliar SDK and LangGraph APIs against the installed source in
    `.venv/Lib/site-packages`. The findings so far are in `.scratch/research/`.
 4. Delegate each WP with:
    - why the work matters;
    - the exact files to create;
-   - the contract file;
+   - the contract file (WP3 has two: `contracts/providers.md` and `contracts/models.md`);
    - the coding rules (`docs/architecture.md` §9);
    - verification commands;
    - a stop condition;
@@ -180,9 +193,9 @@ regularly**. Their job is to break things, not to approve them.
 | WP | Status | Commit | Notes |
 |---|---|---|---|
 | WP0 | done | e99e8cc | scaffold, plan, architecture, contracts |
-| WP1 | implemented; G0 delta in progress; G2 review pending | | delta: `recoverable_by_model`, two model errors, `ImmutableMapping`/`FrozenMapping`, `updated_settings`, `types/enumerations.py`, `InvocationIdentifier` + `new_invocation_identifier` |
-| WP2 | implemented; G0 delta in progress; G2 review pending | | delta: protocol validation (`messages_protocol_validation.py` + 3 helper modules), `validate_protocol=True` |
-| WP3–WP11 | todo | | contracts updated for G0 (2026-12-14) |
+| WP1 | implemented; provider delta pending; G2 review pending | | G0 delta landed (`recoverable_by_model`, two model errors, `ImmutableMapping`/`FrozenMapping`, `updated_settings`, `types/enumerations.py`, `InvocationIdentifier`, strict YAML 1.2 loader). Provider delta (`.scratch/provider-redesign.md` §9): `ModelIdentifierField`/`validate_model_identifier`, provider-neutral `model_errors` |
+| WP2 | implemented; provider delta pending | | G0 delta and G2 fix round landed. Provider delta (`.scratch/provider-redesign.md` §7, §8; `contracts/testing.md`): `FakeClaudeServer`, three surfaces by path, AWS eventstream, `base_url_for`, `applied_fake_credentials`, `FakeClaude*` names, root `conftest.py` |
+| WP3–WP11 | todo | | contracts updated for G0 and the provider redesign v2 (2026-12-14); G0-R2 review of the contract diff pending |
 
 ## 8. Decision log (append-only)
 
@@ -210,3 +223,14 @@ regularly**. Their job is to break things, not to approve them.
 | 2026-12-14 | Graphs: database path via `${env:HARNESS_SALES_DATABASE:-...}`; `harness_graphs.simulation` shipped with a `demo` command; eval targets are async context managers opened once per suite and report prompt labels and usage (R-F12, F13) | Tool-list overrides were infeasible; eval isolation and score-versus-prompt tracking |
 | 2026-12-14 | `types/enumerations.py` (WP1) is the only home of `EffortLevel` and `TraceVerbosity`; `langchain-core` declared and upper bounds pinned (R-F17, F18) | Duplicate definitions; reliance on verified LangGraph internals |
 | 2026-12-14 | Automatic context management deferred: v1 documents it as a known limit and raises `ModelContextWindowExceededError` with an actionable hint (F21) | Out of scope for v1 |
+| 2026-12-14 | D1 superseded: the official SDK clients sit behind an injected `ModelProvider` (`providers/`, layer 2); the Anthropic API and Amazon Bedrock are interchangeable by dependency injection (provider redesign v2, `.scratch/provider-redesign.md`, G0-R findings F01–F19) | User requirement: either Bedrock or the Anthropic API, as if the library had always been built around a provider seam |
+| 2026-12-14 | D13 adopted: neutral model ids with an allow-list on every neutral-id field; response identity from the request (F01, F09) | Wire ids leaked into fallback pinning, metrics and prices on Bedrock |
+| 2026-12-14 | D14 adopted: client-side refusal fallback on every provider | Bedrock has no server-side `fallbacks` |
+| 2026-12-14 | D15 adopted: no default provider; provider injected into `HarnessRuntime.open`; CLIs require `--provider` or `--provider-config`; `--bedrock-base-url` and `HarnessRuntimeSettings.connection` removed (F03) | Three sources of truth and an ownership flag; a required settings field broke defaults |
+| 2026-12-14 | D16 adopted: prices per provider (`PriceTable`); `ObservabilitySettings.model_prices` and `MetricsSnapshot.estimated_cost` removed (F07) | Bedrock prices differ; the cost cap must use the serving provider's prices |
+| 2026-12-14 | D17 adopted: provider lifecycle is the `async with` scope, bound to one event loop (F04, F15) | Cross-loop reuse and use after close burned retries silently |
+| 2026-12-14 | D18 adopted: root autouse safety net with tripwire base URLs and an isolated config directory (F06, F13) | Opt-in fake credentials allowed billed calls and profile leaks |
+| 2026-12-14 | Fake server serves bedrock-runtime streaming as AWS eventstream; `ProviderCapabilities` and the endpoint/streaming check are not part of the design (F05) | Streaming works on every provider; only the old fake lacked it |
+| 2026-12-14 | `anthropic[bedrock]` stays mandatory for every user (F18) | One install path; no raw `ModuleNotFoundError` branch |
+| 2026-12-14 | Documented commands use module invocation: `uv run python -m mypy`, `uv run python -m pytest` | Works everywhere without launcher executables |
+| 2026-12-15 | G0-R2 resolutions (R2-01–R2-08): live tests run in their own process (`-m live`, no safety net, other tests deselected); the fake `anthropic` surface accepts `x-api-key` or Bearer; the safety net scrubs every credential-chain variable of botocore and the SDK; 408 and 409 are retryable like the SDK, `APIResponseValidationError` → `ModelResponseInvalidError`; workspace composition roots may import `providers`; the demo passes the fake server's region explicitly; presets ship empty price tables; per-endpoint Bedrock bearer variables documented | Adversarial pass on the redesign contract diff (`.scratch/g0r-provider-review.md`, G0-R2) |
