@@ -3,8 +3,9 @@
 Contract
 --------
 Public names (used inside ``base_harness.config``; not re-exported by the package):
-- ``display_path(root_type, location, *, path_prefix="") -> str``: renders one Pydantic
-  error location (``loc``) of a value validated against ``root_type``:
+- ``display_path(root_type, location) -> str``: renders one Pydantic error location
+  (``loc``) of a value validated against ``root_type`` (also used for the locations of
+  JSON-incompatible values, which follow the same shape):
   - a model field (by name or alias) or an identifier-like mapping key: ``.name`` (no
     dot at the start of the path);
   - a list or tuple item, or an integer mapping key: ``[index]``;
@@ -38,9 +39,9 @@ _KEY_MARKER = "[key]"
 # ---- Public function ----
 
 
-def display_path(root_type: object, location: Sequence[int | str], *, path_prefix: str = "") -> str:
+def display_path(root_type: object, location: Sequence[int | str]) -> str:
     """Render a Pydantic error location as a readable path (``<root>`` when empty)."""
-    path = path_prefix
+    path = ""
     current_type = root_type
 
     for part in location:

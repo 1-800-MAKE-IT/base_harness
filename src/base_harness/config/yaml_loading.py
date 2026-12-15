@@ -2,53 +2,59 @@
 
 Contract
 --------
-Public names:
-- ``parse_yaml_mapping_text(text, *, source_description) -> dict[str, object]``: a
-  document whose root is a mapping (configuration files, prompt or skill frontmatter).
-- ``parse_yaml_sequence_text(text, *, source_description) -> list[object]``: a document
-  whose root is a list (eval datasets).
+Public name:
+- ``parse_yaml_mapping_text(text, *, source_description) -> dict[str, object]``: parse
+  one YAML document whose root is a mapping and whose data is JSON-compatible.
+  ``load_settings`` uses it for files; owners of other YAML text (prompt and skill
+  frontmatter) call it and then ``validate_settings``.
 
-Strict loader rules (a ``yaml.SafeLoader`` subclass; results are JSON-compatible data):
-- Plain scalars follow the YAML 1.2 core schema (``yaml_core_schema.py``). Null is
-  ``null``/``~``/empty; booleans are ``true``/``false`` (or ``True``/``TRUE``/``False``/
-  ``FALSE``); ints are decimal ``[-+]?[0-9]+`` (``017`` is 17), ``0o17`` or ``0x1F``;
-  floats are ``1.5``, ``.5``, ``1e3`` or ``.inf``/``-.inf``/``.nan``. All else is a
-  string: ``on``/``off``/``yes``/``no``, sexagesimal ``1:20``, ``1_000``, ``0b101``, dates;
-  ``<<`` is an ordinary key. Explicitly tagged null/bool/int/float text must match too.
-- A key repeated in one mapping raises ``ConfigurationParseError`` (key, line, column).
-- Anchors (``&name``) and aliases (``*name``) raise ``ConfigurationParseError`` (layer
-  files with ``deep_merge`` instead); this also rules out alias bombs.
-- Tags other than ``!!null``, ``!!bool``, ``!!int``, ``!!float``, ``!!str``, ``!!seq``
-  and ``!!map`` raise ``ConfigurationParseError`` (``!!set``, ``!!binary``, ``!tags``...).
-- An empty document gives ``{}`` (``[]`` for sequences); a root of the wrong kind
-  raises ``ConfigurationParseError``. A leading byte order mark is skipped.
+Strict loader rules (a ``yaml.SafeLoader`` subclass that only rejects, never converts):
+- Plain scalars resolve exactly as in PyYAML's ``SafeLoader`` (YAML 1.1): ``yes``,
+  ``no``, ``on`` and ``off`` are booleans, ``017`` is the octal 15 and ``1:20`` is 80.
+  Strict validation then rejects a value of the wrong type, so quote every string that
+  looks like a number, a boolean or null.
+- A key repeated in one mapping raises (key, line, column).
+- Anchors (``&name``) and aliases (``*name``) raise: write each value out in full (this
+  also rules out alias bombs).
+- Only the standard null, bool, int, float, str, seq and map types are allowed, written
+  plainly or tagged (``!!int``). Anything else raises with its line and column: dates
+  and times (quote them), merge keys (``<<``), ``!!set``, ``!!omap``, ``!!binary``,
+  ``!!python/...`` and local ``!tags``.
+- The root must be a mapping: an empty document, a list or a scalar raises.
+- The data must be JSON-compatible (``json_compatibility.py``): non-string keys such
+  as ``1:`` or ``true:`` and infinite or NaN numbers raise.
+- A leading byte order mark is skipped.
 
-Errors: ``ConfigurationParseError`` (invalid YAML, a broken rule, a wrong root kind) with
-details ``source``, the 1-based ``line``/``column`` when known, ``key`` for a repeated key.
+Errors: ``ConfigurationParseError``. Details: ``source``; the 1-based ``line`` and
+``column`` when known; ``key`` for a repeated key; ``field_path`` for JSON-incompatible
+data.
 
-Not here: reading files (``configuration_files.py``), interpolation and validation.
+This module does NOT read files (``settings_loading.py`` does) or validate.
 """
 
-from collections.abc import Callable, Hashable
+from collections.abc import Hashable
 from typing import Any, ClassVar, NoReturn
 
 import yaml
 
-from base_harness.config.yaml_core_schema import (
-    CORE_SCALAR_RULES,
-    TAG_PREFIX,
-    CoreScalarRule,
-    implicit_resolver_table,
-)
+from base_harness.config.json_compatibility import require_json_compatible
 from base_harness.errors import ConfigurationParseError
 
 # ---- Strict loader ----
 
-_COLLECTION_AND_STRING_TAGS = tuple(f"{TAG_PREFIX}{name}" for name in ("str", "seq", "map"))
+_STANDARD_TAG_PREFIX = "tag:yaml.org,2002:"
+_ALLOWED_TAGS = tuple(
+    f"{_STANDARD_TAG_PREFIX}{name}"
+    for name in ("null", "bool", "int", "float", "str", "seq", "map")
+)
 
-_ANCHOR_HINT = "Remove anchors and aliases; layer configuration files with deep_merge instead."
+_ANCHOR_HINT = "Remove anchors and aliases; write each value out in full."
 _DUPLICATE_KEY_HINT = "Keep each key once per mapping; combine the repeated entries."
-_TAG_HINT = "Use plain mappings, lists, strings, numbers, booleans and null."
+_TYPE_HINT = (
+    "Quote dates and times so they stay strings. Only mappings, lists, strings, numbers, "
+    "booleans and null are allowed (no merge keys, sets or custom tags)."
+)
+_ROOT_HINT = "Write the document as a mapping of key: value pairs."
 
 
 class _LoaderRuleViolation(yaml.MarkedYAMLError):
@@ -60,36 +66,21 @@ class _LoaderRuleViolation(yaml.MarkedYAMLError):
         self.key = key
 
 
-def _core_constructor(rule: CoreScalarRule) -> Callable[[yaml.SafeLoader, yaml.Node], object]:
-    """Build the constructor of one core tag; explicitly tagged text must match it too."""
-
-    def construct(loader: yaml.SafeLoader, node: yaml.Node) -> object:
-        text = loader.construct_scalar(node) if isinstance(node, yaml.ScalarNode) else None
-
-        if text is None or rule.pattern.match(text) is None:
-            problem = f"the value is not a YAML 1.2 core {rule.tag_name}"
-            raise _LoaderRuleViolation(problem, node.start_mark, hint=_TAG_HINT)
-
-        return rule.convert(text)
-
-    return construct
-
-
-def _reject_unsupported_tag(_loader: yaml.SafeLoader, node: yaml.Node) -> NoReturn:
-    raise _LoaderRuleViolation(f"unsupported tag {node.tag}", node.start_mark, hint=_TAG_HINT)
+def _reject_unsupported_type(_loader: yaml.SafeLoader, node: yaml.Node) -> NoReturn:
+    type_name = node.tag.removeprefix(_STANDARD_TAG_PREFIX)
+    raise _LoaderRuleViolation(
+        f"unsupported YAML type {type_name!r}", node.start_mark, hint=_TYPE_HINT
+    )
 
 
 class _StrictLoader(yaml.SafeLoader):
-    """``yaml.SafeLoader`` that yields JSON-compatible data and rejects ambiguous YAML."""
+    """``yaml.SafeLoader`` that rejects ambiguous YAML and otherwise resolves exactly like it."""
 
-    yaml_implicit_resolvers = implicit_resolver_table()
-
-    # SafeLoader's str/seq/map, the core scalar rules; PyYAML calls None for any other tag.
+    # SafeLoader's own constructors for the standard tags; PyYAML calls the None entry
+    # for every other tag, implicit (a date, a merge key) or explicit.
     yaml_constructors: ClassVar[dict[str | None, Any]] = {
-        **{tag: yaml.SafeLoader.yaml_constructors[tag] for tag in _COLLECTION_AND_STRING_TAGS},
-        **{rule.tag: _core_constructor(rule) for rule in CORE_SCALAR_RULES},
-        None: _reject_unsupported_tag,
-    }
+        tag: yaml.SafeLoader.yaml_constructors[tag] for tag in _ALLOWED_TAGS
+    } | {None: _reject_unsupported_type}
 
     def compose_node(self, parent: yaml.Node | None, index: int) -> yaml.Node | None:
         event = self.peek_event()  # type: ignore[no-untyped-call]  # untyped in types-PyYAML
@@ -124,44 +115,30 @@ class _StrictLoader(yaml.SafeLoader):
         return super().construct_mapping(node, deep=deep)
 
 
-# ---- Public parsers ----
+# ---- Public parser ----
 
 
 def parse_yaml_mapping_text(text: str, *, source_description: str) -> dict[str, object]:
-    """Parse YAML text whose root is a mapping (empty text gives ``{}``)."""
-    document = _parse_document(text, source_description)
-
-    if document is None:
-        return {}
+    """Parse one YAML document whose root is a mapping of JSON-compatible data."""
+    try:
+        document = yaml.load(text, Loader=_StrictLoader)
+    except yaml.YAMLError as error:
+        raise _yaml_error(error, source_description) from error
 
     if not isinstance(document, dict):
-        raise _wrong_root_error(document, "a mapping (key: value pairs)", source_description)
+        root_kind = "empty" if document is None else f"a value of type {type(document).__name__}"
+        raise ConfigurationParseError(
+            f"{source_description} must hold a mapping at the top level, but it is {root_kind}.",
+            hint=_ROOT_HINT,
+            details={"source": source_description},
+        )
+
+    require_json_compatible(document, source_description=source_description)
 
     return document
 
 
-def parse_yaml_sequence_text(text: str, *, source_description: str) -> list[object]:
-    """Parse YAML text whose root is a list (empty text gives ``[]``)."""
-    document = _parse_document(text, source_description)
-
-    if document is None:
-        return []
-
-    if not isinstance(document, list):
-        raise _wrong_root_error(document, "a list", source_description)
-
-    return document
-
-
-# ---- Parsing and errors ----
-
-
-def _parse_document(text: str, source: str) -> object:
-    """Parse one document with the strict loader; YAML errors become parse errors."""
-    try:
-        return yaml.load(text, Loader=_StrictLoader)
-    except yaml.YAMLError as error:
-        raise _yaml_error(error, source) from error
+# ---- Errors ----
 
 
 def _yaml_error(error: yaml.YAMLError, source: str) -> ConfigurationParseError:
@@ -186,15 +163,4 @@ def _yaml_error(error: yaml.YAMLError, source: str) -> ConfigurationParseError:
 
     return ConfigurationParseError(
         f"Invalid YAML in {source}{location}: {problem}.", hint=hint, details=details
-    )
-
-
-def _wrong_root_error(document: object, expected: str, source: str) -> ConfigurationParseError:
-    """Build the error for a document whose root is of the wrong kind."""
-    actual_kind = type(document).__name__
-
-    return ConfigurationParseError(
-        f"{source} must hold {expected} at the top level, but its root is a {actual_kind}.",
-        hint=f"Make the top level of the document {expected}.",
-        details={"source": source, "root_type": actual_kind},
     )

@@ -2,15 +2,15 @@
 
 Contract under test
 -------------------
-- Validation accepts any ``Mapping`` (dict, ``MappingProxyType``, ``ImmutableMapping``)
-  and JSON objects, validates keys and values, and stores ``ImmutableMapping`` values,
-  nested ``FrozenMapping`` values included. Strict models accept any ``Mapping`` too
-  (for example another model's field value) while values stay strictly checked.
-- Invalid values and non-mapping inputs fail with field paths.
+- Validation accepts a ``dict`` in code or a JSON object, validates keys and values
+  strictly, and stores ``ImmutableMapping`` values, nested ``FrozenMapping`` values
+  included.
+- Any other mapping (``MappingProxyType``, another model's ``ImmutableMapping``), a
+  loosely typed value and a non-mapping input fail with field paths.
 - ``model_dump`` and ``model_dump_json`` give plain dicts and JSON objects, nested
   values included; a JSON dump validates back to an equal model.
 - Frozen models holding such fields are hashable, deep-copyable and picklable.
-- An ``ImmutableMapping()`` default is validated and frozen.
+- A declared ``ImmutableMapping()`` default is the frozen empty mapping.
 - The JSON schema is a plain object schema without ``$defs`` entries for the mapping.
 
 Building ``Pipeline(stages={...})`` with dict literals also proves that mypy --strict
@@ -23,7 +23,7 @@ import warnings
 from types import MappingProxyType
 
 import pytest
-from pydantic import ConfigDict, ValidationError
+from pydantic import Field, ValidationError
 
 from base_harness.config import FrozenMapping, HarnessSettings, ImmutableMapping
 
@@ -34,8 +34,12 @@ class Stage(HarnessSettings):
 
 class Pipeline(HarnessSettings):
     limits: FrozenMapping[str, int]
-    nested: FrozenMapping[str, FrozenMapping[str, int]] = ImmutableMapping()
-    stages: FrozenMapping[str, Stage] = ImmutableMapping()
+    nested: FrozenMapping[str, FrozenMapping[str, int]] = Field(
+        default=ImmutableMapping(), description="Nested limits; none by default."
+    )
+    stages: FrozenMapping[str, Stage] = Field(
+        default=ImmutableMapping(), description="Stages by name; none by default."
+    )
 
 
 def build_pipeline() -> Pipeline:
@@ -49,15 +53,30 @@ def build_pipeline() -> Pipeline:
 # ---- Validation ----
 
 
-@pytest.mark.parametrize(
-    "limits",
-    [{"calls": 3}, MappingProxyType({"calls": 3}), ImmutableMapping({"calls": 3}), {"calls": "3"}],
-)
-def test_accepts_any_mapping_and_stores_immutable_mapping(limits: object) -> None:
-    pipeline = Pipeline.model_validate({"limits": limits})
+def test_dicts_and_json_objects_become_immutable_mappings() -> None:
+    from_code = Pipeline(limits={"calls": 3})
+    from_json = Pipeline.model_validate_json('{"limits": {"calls": 3}}')
 
-    assert type(pipeline.limits) is ImmutableMapping
-    assert pipeline.limits == {"calls": 3}
+    assert type(from_code.limits) is ImmutableMapping
+    assert from_json == from_code
+
+
+@pytest.mark.parametrize(
+    ("limits", "location"),
+    [
+        (MappingProxyType({"calls": 3}), ("limits",)),
+        (ImmutableMapping({"calls": 3}), ("limits",)),
+        ({"calls": "3"}, ("limits", "calls")),
+        ([("calls", 3)], ("limits",)),
+    ],
+)
+def test_other_mappings_and_loose_values_are_rejected(
+    limits: object, location: tuple[str, ...]
+) -> None:
+    with pytest.raises(ValidationError) as caught:
+        Pipeline.model_validate({"limits": limits})
+
+    assert caught.value.errors()[0]["loc"] == location
 
 
 def test_nested_values_are_immutable_mappings() -> None:
@@ -68,48 +87,11 @@ def test_nested_values_are_immutable_mappings() -> None:
     assert pipeline.stages["first"] == Stage(retries=2)
 
 
-def test_default_is_validated_and_frozen() -> None:
+def test_declared_default_is_the_frozen_empty_mapping() -> None:
     pipeline = Pipeline(limits={})
 
     assert type(pipeline.nested) is ImmutableMapping
     assert pipeline.nested == {}
-
-
-def test_invalid_value_fails_with_field_path() -> None:
-    with pytest.raises(ValidationError) as caught:
-        Pipeline.model_validate({"limits": {"calls": "many"}, "nested": {"outer": {"x": "y"}}})
-
-    locations = [error["loc"] for error in caught.value.errors()]
-    assert locations == [("limits", "calls"), ("nested", "outer", "x")]
-
-
-def test_non_mapping_input_is_rejected() -> None:
-    with pytest.raises(ValidationError) as caught:
-        Pipeline.model_validate({"limits": [("calls", 3)]})
-
-    assert caught.value.errors()[0]["loc"] == ("limits",)
-
-
-class StrictLimits(HarnessSettings):
-    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
-
-    limits: FrozenMapping[str, int]
-
-
-@pytest.mark.parametrize("limits", [ImmutableMapping({"calls": 3}), MappingProxyType({"calls": 3})])
-def test_strict_models_accept_any_mapping(limits: object) -> None:
-    strict = StrictLimits.model_validate({"limits": limits})
-
-    assert strict.limits == {"calls": 3}
-    assert type(strict.limits) is ImmutableMapping
-    assert StrictLimits(limits=strict.limits) == strict
-
-
-def test_strict_models_still_check_values_strictly() -> None:
-    with pytest.raises(ValidationError) as caught:
-        StrictLimits.model_validate({"limits": ImmutableMapping({"calls": "3"})})
-
-    assert caught.value.errors()[0]["loc"] == ("limits", "calls")
 
 
 def test_field_values_cannot_be_mutated() -> None:

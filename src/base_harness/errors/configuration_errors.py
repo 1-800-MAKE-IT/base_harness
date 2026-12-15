@@ -1,4 +1,4 @@
-"""Errors raised while loading, interpolating or validating configuration.
+"""Errors raised while loading or validating configuration.
 
 Contract
 --------
@@ -7,14 +7,13 @@ Public names (all ``HarnessError`` subclasses; each sets only ``error_code`` and
 - ``ConfigurationError``: the base of this area (code ``configuration.invalid``). Also
   raised directly for configuration problems with no narrower class, for example a
   configuration file that exists but cannot be read.
-- ``ConfigurationFileNotFoundError``: a configuration file or packaged resource is missing.
-- ``ConfigurationParseError``: configuration text cannot be parsed: invalid YAML, a
-  document root of the wrong kind, text that is not UTF-8, or a malformed
-  ``${env:...}`` placeholder.
-- ``ConfigurationValidationError``: Pydantic validation failed. Its message lists each
-  failing field path and its reason, one per line (``base_harness.config`` builds it).
-- ``EnvironmentVariableMissingError``: a ``${env:NAME}`` placeholder names an unset
-  variable and gives no default.
+- ``ConfigurationFileNotFoundError``: a configuration file is missing.
+- ``ConfigurationParseError``: configuration text or data cannot be accepted before
+  validation: invalid YAML, a broken strict loader rule, a document that is not a
+  mapping, text that is not UTF-8, or data that is not JSON-compatible.
+- ``ConfigurationValidationError``: strict Pydantic validation failed. Its message lists
+  each failing field path and its reason, one per line (``base_harness.config`` builds
+  it).
 
 These are setup or programming errors: none is ``recoverable_by_model``, so they
 propagate instead of becoming error tool results.
@@ -40,26 +39,23 @@ class ConfigurationError(HarnessError):
 
 
 class ConfigurationFileNotFoundError(ConfigurationError):
-    """A configuration file or packaged configuration resource does not exist."""
+    """A configuration file does not exist."""
 
     error_code = ErrorCode.CONFIGURATION_FILE_NOT_FOUND
-    default_hint = (
-        "Check the path (relative paths resolve from the current working directory), "
-        "or the package and resource names for packaged configuration."
-    )
+    default_hint = "Check the path; relative paths resolve from the current working directory."
 
 
 class ConfigurationParseError(ConfigurationError):
-    """Configuration text cannot be parsed (YAML syntax, document root, encoding, placeholders)."""
+    """Configuration text or data cannot be accepted (YAML, root kind, encoding, JSON types)."""
 
     error_code = ErrorCode.CONFIGURATION_PARSE_FAILED
     default_hint = (
         "Fix the text at the reported line and column. YAML indentation uses spaces, the "
-        "file must be UTF-8, and placeholders look like ${env:NAME} or ${env:NAME:-default}."
+        "file must be UTF-8, and the document must be a mapping of key: value pairs."
     )
 
 
-# ---- Validation and environment ----
+# ---- Validation ----
 
 
 class ConfigurationValidationError(ConfigurationError):
@@ -70,12 +66,3 @@ class ConfigurationValidationError(ConfigurationError):
 
     error_code = ErrorCode.CONFIGURATION_VALIDATION_FAILED
     default_hint = "Fix each listed field. Paths use dots for keys and [index] for list items."
-
-
-class EnvironmentVariableMissingError(ConfigurationError):
-    """A ``${env:NAME}`` placeholder names an unset environment variable and has no default."""
-
-    error_code = ErrorCode.CONFIGURATION_ENVIRONMENT_VARIABLE_MISSING
-    default_hint = (
-        "Set the environment variable before starting, or give a default with ${env:NAME:-default}."
-    )

@@ -38,7 +38,6 @@ from base_harness.errors.configuration_errors import (
     ConfigurationFileNotFoundError,
     ConfigurationParseError,
     ConfigurationValidationError,
-    EnvironmentVariableMissingError,
 )
 from base_harness.errors.error_catalogue import (
     ERROR_CATALOGUE,
@@ -103,7 +102,6 @@ __all__ = [
     "DelegationError",
     "DuplicateSkillError",
     "DuplicateToolError",
-    "EnvironmentVariableMissingError",
     "ErrorCatalogueEntry",
     "ErrorCode",
     "ErrorRecord",

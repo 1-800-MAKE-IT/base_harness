@@ -7,7 +7,7 @@ Contract under test
   URLs, IP addresses, decimals, JSON strings, discriminated and plain unions, mappings,
   nested models, lists and the library's name fields), the canary appears nowhere in the
   resulting ``ConfigurationValidationError``: not in ``str``, ``repr``, ``render()``,
-  ``to_record()`` or a chained cause. The same holds after environment interpolation.
+  ``to_record()`` or a chained cause. The same holds for a file read by ``load_settings``.
 - ``union_tag_invalid`` gets a value-free reason naming the discriminator and the tags.
 - Field paths (F07): union members and tags render as `` (as <label>)``, Pydantic's key
   marker as `` (key)``, non-identifier keys as ``["key"]``, integer keys and items as
@@ -17,6 +17,7 @@ Contract under test
 import json
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -35,7 +36,7 @@ from base_harness.config import (
     FrozenMapping,
     HarnessSettings,
     ImmutableMapping,
-    parse_settings_text,
+    load_settings,
     validate_settings,
 )
 from base_harness.errors import ConfigurationValidationError
@@ -59,7 +60,7 @@ class Inner(HarnessSettings):
 
 class EveryFieldType(HarnessSettings):
     literal: Literal["a", "b"] = "a"
-    enumeration: TraceVerbosity = TraceVerbosity.OFF
+    enumeration: TraceVerbosity = TraceVerbosity.SUMMARY
     integer: int = 0
     floating: float = 0.0
     boolean: bool = False
@@ -82,7 +83,7 @@ class EveryFieldType(HarnessSettings):
     mapping: FrozenMapping[str, int] = ImmutableMapping()
     int_keys: FrozenMapping[int, Inner] = ImmutableMapping()
     nested: Inner = Inner()
-    numbers: list[int] = Field(default_factory=list)
+    numbers: tuple[int, ...] = ()
     text_or_list: str | list[str] = ""
     pair: tuple[int, str] = (0, "")
     agent: AgentNameField = "analyst"
@@ -129,13 +130,12 @@ def test_no_error_type_echoes_the_input(field_name: str, canary_input: object) -
     assert_canary_absent(error)
 
 
-def test_interpolated_secret_is_never_echoed() -> None:
-    text = "item:\n  kind: ${env:SECRET}\nidentifier: ${env:SECRET}\nagent: ${env:SECRET}\n"
+def test_secret_in_a_loaded_file_is_never_echoed(tmp_path: Path) -> None:
+    path = tmp_path / "run.yaml"
+    path.write_text(f"item:\n  kind: {CANARY}\nidentifier: {CANARY}\nagent: {CANARY}\n")
 
     with pytest.raises(ConfigurationValidationError) as caught:
-        parse_settings_text(
-            text, EveryFieldType, source_description="run.yaml", environment={"SECRET": CANARY}
-        )
+        load_settings(path, EveryFieldType)
 
     assert_canary_absent(caught.value)
 
@@ -161,10 +161,7 @@ def test_union_tag_reason_names_the_discriminator_and_tags_only() -> None:
             "model_union (as Inner).count, model_union (as FirstKind).kind, "
             "model_union (as FirstKind).count",
         ),
-        (
-            {"mapping": {1: 2, "my key": "y", "ok": "z"}},
-            'mapping[1] (key), mapping["my key"], mapping.ok',
-        ),
+        ({"mapping": {"my key": "y", "ok": "z"}}, 'mapping["my key"], mapping.ok'),
         ({"int_keys": {"1": {"count": "x"}, "q": {}}}, 'int_keys["1"].count, int_keys.q (key)'),
         ({"numbers": [1, "x"]}, "numbers[1]"),
         ({"text_or_list": [1]}, "text_or_list (as str), text_or_list (as list[str])[0]"),

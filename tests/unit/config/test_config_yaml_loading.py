@@ -1,178 +1,135 @@
-"""Unit tests for ``base_harness.config.yaml_loading`` (files and in-memory text).
+"""Unit tests for the strict YAML loader: ``base_harness.config.parse_yaml_mapping_text``.
 
 Contract under test
 -------------------
-- ``load_yaml_mapping`` reads UTF-8 files, tolerating a byte order mark and CRLF line
-  endings; an empty or comment-only file gives ``{}``.
-- A missing file raises ``ConfigurationFileNotFoundError``; an unreadable path (a
-  directory) raises plain ``ConfigurationError``; non-UTF-8 bytes raise
-  ``ConfigurationParseError``.
-- Invalid YAML raises ``ConfigurationParseError`` with a readable message and 1-based
-  ``line``/``column`` details when PyYAML reports a position.
-- A wrong root kind raises ``ConfigurationParseError`` naming the actual kind; falsy
-  roots (``[]``, ``{}``, ``0``, ``false``, ``""``) are wrong roots too, never "empty".
-- ``parse_yaml_mapping_text`` and ``parse_yaml_sequence_text`` follow the same rules.
-
-Packaged resources are covered in ``test_config_packaged_loading.py`` and the strict
-loader rules in ``test_config_yaml_strict_rules.py``.
+- Plain scalars resolve exactly as in PyYAML's ``SafeLoader`` (``off`` is false, ``017``
+  is 15); a quoted value stays a string. A leading byte order mark and CRLF work.
+- Each loader rule rejects with ``ConfigurationParseError``, the 1-based line and
+  column and a hint: a repeated key (also in ``details["key"]``), an anchor, an alias,
+  a date (the hint says to quote it), a merge key, an explicit ``!!set``, a Python tag
+  and a local tag. Invalid YAML syntax reports its position the same way.
+- A root that is not a mapping (empty, a list, a scalar) raises.
+- JSON-incompatible data raises with the field path: a non-string key at the root or
+  nested, and an infinite number.
 """
-
-from pathlib import Path
 
 import pytest
 
-from base_harness.config import (
-    load_yaml_mapping,
-    parse_yaml_mapping_text,
-    parse_yaml_sequence_text,
-)
-from base_harness.errors import (
-    ConfigurationError,
-    ConfigurationFileNotFoundError,
-    ConfigurationParseError,
-)
-
-# ---- Files ----
+from base_harness.config import parse_yaml_mapping_text
+from base_harness.errors import ConfigurationParseError
 
 
-def test_loads_mapping_from_file(tmp_path: Path) -> None:
-    path = tmp_path / "settings.yaml"
-    path.write_text("name: analyst\nmodel:\n  effort: high\n", encoding="utf-8")
-
-    assert load_yaml_mapping(path) == {"name": "analyst", "model": {"effort": "high"}}
+def parse(text: str) -> dict[str, object]:
+    """Parse mapping-rooted YAML text with a fixed source description."""
+    return parse_yaml_mapping_text(text, source_description="settings.yaml")
 
 
-def test_byte_order_mark_and_crlf_are_tolerated(tmp_path: Path) -> None:
-    path = tmp_path / "windows.yaml"
-    path.write_bytes("name: analyst\r\ntools:\r\n  - calculator\r\n".encode("utf-8-sig"))
-
-    assert path.read_bytes().startswith(b"\xef\xbb\xbf")
-    assert load_yaml_mapping(path) == {"name": "analyst", "tools": ["calculator"]}
-
-
-@pytest.mark.parametrize("content", ["", "# only a comment\n", "\n\n"])
-def test_empty_file_gives_empty_mapping(tmp_path: Path, content: str) -> None:
-    path = tmp_path / "empty.yaml"
-    path.write_text(content, encoding="utf-8")
-
-    assert load_yaml_mapping(path) == {}
-
-
-def test_missing_file_raises_file_not_found(tmp_path: Path) -> None:
-    path = tmp_path / "absent.yaml"
-
-    with pytest.raises(ConfigurationFileNotFoundError) as caught:
-        load_yaml_mapping(path)
-
-    assert str(path) in caught.value.message
-    assert caught.value.details["source"] == str(path)
-
-
-def test_directory_raises_plain_configuration_error(tmp_path: Path) -> None:
-    with pytest.raises(ConfigurationError) as caught:
-        load_yaml_mapping(tmp_path)
-
-    assert type(caught.value) is ConfigurationError
-    assert caught.value.hint is not None
-    assert "directory" in caught.value.hint
-
-
-def test_non_utf8_file_raises_parse_error(tmp_path: Path) -> None:
-    path = tmp_path / "latin1.yaml"
-    path.write_bytes(b"name: caf\xe9\n")
-
-    with pytest.raises(ConfigurationParseError, match="not valid UTF-8"):
-        load_yaml_mapping(path)
-
-
-# ---- Syntax errors ----
-
-
-def test_invalid_yaml_reports_line_and_column(tmp_path: Path) -> None:
-    path = tmp_path / "broken.yaml"
-    path.write_text("name: analyst\n tools: [calculator\n", encoding="utf-8")
-
+def parse_error(text: str) -> ConfigurationParseError:
+    """Parse ``text`` and return the expected ``ConfigurationParseError``."""
     with pytest.raises(ConfigurationParseError) as caught:
-        load_yaml_mapping(path)
+        parse(text)
+    return caught.value
 
-    assert caught.value.details["line"] == 2
-    assert caught.value.details["column"] == 7
-    assert caught.value.message == (
-        f"Invalid YAML in {path} at line 2, column 7: mapping values are not allowed here."
+
+# ---- Standard resolution ----
+
+
+def test_scalars_resolve_as_in_safe_loader_and_quotes_keep_strings() -> None:
+    text = '﻿switch: off\r\noctal: 017\r\nquoted: "off"\r\nitems: [1, 2.5, null]\r\n'
+
+    assert parse(text) == {"switch": False, "octal": 15, "quoted": "off", "items": [1, 2.5, None]}
+
+
+# ---- Loader rules ----
+
+
+@pytest.mark.parametrize(
+    ("text", "problem", "line", "column"),
+    [
+        ("name: a\nmodel: b\nname: c\n", "duplicate key 'name' (first defined at line 1)", 3, 1),
+        ("base: &base 1\n", "anchors and aliases are not supported", 1, 7),
+        ("copy: *base\n", "anchors and aliases are not supported", 1, 7),
+        ("day: 2024-01-01\n", "unsupported YAML type 'timestamp'", 1, 6),
+        ("<<: {a: 1}\n", "unsupported YAML type 'merge'", 1, 1),
+        ("items: !!set {a}\n", "unsupported YAML type 'set'", 1, 8),
+        (
+            "run: !!python/object:os.system {}\n",
+            "unsupported YAML type 'python/object:os.system'",
+            1,
+            6,
+        ),
+        ("value: !local 1\n", "unsupported YAML type '!local'", 1, 8),
+        ("name: [unclosed\n", "expected ',' or ']', but got '<stream end>'", 2, 1),
+    ],
+)
+def test_rule_violations_report_problem_line_and_column(
+    text: str, problem: str, line: int, column: int
+) -> None:
+    error = parse_error(text)
+
+    assert (
+        error.message
+        == f"Invalid YAML in settings.yaml at line {line}, column {column}: {problem}."
+    )
+    assert (error.details["line"], error.details["column"]) == (line, column)
+    assert error.hint is not None
+
+
+def test_repeated_key_is_named_in_details() -> None:
+    assert parse_error("name: a\nname: b\n").details["key"] == "name"
+
+
+def test_date_hint_says_to_quote() -> None:
+    hint = parse_error("day: 2024-01-01\n").hint
+
+    assert hint is not None
+    assert "Quote dates and times" in hint
+
+
+# ---- Root kind ----
+
+
+@pytest.mark.parametrize(
+    ("text", "root_kind"),
+    [
+        ("", "empty"),
+        ("# only a comment\n", "empty"),
+        ("- a\n", "a value of type list"),
+        ("3\n", "a value of type int"),
+    ],
+)
+def test_root_must_be_a_mapping(text: str, root_kind: str) -> None:
+    error = parse_error(text)
+
+    assert error.message == (
+        f"settings.yaml must hold a mapping at the top level, but it is {root_kind}."
     )
 
 
-def test_unmarked_yaml_error_still_becomes_parse_error() -> None:
-    # A control character is rejected by PyYAML's reader, which reports no line/column.
-    with pytest.raises(ConfigurationParseError) as caught:
-        parse_yaml_mapping_text("name: \x07\n", source_description="frontmatter of x.md")
-
-    assert "frontmatter of x.md" in caught.value.message
-    assert "line" not in caught.value.details
-
-
-# ---- Text parsers ----
-
-
-def test_mapping_text_tolerates_byte_order_mark() -> None:
-    text = "\N{BYTE ORDER MARK}name: analyst\n"
-
-    assert parse_yaml_mapping_text(text, source_description="text") == {"name": "analyst"}
+# ---- JSON compatibility ----
 
 
 @pytest.mark.parametrize(
-    ("text", "actual_kind"),
+    ("text", "field_path", "description"),
     [
-        ("- a\n- b\n", "list"),
-        ("just text\n", "str"),
-        ("42\n", "int"),
-        ("[]\n", "list"),
-        ("0\n", "int"),
-        ("false\n", "bool"),
-        ("''\n", "str"),
+        ("1: a\n", "<root>", "a key of type int (keys must be strings)"),
+        (
+            "model:\n  limits: [{true: 1}]\n",
+            "model.limits[0]",
+            "a key of type bool (keys must be strings)",
+        ),
+        ("ratio: .inf\n", "ratio", "an infinite or NaN number"),
     ],
 )
-def test_mapping_text_rejects_other_roots(text: str, actual_kind: str) -> None:
-    with pytest.raises(ConfigurationParseError) as caught:
-        parse_yaml_mapping_text(text, source_description="settings text")
+def test_json_incompatible_data_is_rejected_with_its_path(
+    text: str, field_path: str, description: str
+) -> None:
+    error = parse_error(text)
 
-    assert caught.value.details["root_type"] == actual_kind
-    assert f"its root is a {actual_kind}" in caught.value.message
-    assert caught.value.hint == "Make the top level of the document a mapping (key: value pairs)."
-
-
-def test_sequence_text_parses_lists() -> None:
-    text = "- question: one\n- question: two\n"
-
-    assert parse_yaml_sequence_text(text, source_description="dataset") == [
-        {"question": "one"},
-        {"question": "two"},
-    ]
-
-
-def test_empty_sequence_text_gives_empty_list() -> None:
-    assert parse_yaml_sequence_text("", source_description="dataset") == []
-
-
-@pytest.mark.parametrize(
-    ("text", "actual_kind"),
-    [
-        ("key: value\n", "dict"),
-        ("{}\n", "dict"),
-        ("0\n", "int"),
-        ("false\n", "bool"),
-        ("''\n", "str"),
-    ],
-)
-def test_sequence_text_rejects_other_roots(text: str, actual_kind: str) -> None:
-    with pytest.raises(ConfigurationParseError) as caught:
-        parse_yaml_sequence_text(text, source_description="dataset")
-
-    assert caught.value.details["root_type"] == actual_kind
-
-
-def test_sequence_text_reports_syntax_errors() -> None:
-    with pytest.raises(ConfigurationParseError) as caught:
-        parse_yaml_sequence_text("- [unclosed\n", source_description="dataset")
-
-    assert "Invalid YAML in dataset" in caught.value.message
+    assert error.message == (
+        f"Configuration in settings.yaml is not JSON-compatible data: "
+        f"{field_path} holds {description}."
+    )
+    assert error.details["field_path"] == field_path
+    assert error.hint is not None
+    assert "quote" in error.hint

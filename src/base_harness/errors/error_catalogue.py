@@ -46,9 +46,6 @@ ERROR_CATALOGUE: Mapping[ErrorCode, type[HarnessError]] = MappingProxyType(
         ErrorCode.CONFIGURATION_VALIDATION_FAILED: (
             configuration_errors.ConfigurationValidationError
         ),
-        ErrorCode.CONFIGURATION_ENVIRONMENT_VARIABLE_MISSING: (
-            configuration_errors.EnvironmentVariableMissingError
-        ),
         # Prompts
         ErrorCode.PROMPT_ERROR: prompt_errors.PromptError,
         ErrorCode.PROMPT_NOT_FOUND: prompt_errors.PromptNotFoundError,

@@ -4,9 +4,11 @@ Contract
 --------
 Public names:
 - ``FrozenMapping[K, V]``: a Pydantic field type, ``Annotated[Mapping[K, V], ...]``.
-  - Validation accepts any ``Mapping`` (dict, ``MappingProxyType``, another
-    ``ImmutableMapping``, or a JSON object); keys and values are validated as ``K`` and
-    ``V``, nested ``FrozenMapping`` values included.
+  - Validation accepts a JSON object, or a ``dict`` when a model is built in code;
+    keys and values are validated as ``K`` and ``V``, nested ``FrozenMapping`` values
+    included. Settings models are strict, so any other mapping (a
+    ``MappingProxyType``, another model's ``ImmutableMapping``) is rejected, never
+    converted: pass ``dict(other)``.
   - The stored value is a ``base_harness.types.ImmutableMapping``: read-only, hashable
     when its values are, and safe under ``copy.deepcopy`` and ``pickle``.
   - ``model_dump()`` and ``model_dump_json()`` give a plain dict / JSON object, nested
@@ -14,8 +16,9 @@ Public names:
   - The JSON schema is a plain object schema, with no extra ``$defs`` entries.
   - The static type is ``Mapping[K, V]``, so mypy accepts a dict literal when a model is
     built in code and rejects item assignment.
-  - For an empty default, write ``= ImmutableMapping()``. ``HarnessSettings`` validates
-    defaults, so the default is frozen too, and it appears as ``{}`` in JSON schemas.
+  - For an empty default, write ``Field(default=ImmutableMapping(), description=...)``:
+    defaults are not re-validated, so the default must already be the frozen type. It
+    appears as ``{}`` in JSON schemas.
 - ``ImmutableMapping`` is re-exported from ``base_harness.config`` for convenience; it
   is defined in ``base_harness.types.immutable_mapping`` (layer 0).
 

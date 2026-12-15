@@ -32,7 +32,6 @@ class ErrorCode(StrEnum):
     CONFIGURATION_FILE_NOT_FOUND = "configuration.file_not_found"
     CONFIGURATION_PARSE_FAILED = "configuration.parse_failed"
     CONFIGURATION_VALIDATION_FAILED = "configuration.validation_failed"
-    CONFIGURATION_ENVIRONMENT_VARIABLE_MISSING = "configuration.environment_variable_missing"
 
     # ---- Prompts ----
     PROMPT_ERROR = "prompt.error"

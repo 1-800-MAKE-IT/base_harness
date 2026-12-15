@@ -15,7 +15,7 @@ Public names (used inside ``base_harness.config``; not re-exported by the packag
   - ``value_error`` and ``assertion_error`` carry the validator's own message, used as
     is. That is why validators in settings models must state the rule, never the value.
 
-Why: configuration values may be secrets interpolated from the environment, and these
+Why: a configuration value may be a secret pasted into the wrong field, and these
 reasons end up in exception messages, terminals and logs.
 
 This module does NOT build field paths (``validation_paths.py``) and raises nothing.
