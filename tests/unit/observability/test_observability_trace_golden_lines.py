@@ -3,11 +3,11 @@
 Contract under test
 -------------------
 - ``summary`` shows run start (with prompt version labels) and finish, tool names with
-  results or errors, retries, refusal fallbacks, gate verdicts and delegations, with no
-  previews.
+  results or errors, failed model calls, retries, structured-output rejections and
+  missing calls, refusal fallbacks, gate verdicts and delegation start and finish, with
+  no previews: every failure is visible.
 - ``full`` adds the previews (task, thinking, text, arguments, output, feedback), the
-  ``Model:`` line naming the provider, failed calls, accepted outputs and finished
-  delegations.
+  ``Model:`` line naming the provider and accepted outputs.
 - ``silent`` gives no lines for any event; ``ModelCallStarted`` never gives a line.
 - Every scope here is a root agent (depth 1): boundaries are unindented, other lines
   are indented two spaces (``test_observability_trace_layout.py`` covers nesting).
@@ -70,6 +70,7 @@ MODEL_LINE = (
     "2.31 s | stop tool_use"
 )
 FALLBACK = "  Refusal fallback via anthropic: claude-opus-5-5 -> claude-sonnet-5-5 (category cyber)"
+MODEL_FAILED = "  Model call failed: claude-opus-5-5 via bedrock (model.rate_limited) after 0.50 s"
 DELEGATION_FAILED = "  Delegation to fact_checker: failed (agent.iteration_limit_exceeded)"
 
 # (event, summary lines, full lines)
@@ -110,8 +111,8 @@ GOLDEN_CASES: list[tuple[HarnessEvent, tuple[str, ...], tuple[str, ...]]] = [
     ),
     (
         ModelCallFailed(ROOT, 0.0, OPUS, "bedrock", "model.rate_limited", 0.5),
-        (),
-        ("  Model call failed: claude-opus-5-5 via bedrock (model.rate_limited) after 0.50 s",),
+        (MODEL_FAILED,),
+        (MODEL_FAILED,),
     ),
     (
         ModelCallRetried(ROOT, 0.0, OPUS, "bedrock", 1, "model.rate_limited", 1.2),
@@ -175,7 +176,7 @@ GOLDEN_CASES: list[tuple[HarnessEvent, tuple[str, ...], tuple[str, ...]]] = [
         SubagentDelegationFinished(
             ROOT, 0.0, AgentName("fact_checker"), False, "agent.iteration_limit_exceeded"
         ),
-        (),
+        (DELEGATION_FAILED,),
         (DELEGATION_FAILED,),
     ),
 ]

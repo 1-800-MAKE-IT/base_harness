@@ -10,13 +10,14 @@ Public names:
 
 Verbosity:
 - ``silent``: no lines for any event.
-- ``summary``: run start (with prompt version labels) and finish, tool names with
-  results or errors and durations, retries (model calls and structured output), refusal
-  fallbacks, gate verdicts and delegations, all without previews.
+- ``summary``: agent (and so run) start, with prompt version labels, and finish; tool
+  calls with results or errors and durations; failed model calls and model-call
+  retries; structured-output rejections and missing calls; refusal fallbacks; gate
+  verdicts; delegation start and finish. No previews. Every failure is visible here.
 - ``full``: everything in ``summary``, plus previews (task, thinking, text, arguments,
-  output, feedback) shortened to ``max_preview_characters`` with ``preview_text``, plus
-  the ``Model:`` line of every completed call, failed calls, accepted outputs and
-  finished delegations. ``ModelCallStarted`` never produces a line.
+  output, feedback) shortened to ``max_preview_characters`` with ``preview_text``, the
+  ``Model:`` line of every completed call and accepted outputs. ``ModelCallStarted``
+  never produces a line.
 
 Layout: indentation is two spaces per level of ``max(len(scope.agent_path) - 1, 0)``.
 Agent boundaries (``> Entering agent ...``, ``< Finished agent ...``) start at that

@@ -43,8 +43,9 @@ class ObservabilitySettings(HarnessSettings):
     trace_verbosity: TraceVerbosity = Field(
         default=TraceVerbosity.SUMMARY,
         description=(
-            "How much the trace log shows: silent (nothing), summary (runs, tools, "
-            "retries, fallbacks and verdicts) or full (adds previews)."
+            "How much the trace log shows: silent (nothing), summary (agent runs, tools, "
+            "delegations, retries, fallbacks, verdicts and every failure) or full (adds "
+            "previews, Model: lines and accepted outputs)."
         ),
     )
     max_preview_characters: int = Field(

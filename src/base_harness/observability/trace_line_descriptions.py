@@ -8,8 +8,9 @@ Public names (internal to ``observability``; ``trace_formatting.py`` is the user
   at full verbosity); ``boundary`` (an agent boundary, not indented as a body line).
 - ``describe_event(event) -> tuple[TraceLine, ...]``: the lines of one event, worded as
   in the trace format of ``docs/contracts/runtime.md``. ``ModelCallStarted`` has none;
-  ``Model:`` lines, failed calls, accepted outputs and finished delegations are
-  full-only. ``in`` counts are total input tokens (cache reads and writes included);
+  ``Model:`` lines, accepted outputs and the labelled previews (``Task:``, ``Thought:``,
+  ``Text:``) are full-only; failures are always shown at summary. ``in`` counts are
+  total input tokens (cache reads and writes included);
   ``[thread 3f2a…]`` shows the first four characters of the thread id.
 
 This module does NOT apply verbosity, shorten previews or indent (``trace_formatting``
@@ -128,7 +129,7 @@ def _describe_model_call(event: _ModelCallEvent) -> tuple[TraceLine, ...]:
                 f"Model call failed: {event.model_identifier} via {provider} "
                 f"({event.error_code}) after {event.latency_seconds:.2f} s"
             )
-            return (TraceLine(failed, full_only=True),)
+            return (TraceLine(failed),)
         case events.ModelCallRetried():
             retrying = (
                 f"Retrying model call via {provider} (attempt {event.attempt}, "
@@ -175,7 +176,7 @@ def _describe_delegation(event: _DelegationEvent) -> tuple[TraceLine, ...]:
 
     outcome = _outcome_text(event.succeeded, event.error_code)
 
-    return (TraceLine(f"Delegation to {event.subagent_name}: {outcome}", full_only=True),)
+    return (TraceLine(f"Delegation to {event.subagent_name}: {outcome}"),)
 
 
 # ---- Helpers ----
