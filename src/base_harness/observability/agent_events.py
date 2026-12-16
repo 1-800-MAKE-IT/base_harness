@@ -4,8 +4,9 @@ Contract
 --------
 Public names (frozen, slotted dataclasses; re-exported by ``events.py``, which is the
 module callers import from):
-- Agent runs: ``AgentRunStarted`` (with the prompt version labels) and
-  ``AgentRunFinished``. ``AgentRunFinished.usage`` covers this invocation and everything
+- Agent runs: ``AgentRunStarted`` (with the prompt version labels, and the run's
+  ``RunSettings.run_label`` and ``RunSettings.tags`` as ``run_label`` and ``run_tags``)
+  and ``AgentRunFinished``. ``AgentRunFinished.usage`` covers this invocation and everything
   beneath it, as ``AgentResult.usage``; ``outcome`` is ``"succeeded"`` or ``"failed"``,
   with ``error_code`` set on failure.
 - Structured output and gates: ``StructuredOutputRejected``, ``StructuredOutputMissing``,
@@ -16,7 +17,8 @@ Every event starts with ``scope: EventScope`` and ``occurred_at: float`` (wall-c
 seconds, injected by the emitter from ``EventDispatcher.now()``).
 
 Invariants:
-- Events are immutable values; ``*_preview`` fields were shortened by the emitting site.
+- Events are immutable values; ``*_preview`` fields were made by the emitting site
+  with ``EventDispatcher.preview``.
 - ``AgentRunFinished.usage`` is informational: metrics never add it to token totals,
   which would double count the model calls beneath it.
 
@@ -42,6 +44,8 @@ class AgentRunStarted:
     agent_kind: str
     task_preview: str
     prompt_version_labels: tuple[str, ...]
+    run_label: str | None
+    run_tags: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)

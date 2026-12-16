@@ -56,6 +56,10 @@ OPUS = ModelIdentifier("claude-opus-5-5")
 LABELS = ("analyst_system@v3#abcdef123456",)
 QUERY = ToolName("sqlite_query")
 
+ENTERING = (
+    "> Entering agent analyst (gated_react) [thread 3f2a…] label: nightly tags: sales, eu "
+    "prompts: analyst_system@v3#abcdef123456"
+)
 FINISHED = (
     "< Finished agent analyst: succeeded | 4 model calls | 6 tool calls | in 5200 / out 1100 "
     "| 12.4 s"
@@ -77,17 +81,14 @@ DELEGATION_FAILED = "  Delegation to fact_checker: failed (agent.iteration_limit
 # fmt: off
 GOLDEN_CASES: list[tuple[HarnessEvent, tuple[str, ...], tuple[str, ...]]] = [
     (
-        AgentRunStarted(ROOT, 0.0, "gated_react", "Analyse  the\nsales", LABELS),
-        ("> Entering agent analyst (gated_react) [thread 3f2a…] prompts: " + LABELS[0],),
-        (
-            "> Entering agent analyst (gated_react) [thread 3f2a…] prompts: " + LABELS[0],
-            "  Task: Analyse the sales",
+        AgentRunStarted(
+            ROOT, 0.0, "gated_react", "Analyse  the\nsales", LABELS, "nightly", ("sales", "eu")
         ),
+        (ENTERING,),
+        (ENTERING, "  Task: Analyse the sales"),
     ),
     (
-        AgentRunFinished(
-            ROOT, 0.0, 4, 6, TokenUsage(300, 1100, 0, 4900), 12.44, "succeeded", None
-        ),
+        AgentRunFinished(ROOT, 0.0, 4, 6, TokenUsage(300, 1100, 0, 4900), 12.44, "succeeded", None),
         (FINISHED,),
         (FINISHED,),
     ),

@@ -36,7 +36,8 @@ This module does NOT log or colour lines (``trace_sink.py`` does) and has no sta
 
 from base_harness.observability.events import HarnessEvent
 from base_harness.observability.text_preview import preview_text
-from base_harness.observability.trace_line_descriptions import TraceLine, describe_event
+from base_harness.observability.trace_line import TraceLine
+from base_harness.observability.trace_line_descriptions import describe_event
 from base_harness.types import TraceVerbosity
 
 _INDENT = "  "

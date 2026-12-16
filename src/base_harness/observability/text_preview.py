@@ -15,8 +15,8 @@ Public names:
   any other value JSON cannot represent becomes its ``str()``: a preview is a lossy,
   human-readable view, never data to parse.
 
-Inputs: ``limit`` comes from ``ObservabilitySettings.max_preview_characters`` (or the
-emitting site's own limit).
+Inputs: ``limit`` comes from ``ObservabilitySettings.max_preview_characters`` through
+``EventDispatcher.preview``, the one place emitters shorten text.
 
 Errors: ``ConfigurationError`` when ``limit`` is below 1, since no preview fits.
 

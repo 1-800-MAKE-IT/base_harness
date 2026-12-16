@@ -5,7 +5,8 @@ Contract
 Public names:
 - ``Closeable`` (``Protocol``): ``close() -> None``; what the composition root closes.
 - ``build_event_dispatcher(settings: ObservabilitySettings, *, metrics_registry:
-  MetricsRegistry) -> tuple[EventDispatcher, tuple[Closeable, ...]]``. The dispatcher's
+  MetricsRegistry) -> tuple[EventDispatcher, tuple[Closeable, ...]]``. The dispatcher
+  gets ``settings.max_preview_characters`` (for ``EventDispatcher.preview``) and these
   sinks, in order:
   1. a ``MetricsSink`` over ``metrics_registry``, always: metrics are always collected,
      because ``AgentResult.usage`` reads them;
@@ -75,4 +76,6 @@ def build_event_dispatcher(
         sinks.append(jsonl_sink)
         closeables.append(jsonl_sink)
 
-    return EventDispatcher(sinks), tuple(closeables)
+    dispatcher = EventDispatcher(sinks, max_preview_characters=settings.max_preview_characters)
+
+    return dispatcher, tuple(closeables)

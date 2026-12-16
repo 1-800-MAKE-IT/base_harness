@@ -5,7 +5,8 @@ Contract under test
 - Indentation is two spaces per level of ``max(len(scope.agent_path) - 1, 0)``; agent
   boundaries start at that indentation and every other line two spaces deeper.
 - The thread id shows only its first four characters plus ``"…"`` when longer; a
-  boundary without a thread id or prompt labels omits those parts.
+  boundary without a thread id, run label, run tags or prompt labels omits those parts.
+- The run label and tags show on the root agent's line only (depth 0 or 1).
 - At full verbosity every preview is shortened to ``max_preview_characters``, and a
   preview's closing backtick survives the shortening.
 """
@@ -55,7 +56,7 @@ def tool_started(scope: EventScope, arguments_preview: str = "") -> ToolCallStar
 )
 def test_lines_nest_by_agent_depth(depth: int, boundary_indentation: str) -> None:
     scope = scope_at_depth(depth)
-    entering = AgentRunStarted(scope, 0.0, "react", "", ())
+    entering = AgentRunStarted(scope, 0.0, "react", "", (), "nightly", ("sales",))
 
     [boundary] = format_trace_lines(
         entering, verbosity=TraceVerbosity.SUMMARY, max_preview_characters=50
@@ -65,7 +66,10 @@ def test_lines_nest_by_agent_depth(depth: int, boundary_indentation: str) -> Non
     )
 
     agent_name = AGENT_NAMES[depth - 1] if depth else "(unscoped)"
-    assert boundary == f"{boundary_indentation}> Entering agent {agent_name} (react) [thread t1]"
+    run_parts = " label: nightly tags: sales" if depth <= 1 else ""
+    assert boundary == (
+        f"{boundary_indentation}> Entering agent {agent_name} (react) [thread t1]{run_parts}"
+    )
     assert body == f"{boundary_indentation}  Invoking: `calculator`"
 
 
@@ -78,7 +82,7 @@ def test_lines_nest_by_agent_depth(depth: int, boundary_indentation: str) -> Non
     ],
 )
 def test_thread_id_is_shortened_or_omitted(thread_id: str | None, expected: str) -> None:
-    entering = AgentRunStarted(scope_at_depth(1, thread_id), 0.0, "react", "", ())
+    entering = AgentRunStarted(scope_at_depth(1, thread_id), 0.0, "react", "", (), None, ())
 
     lines = format_trace_lines(entering, verbosity=TraceVerbosity.FULL, max_preview_characters=50)
 

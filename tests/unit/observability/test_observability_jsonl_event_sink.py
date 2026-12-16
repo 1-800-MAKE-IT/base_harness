@@ -5,7 +5,8 @@ Contract under test
 - The sink creates missing parent directories and appends one flushed line per event:
   ``{"event": <name>, "scope": {thread_id, run_identifier, agent_path, invocation_path},
   "occurred_at", ...fields}`` with ``TokenUsage`` as a dict, tuples as lists, sorted
-  keys and non-ASCII text kept; ``provider_name`` is included for model calls.
+  keys and non-ASCII text kept; ``provider_name`` is included for model calls, and the
+  run's label and tags for run starts.
 - Reopening the same path appends; events written from many threads never interleave.
 - ``close()`` is idempotent; an event after ``close()`` raises ``ConfigurationError``,
   as does a path that cannot be opened (a directory).
@@ -19,6 +20,7 @@ import pytest
 
 from base_harness.errors import ConfigurationError
 from base_harness.observability import (
+    AgentRunStarted,
     EventScope,
     JsonlEventSink,
     ModelCallCompleted,
@@ -90,6 +92,18 @@ def test_writes_one_sorted_json_object_per_event(tmp_path: Path) -> None:
     assert first_line == json.dumps(first, sort_keys=True, ensure_ascii=False)
     assert json.loads(second_line)["event"] == "structured_output_missing"
     assert json.loads(second_line)["scope"]["thread_id"] is None
+
+
+def test_run_starts_record_the_run_label_and_tags(tmp_path: Path) -> None:
+    path = tmp_path / "events.jsonl"
+    sink = JsonlEventSink(path)
+
+    sink.handle(AgentRunStarted(SCOPE, 1.0, "react", "", (), "nightly", ("sales", "eu")))
+    sink.close()
+
+    [line] = read_lines(path)
+    record = json.loads(line)
+    assert (record["run_label"], record["run_tags"]) == ("nightly", ["sales", "eu"])
 
 
 def test_reopening_appends_and_threads_never_interleave(tmp_path: Path) -> None:

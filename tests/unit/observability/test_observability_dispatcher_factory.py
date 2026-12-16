@@ -4,7 +4,7 @@ Contract under test
 -------------------
 - The metrics sink is always wired: an emitted event reaches the injected registry.
 - The trace sink is always wired, on the ``base_harness.trace`` logger, with the
-  settings' verbosity.
+  settings' verbosity; the dispatcher previews with the settings' preview limit.
 - Without ``jsonl_event_path`` there are no closeables; with it, the JSONL sink is wired
   and returned as the one closeable.
 - ``ObservabilitySettings`` loads its documented defaults from an empty mapping and
@@ -48,7 +48,10 @@ COMPLETED = ModelCallCompleted(
 
 def test_metrics_and_trace_sinks_are_always_wired(caplog: pytest.LogCaptureFixture) -> None:
     registry = MetricsRegistry(maximum_tracked_runs=16)
-    settings = updated_settings(ObservabilitySettings(), {"trace_verbosity": TraceVerbosity.FULL})
+    settings = updated_settings(
+        ObservabilitySettings(),
+        {"trace_verbosity": TraceVerbosity.FULL, "max_preview_characters": 5},
+    )
     dispatcher, closeables = build_event_dispatcher(settings, metrics_registry=registry)
 
     with caplog.at_level(logging.INFO, logger=TRACE_LOGGER_NAME):
@@ -58,6 +61,7 @@ def test_metrics_and_trace_sinks_are_always_wired(caplog: pytest.LogCaptureFixtu
     assert registry.usage_for(RunIdentifier("run-1"), ()) == TokenUsage(3, 4)
     assert [record.name for record in caplog.records] == [TRACE_LOGGER_NAME]
     assert caplog.records[0].getMessage().startswith("  Model: claude-opus-5-5 via anthropic")
+    assert dispatcher.preview("abcdefgh") == "abcd…"
 
 
 def test_jsonl_sink_is_wired_and_closeable_when_a_path_is_set(tmp_path: Path) -> None:

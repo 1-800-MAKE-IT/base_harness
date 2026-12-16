@@ -20,8 +20,8 @@ This package re-exports, from its modules:
 - ``jsonl_event_sink.py``: ``JsonlEventSink``.
 - ``logging_configuration.py``: ``LoggingSettings`` and ``configure_logging``.
 - ``dispatcher_factory.py``: ``Closeable`` and ``build_event_dispatcher``.
-Internal modules, not re-exported: ``trace_line_descriptions.py``,
-``metrics_accumulator.py`` and ``log_formatters.py``.
+Internal modules, not re-exported: ``trace_line.py``, ``trace_line_descriptions.py``,
+``trace_call_lines.py``, ``metrics_accumulator.py`` and ``log_formatters.py``.
 
 Layering: layer 2. It imports only ``errors``, ``types`` and ``config`` from the
 library; ``runtime`` imports ``EventScope`` from here, never the reverse.

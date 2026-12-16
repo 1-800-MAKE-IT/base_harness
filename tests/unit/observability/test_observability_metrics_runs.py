@@ -58,7 +58,7 @@ def call_in(run: str, path: tuple[tuple[str, str], ...], usage: TokenUsage) -> M
 
 
 def started_in(run: str) -> AgentRunStarted:
-    return AgentRunStarted(scope_in(run, (SUPERVISOR,)), 0.0, "react", "", ())
+    return AgentRunStarted(scope_in(run, (SUPERVISOR,)), 0.0, "react", "", (), None, ())
 
 
 def finished_in(run: str) -> AgentRunFinished:

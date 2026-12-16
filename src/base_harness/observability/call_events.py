@@ -15,8 +15,8 @@ seconds, injected by the emitter from ``EventDispatcher.now()``).
 
 Invariants:
 - Events are immutable values. ``text_preview``, ``thinking_preview``,
-  ``arguments_preview`` and ``output_preview`` were shortened by the emitting site with
-  ``preview_text`` or ``preview_mapping``.
+  ``arguments_preview`` and ``output_preview`` were made by the emitting site with
+  ``EventDispatcher.preview`` (which owns the preview limit).
 - ``ModelCallCompleted.usage`` is the only source of token usage for metrics.
 
 This module exists so that ``events.py`` stays within the file-length rule; it does NOT
