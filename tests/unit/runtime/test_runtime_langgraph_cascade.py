@@ -55,6 +55,7 @@ async def parent_node(state: CascadeState, config: RunnableConfig) -> CascadeSta
         config,
         child_agent_name=AgentName("fact_checker"),
         invocation_identifier=InvocationIdentifier("i-child"),
+        recursion_limit=5,
     )
 
     child_result = await CHILD_GRAPH.ainvoke({"observed": []}, child_config)
@@ -80,6 +81,7 @@ async def test_child_graph_reads_the_same_thread_and_the_extended_paths() -> Non
         root_config,
         child_agent_name=AgentName("supervisor"),
         invocation_identifier=InvocationIdentifier("i-root"),
+        recursion_limit=10,
     )
 
     result = await parent_graph.ainvoke({"observed": []}, supervisor_config)

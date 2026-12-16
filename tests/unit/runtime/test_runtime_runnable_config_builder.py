@@ -7,15 +7,16 @@ Contract under test
 -------------------
 - The root config holds the thread id, run settings, run identifier and empty paths in
   ``configurable``, plus ``recursion_limit``, ``tags`` and ``metadata``; a missing run
-  identifier becomes a fresh one; an empty thread id or a recursion limit below 1 raises
-  ``RunContextError``.
+  identifier becomes a fresh one. An empty id, mistyped run settings, a recursion limit
+  that is not an integer of at least 1, a string ``tags`` or non-string metadata values
+  raise ``RunContextError``.
 - Derivation through three levels appends each agent name and invocation identifier,
-  keeps the thread id, overrides ``recursion_limit`` only when given (children inherit
-  it otherwise), returns new dicts (config, ``configurable``, ``tags``, ``metadata``)
-  and never mutates the parent (deep equality before and after).
-- A differing ``thread_id`` raises ``ThreadIdMutationError``; an invalid parent raises
-  ``RunContextError``. ``assert_same_thread`` raises ``ThreadIdMutationError`` only when
-  the thread ids differ.
+  keeps the thread id, sets each child's own ``recursion_limit``, returns new dicts
+  (config, ``configurable``, ``tags``, ``metadata``) and never mutates the parent (deep
+  equality before and after).
+- A differing ``thread_id`` raises ``ThreadIdMutationError``; an invalid parent or a
+  child recursion limit below 1 raises ``RunContextError``. ``assert_same_thread``
+  raises ``ThreadIdMutationError`` only when the thread ids differ.
 """
 
 import copy
@@ -53,12 +54,18 @@ def root_config() -> RunnableConfig:
     )
 
 
-def child_of(parent: RunnableConfig, name: str, **overrides: object) -> RunnableConfig:
+def child_of(
+    parent: RunnableConfig,
+    name: str,
+    recursion_limit: int = 10,
+    thread_id: ThreadId | None = None,
+) -> RunnableConfig:
     return derive_child_runnable_config(
         parent,
         child_agent_name=AgentName(name),
         invocation_identifier=InvocationIdentifier(f"{name}-invocation"),
-        **overrides,  # type: ignore[arg-type]  # keyword overrides under test
+        recursion_limit=recursion_limit,
+        thread_id=thread_id,
     )
 
 
@@ -90,24 +97,38 @@ def test_missing_run_identifier_becomes_a_fresh_one() -> None:
     assert first != second
 
 
-@pytest.mark.parametrize(("thread_id", "recursion_limit"), [("", 5), ("t", 0)])
-def test_invalid_root_values_raise(thread_id: str, recursion_limit: int) -> None:
+@pytest.mark.parametrize(
+    "invalid_argument",
+    [
+        {"thread_id": ""},
+        {"run_identifier": ""},
+        {"run_settings": {"run_label": "test"}},
+        {"recursion_limit": 0},
+        {"recursion_limit": True},
+        {"tags": "sales"},
+        {"metadata": {"attempt": 1}},
+    ],
+)
+def test_invalid_root_arguments_raise(invalid_argument: dict[str, object]) -> None:
+    arguments: dict[str, object] = {
+        "thread_id": "t",
+        "run_settings": RunSettings(),
+        "recursion_limit": 5,
+        **invalid_argument,
+    }
+
     with pytest.raises(RunContextError):
-        build_root_runnable_config(
-            thread_id=ThreadId(thread_id),
-            run_settings=RunSettings(),
-            recursion_limit=recursion_limit,
-        )
+        build_root_runnable_config(**arguments)  # type: ignore[arg-type]  # wrong on purpose
 
 
 def test_three_levels_extend_both_paths_without_mutating_parents() -> None:
     root = root_config()
     root_before = copy.deepcopy(root)
-    supervisor = child_of(root, "supervisor")
+    supervisor = child_of(root, "supervisor", recursion_limit=30)
     supervisor_before = copy.deepcopy(supervisor)
     analyst = child_of(supervisor, "analyst", recursion_limit=12)
     analyst_before = copy.deepcopy(analyst)
-    fact_checker = child_of(analyst, "fact_checker")
+    fact_checker = child_of(analyst, "fact_checker", recursion_limit=6)
 
     context = read_run_context(fact_checker)
     assert context.thread_id == "thread-1"
@@ -120,9 +141,9 @@ def test_three_levels_extend_both_paths_without_mutating_parents() -> None:
         "fact_checker-invocation",
     )
     assert [config["recursion_limit"] for config in (supervisor, analyst, fact_checker)] == [
-        40,
+        30,
         12,
-        12,
+        6,
     ]
     assert (root, supervisor, analyst) == (root_before, supervisor_before, analyst_before)
 
@@ -150,9 +171,16 @@ def test_a_different_thread_id_raises_and_the_same_passes() -> None:
     assert read_run_context(child).thread_id == "thread-1"
 
 
-def test_invalid_parent_raises_run_context_error() -> None:
+@pytest.mark.parametrize(
+    ("parent", "recursion_limit"),
+    [(RunnableConfig(configurable={THREAD_IDENTIFIER_KEY: "t"}), 10), (root_config(), 0)],
+    ids=["invalid-parent", "recursion-limit-below-one"],
+)
+def test_invalid_derivation_raises_run_context_error(
+    parent: RunnableConfig, recursion_limit: int
+) -> None:
     with pytest.raises(RunContextError):
-        child_of(RunnableConfig(configurable={THREAD_IDENTIFIER_KEY: "t"}), "analyst")
+        child_of(parent, "analyst", recursion_limit=recursion_limit)
 
 
 def test_assert_same_thread_compares_thread_ids() -> None:

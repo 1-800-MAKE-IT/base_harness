@@ -45,7 +45,8 @@ from base_harness.types import AgentName, InvocationIdentifier, RunIdentifier, T
 _BUILD_HINT = (
     "Build the root config with `build_root_runnable_config(thread_id=..., "
     "run_settings=RunSettings(), recursion_limit=...)` and give each nested agent "
-    "`derive_child_runnable_config(parent, child_agent_name=..., invocation_identifier=...)`."
+    "`derive_child_runnable_config(parent, child_agent_name=..., invocation_identifier=..., "
+    "recursion_limit=...)`."
 )
 
 # ---- Run context ----
