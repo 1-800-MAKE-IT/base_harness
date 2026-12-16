@@ -2,14 +2,12 @@
 
 Contract under test
 -------------------
-- ``check`` exits 1 and lists the stale names until ``record`` (exit 0, one line per
-  change) has written the manifest; then ``check`` exits 0.
 - Any ``HarnessError`` exits 2 with ``HarnessError.render()`` on stderr.
-- ``prepare-commit-msg`` with source ``merge`` leaves the message untouched (it returns
-  before consulting git).
+- ``check`` takes either prompts directories or ``--staged``: both, or neither, is an
+  argparse usage error (``SystemExit`` 2).
 
-The git-backed commands (``pre-commit``, ``prepare-commit-msg``) run end to end in the
-integration tests, through the real hooks.
+Every command needs a git repository once it gets past its arguments, so ``record`` and
+``check`` themselves run in the integration tests (in-process CLI and the real hook).
 """
 
 from pathlib import Path
@@ -17,18 +15,6 @@ from pathlib import Path
 import pytest
 
 from base_harness.prompts.versioning_cli import main
-
-
-def test_check_fails_until_record_writes_the_manifest(
-    greeting_prompts: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert main(["check", str(greeting_prompts)]) == 1
-    assert f"{greeting_prompts}: stale prompt versions: greeting" in capsys.readouterr().out
-
-    assert main(["record", str(greeting_prompts)]) == 0
-    assert f"{greeting_prompts}: greeting new at v1" in capsys.readouterr().out
-
-    assert main(["check", str(greeting_prompts)]) == 0
 
 
 def test_harness_errors_exit_2_with_the_rendered_error(
@@ -40,9 +26,11 @@ def test_harness_errors_exit_2_with_the_rendered_error(
     assert capsys.readouterr().err.startswith("Error [prompt.not_found]:")
 
 
-def test_prepare_commit_message_ignores_merges(tmp_path: Path) -> None:
-    message_file = tmp_path / "COMMIT_EDITMSG"
-    message_file.write_bytes(b"Merge branch 'feature'\n")
+@pytest.mark.parametrize(
+    "arguments", [["check"], ["check", "--staged", "prompts"]], ids=["neither", "both"]
+)
+def test_check_takes_directories_or_staged(arguments: list[str]) -> None:
+    with pytest.raises(SystemExit) as raised:
+        main(arguments)
 
-    assert main(["prepare-commit-msg", str(message_file), "merge"]) == 0
-    assert message_file.read_bytes() == b"Merge branch 'feature'\n"
+    assert raised.value.code == 2

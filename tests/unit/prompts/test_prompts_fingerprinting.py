@@ -1,14 +1,16 @@
-"""Unit tests for ``compute_fingerprint``.
+"""Unit tests for ``collect_template_sources`` and ``compute_fingerprint``.
 
 Contract under test
 -------------------
-- The fingerprint is the sha256 over every template of the tree, ordered by canonical
-  name and framed as ``name NUL source NUL``, frontmatter included; ``./`` in an include
+- The snapshot maps every canonical name of the tree to its source; ``./`` in an include
   is canonicalised away before the reader sees the name.
+- The fingerprint is the sha256 over the snapshot, ordered by name and framed as
+  ``name NUL source NUL``, frontmatter included.
 - A change anywhere in the tree, a transitive include included, changes the fingerprint.
 - An include cycle raises ``PromptFormatError("include cycle: a -> b -> a")``.
-- A missing include raises ``PromptNotFoundError`` naming the includer; a dynamic include
-  and a Jinja syntax error raise ``PromptFormatError``.
+- A missing include raises ``PromptNotFoundError`` naming the includer; a dynamic include,
+  an absolute, drive-letter or escaping include name, and a Jinja syntax error raise
+  ``PromptFormatError``.
 
 The reader is a plain dict lookup, so no files are involved.
 """
@@ -19,7 +21,11 @@ from collections.abc import Mapping
 import pytest
 
 from base_harness.errors import PromptFormatError, PromptNotFoundError
-from base_harness.prompts import TemplateSourceReader, compute_fingerprint
+from base_harness.prompts import (
+    TemplateSourceReader,
+    collect_template_sources,
+    compute_fingerprint,
+)
 
 ROOT_SOURCE = (
     "---\nname: root\ndescription: Root.\n---\n"
@@ -34,6 +40,10 @@ TREE = {
 
 def reader_for(sources: Mapping[str, str]) -> TemplateSourceReader:
     return sources.get
+
+
+def test_the_snapshot_holds_every_canonical_name_of_the_tree() -> None:
+    assert dict(collect_template_sources("./root.md.j2", reader_for(TREE))) == TREE
 
 
 def test_the_fingerprint_frames_sorted_canonical_names_and_full_sources() -> None:
@@ -84,8 +94,14 @@ def test_a_missing_include_raises_not_found_naming_the_includer() -> None:
 
 @pytest.mark.parametrize(
     "source",
-    ["{% include fragment_name %}", "{% if %}"],
-    ids=["dynamic-include", "syntax-error"],
+    [
+        "{% include fragment_name %}",
+        '{% include "/etc/a.md.j2" %}',
+        '{% include "C:/a.md.j2" %}',
+        '{% include "../a.md.j2" %}',
+        "{% if %}",
+    ],
+    ids=["dynamic-include", "absolute", "drive", "escape", "syntax-error"],
 )
 def test_untraceable_templates_raise_a_format_error(source: str) -> None:
     with pytest.raises(PromptFormatError):

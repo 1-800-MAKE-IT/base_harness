@@ -5,8 +5,9 @@ Contract under test
 - ``render`` returns the text, the fingerprint of the root's directory tree and the
   version recorded in that directory's manifest (label ``name@vN#...``); an edited
   template renders ``+dirty``.
-- The Jinja environment trims blocks, strips block indentation and keeps the trailing
-  newline.
+- Every render reads the files afresh and renders and fingerprints one snapshot: an edit
+  that keeps the file's size and modification time still shows in both the text and the
+  fingerprint.
 - Variable rules: a missing declared input and an undeclared variable raise
   ``PromptRenderError``; ``optional_variables`` admits extra variables, and an optional
   variable the template uses but the caller omits fails under ``StrictUndefined``.
@@ -21,6 +22,7 @@ Contract under test
 Real template files under ``tmp_path``; no git.
 """
 
+import os
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
@@ -28,12 +30,16 @@ import pytest
 
 from base_harness.errors import PromptNotFoundError, PromptRenderError
 from base_harness.prompts import (
+    MANIFEST_FILE_NAME,
     PromptLibrary,
+    PromptVersionEntry,
+    PromptVersionManifest,
     compute_fingerprint,
     default_prompt_directory,
     read_directory_template,
-    record_working_tree,
+    write_manifest,
 )
+from base_harness.types import PromptName
 
 type TreeWriter = Callable[[Path, Mapping[str, str]], Path]
 
@@ -42,11 +48,23 @@ def root_prompt(name: str, body: str, inputs: str = "[]") -> str:
     return f"---\nname: {name}\ndescription: Test prompt.\ninputs: {inputs}\n---\n{body}"
 
 
-def test_render_returns_text_fingerprint_and_recorded_version(greeting_prompts: Path) -> None:
-    record_working_tree(greeting_prompts)
-    expected_fingerprint = compute_fingerprint(
-        "greeting.md.j2", lambda name: read_directory_template(greeting_prompts, name)
+def greeting_fingerprint(prompts: Path) -> str:
+    return compute_fingerprint(
+        "greeting.md.j2", lambda name: read_directory_template(prompts, name)
     )
+
+
+def record_greeting_at_v1(prompts: Path) -> None:
+    entry = PromptVersionEntry(version=1, fingerprint=greeting_fingerprint(prompts))
+    write_manifest(
+        prompts / MANIFEST_FILE_NAME,
+        PromptVersionManifest(prompts={PromptName("greeting"): entry}),
+    )
+
+
+def test_render_returns_text_fingerprint_and_recorded_version(greeting_prompts: Path) -> None:
+    record_greeting_at_v1(greeting_prompts)
+    expected_fingerprint = greeting_fingerprint(greeting_prompts)
 
     rendered = PromptLibrary([greeting_prompts]).render("greeting", {"user_name": "Ada"})
 
@@ -56,7 +74,7 @@ def test_render_returns_text_fingerprint_and_recorded_version(greeting_prompts: 
 
 
 def test_an_edited_template_renders_dirty(greeting_prompts: Path, write_tree: TreeWriter) -> None:
-    record_working_tree(greeting_prompts)
+    record_greeting_at_v1(greeting_prompts)
     write_tree(greeting_prompts, {"fragments/sign_off.md.j2": "Farewell.\n"})
 
     rendered = PromptLibrary([greeting_prompts]).render("greeting", {"user_name": "Ada"})
@@ -65,15 +83,20 @@ def test_an_edited_template_renders_dirty(greeting_prompts: Path, write_tree: Tr
     assert rendered.version_label.endswith("+dirty")
 
 
-def test_the_environment_trims_blocks_and_keeps_the_trailing_newline(
-    tmp_path: Path, write_tree: TreeWriter
+def test_an_edit_keeping_size_and_modification_time_shows_in_text_and_fingerprint(
+    greeting_prompts: Path, write_tree: TreeWriter
 ) -> None:
-    body = "  {% for item in items %}\n- {{ item }}\n  {% endfor %}\nend\n"
-    prompts = write_tree(tmp_path, {"listing.md.j2": root_prompt("listing", body, "[items]")})
+    library = PromptLibrary([greeting_prompts])
+    fragment = greeting_prompts / "fragments" / "sign_off.md.j2"
+    modification_times = (fragment.stat().st_atime_ns, fragment.stat().st_mtime_ns)
+    library.render("greeting", {"user_name": "Ada"})
 
-    rendered = PromptLibrary([prompts]).render("listing", {"items": ["a", "b"]})
+    write_tree(greeting_prompts, {"fragments/sign_off.md.j2": "Farewell\n"})
+    os.utime(fragment, ns=modification_times)
+    rendered = library.render("greeting", {"user_name": "Ada"})
 
-    assert rendered.text == "- a\n- b\nend\n"
+    assert rendered.text == "Hello Ada.\nFarewell\n"
+    assert rendered.fingerprint == greeting_fingerprint(greeting_prompts)
 
 
 @pytest.mark.parametrize(

@@ -13,13 +13,17 @@ Contract
     ``UV_OFFLINE=1``, so no hook can reach the network.
 - ``repository_root``: a fresh repository (``git init``, branch ``main``) at
   ``tmp_path / "repo"``.
-- ``git``: ``(*arguments) -> str`` runs ``git -C <repository_root> ...``, asserts exit 0
-  and returns stdout plus stderr.
+- ``git_outcome``: ``(*arguments) -> tuple[int, str]`` runs ``git -C <repository_root>
+  ...`` and returns its exit code and stdout plus stderr, whatever the exit code.
+- ``git``: the same, but asserts exit 0 and returns the output only.
 - ``write_files``: ``(files) -> None`` writes ``{"/"-separated path: text}`` under the
   repository root as UTF-8 bytes (exact line endings on every platform).
 - ``commit``: ``(message) -> str`` runs ``git -c user.name=t -c
   user.email=t@example.invalid commit -m <message>`` (as the contract describes) and
   returns git's output, hook output included.
+- ``greeting_prompts_directory``: writes the prompts directory ``app/prompts`` (root
+  prompt ``greeting`` with one declared input ``user_name``, including
+  ``fragments/sign_off.md.j2``) into the repository, unstaged, and returns its path.
 - ``real_hooks_directory``: the repository's own ``.githooks`` folder.
 
 Test modules declare the callable types locally (conftest names cannot be imported).
@@ -32,6 +36,14 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import pytest
+
+GREETING_FILES: Mapping[str, str] = {
+    "app/prompts/greeting.md.j2": (
+        "---\nname: greeting\ndescription: Greets.\ninputs: [user_name]\n---\n"
+        'Hello {{ user_name }}.\n{% include "fragments/sign_off.md.j2" %}'
+    ),
+    "app/prompts/fragments/sign_off.md.j2": "Goodbye.\n",
+}
 
 _GIT_REPOSITORY_VARIABLES = (
     "GIT_DIR",
@@ -69,10 +81,10 @@ def real_hooks_directory() -> Path:
 
 
 @pytest.fixture
-def git(tmp_path: Path) -> Callable[..., str]:
+def git_outcome(tmp_path: Path) -> Callable[..., tuple[int, str]]:
     root = tmp_path / "repo"
 
-    def run_git(*arguments: str) -> str:
+    def run_git(*arguments: str) -> tuple[int, str]:
         completed = subprocess.run(
             ["git", "-C", str(root), *arguments],
             capture_output=True,
@@ -80,7 +92,16 @@ def git(tmp_path: Path) -> Callable[..., str]:
             stdin=subprocess.DEVNULL,
         )
         output = completed.stdout.decode("utf-8") + completed.stderr.decode("utf-8")
-        assert completed.returncode == 0, output
+        return (completed.returncode, output)
+
+    return run_git
+
+
+@pytest.fixture
+def git(git_outcome: Callable[..., tuple[int, str]]) -> Callable[..., str]:
+    def run_git(*arguments: str) -> str:
+        exit_code, output = git_outcome(*arguments)
+        assert exit_code == 0, output
         return output
 
     return run_git
@@ -103,6 +124,14 @@ def write_files(repository_root: Path) -> Callable[[Mapping[str, str]], None]:
             file_path.write_bytes(text.encode("utf-8"))
 
     return write
+
+
+@pytest.fixture
+def greeting_prompts_directory(
+    repository_root: Path, write_files: Callable[[Mapping[str, str]], None]
+) -> Path:
+    write_files(GREETING_FILES)
+    return repository_root / "app" / "prompts"
 
 
 @pytest.fixture
