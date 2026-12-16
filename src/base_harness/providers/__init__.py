@@ -13,7 +13,8 @@ This package re-exports, from its modules:
   ``BedrockProviderSettings``, ``ProviderSettings`` and ``ProviderSettingsDocument``;
 - ``model_pricing.py``: ``ModelPrice`` and ``PriceTable``;
 - ``model_provider.py``: ``ModelProvider``;
-- ``sdk_client_options.py``: ``sdk_client_options`` and ``SdkClientOptions``;
+- ``client_construction_options.py``: ``client_construction_options`` and
+  ``ClientConstructionOptions``;
 - ``anthropic_provider.py``: ``AnthropicProvider``;
 - ``bedrock_provider.py``: ``BedrockProvider``;
 - ``provider_factory.py``: ``build_model_provider``;
@@ -30,6 +31,10 @@ constructs SDK clients or imports ``boto3``/``botocore``. It holds no request lo
 
 from base_harness.providers.anthropic_provider import AnthropicProvider
 from base_harness.providers.bedrock_provider import BedrockProvider
+from base_harness.providers.client_construction_options import (
+    ClientConstructionOptions,
+    client_construction_options,
+)
 from base_harness.providers.model_pricing import ModelPrice, PriceTable
 from base_harness.providers.model_provider import ModelProvider
 from base_harness.providers.provider_factory import build_model_provider
@@ -46,24 +51,23 @@ from base_harness.providers.provider_settings import (
     ProviderSettingsDocument,
     TimeoutSettings,
 )
-from base_harness.providers.sdk_client_options import SdkClientOptions, sdk_client_options
 
 __all__ = [
     "AnthropicProvider",
     "AnthropicProviderSettings",
     "BedrockProvider",
     "BedrockProviderSettings",
+    "ClientConstructionOptions",
     "ModelPrice",
     "ModelProvider",
     "PriceTable",
     "ProviderPresetName",
     "ProviderSettings",
     "ProviderSettingsDocument",
-    "SdkClientOptions",
     "TimeoutSettings",
     "build_model_provider",
+    "client_construction_options",
     "load_provider_preset",
     "provider_preset_text",
-    "sdk_client_options",
     "select_provider_settings",
 ]

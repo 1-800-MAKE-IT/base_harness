@@ -8,16 +8,20 @@ Contract under test (``providers/bedrock_provider.py``, ``providers/bedrock_cred
   ``ANTHROPIC_AWS_API_KEY``, runtime reads ``AWS_BEARER_TOKEN_BEDROCK``;
 - on runtime, a bearer key together with ``aws_profile`` raises ``ConfigurationError``;
 - ``native_model_identifier``: the override when present, else the prefix plus the id;
-- ``translate_provider_error``: a ``BotoCoreError`` and the SDK's exact
-  missing-credentials ``RuntimeError`` become ``ModelAuthenticationError``; any other
-  exception (a subclass with the same text included) returns ``None``.
+- ``translate_provider_error``: a ``BotoCoreError``, a botocore ``ClientError`` and the
+  SDK's exact missing-credentials ``RuntimeError`` become a value-free
+  ``ModelAuthenticationError`` (the error's text is never echoed); any other exception
+  (a subclass with the same text included) returns ``None``.
 No test relies on the SDK's cached boto3 session: no request is ever sent here.
 """
 
 from typing import Literal
 
 import pytest
-from botocore.exceptions import NoCredentialsError  # type: ignore[import-untyped]  # untyped
+from botocore.exceptions import (  # type: ignore[import-untyped]  # untyped
+    ClientError,
+    CredentialRetrievalError,
+)
 
 from base_harness.errors import ConfigurationError, ModelAuthenticationError
 from base_harness.providers import BedrockProvider, BedrockProviderSettings
@@ -27,6 +31,7 @@ type Endpoint = Literal["mantle", "runtime"]
 
 SDK_MESSAGE = "Could not resolve AWS credentials from session"
 FAKE_BEARER_KEY = "fake-bedrock-api-key"
+SECRET = "FAKE-SECRET-VALUE"
 
 
 def bedrock_settings(
@@ -123,13 +128,22 @@ def test_native_model_identifier_uses_the_override_else_the_prefix() -> None:
 
 
 @pytest.mark.parametrize(
-    "error", [NoCredentialsError(), RuntimeError(SDK_MESSAGE)], ids=["botocore", "sdk"]
+    "error",
+    [
+        CredentialRetrievalError(provider="custom-process", error_msg=SECRET),
+        ClientError({"Error": {"Code": "AccessDenied", "Message": SECRET}}, "AssumeRole"),
+        RuntimeError(SDK_MESSAGE),
+    ],
+    ids=["botocore-error", "botocore-client-error", "sdk-runtime-error"],
 )
-def test_credential_errors_translate_to_model_authentication_error(error: Exception) -> None:
+def test_credential_errors_translate_to_value_free_authentication_errors(
+    error: Exception,
+) -> None:
     translated = BedrockProvider(bedrock_settings()).translate_provider_error(error)
 
     assert isinstance(translated, ModelAuthenticationError)
     assert translated.details["provider_name"] == "bedrock"
+    assert SECRET not in translated.render()
 
 
 @pytest.mark.parametrize(

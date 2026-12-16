@@ -8,8 +8,9 @@ Contract under test (``providers/provider_settings.py``):
   ``aws_region`` must not be empty;
 - ``model_identifier_overrides`` keys and ``model_prices`` ids follow the neutral-id
   allow-list; override values must not be empty; price ids must be unique;
-- ``base_url`` must be an http(s) URL with a host and no query or fragment, on both
-  providers, and the error never echoes the value;
+- ``base_url`` must be an http(s) URL with a host, a valid port if any, no query or
+  fragment and no whitespace or non-printable character, on both providers, and the
+  error never echoes the value;
 - both timeouts must be ``> 0``;
 - no settings model has a credential field.
 Data goes through ``config.validate_settings``, the pipeline every YAML file uses.
@@ -151,6 +152,10 @@ def test_an_http_base_url_with_a_host_is_accepted(
         "http://secret-host/?key=secret",
         "http://secret-host/#secret",
         "http://[::secret",
+        "http://secret-host:port/",
+        "http://secret-host:99999/",
+        "http://secret host/",
+        "http://secret-host/\x7f",
     ],
 )
 @pytest.mark.parametrize("kind_fields", [{"kind": "anthropic"}, BEDROCK_REQUIRED])

@@ -6,27 +6,31 @@ Internal to ``providers`` (not re-exported). Public names:
 - ``ClosableClient``: the ``Protocol`` of what is managed, ``async close() -> None``
   (every ``anthropic`` SDK client has it).
 - ``ClientLifecycle[ClientT](*, provider_name)``: the state of one provider's SDK client:
-  unopened, then open (holding the client and the event loop that opened it), then
+  unopened, opening, open (holding the client and the event loop that opened it), then
   closed for good.
-  - ``require_unopened()``: raises ``ConfigurationError`` when the provider was already
-    opened or closed (a provider is opened at most once). A failed open records nothing,
-    so the caller may try again.
-  - ``record_opened(client)``: stores the client and the running event loop. Call it
-    from inside ``__aenter__`` once construction and credential checks have succeeded.
+  - ``async open(*, construct, check_credentials)``: marks the lifecycle *opening*
+    synchronously, before its first await, so a concurrent second open raises. Then it
+    calls ``construct()`` and awaits ``check_credentials(client)``. On success the client
+    and the running event loop are recorded. On any failure it closes the client it
+    built (if any), returns to *unopened* (so the caller may open again) and re-raises.
   - ``current_client() -> ClientT``: the open client; raises ``ConfigurationError``
     when not opened, closed, or called outside the event loop that opened it (also
     when no event loop is running).
   - ``async close()``: marks the lifecycle closed (terminal) and closes the client if
     one was open.
 
-Every error is a ``ConfigurationError`` (not retryable) whose details carry
-``provider_name``, and whose hint says how to use the provider correctly.
+Every lifecycle error is a ``ConfigurationError`` (not retryable) whose details carry
+``provider_name`` and whose hint says how to use the provider correctly. A second open,
+while opening, open or closed, raises one ("opened at most once").
 
-This module does NOT construct SDK clients or check credentials (the providers do).
+This module does NOT construct SDK clients or check credentials: the providers pass
+those steps in.
 """
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Protocol
 
 from base_harness.errors import ConfigurationError
@@ -45,6 +49,15 @@ class ClosableClient(Protocol):
         ...
 
 
+class _LifecycleState(StrEnum):
+    """Where one provider's SDK client is in its life."""
+
+    UNOPENED = "unopened"
+    OPENING = "opening"
+    OPEN = "open"
+    CLOSED = "closed"
+
+
 @dataclass(frozen=True, slots=True)
 class _OpenedClient[ClientT]:
     """The open client and the event loop that opened it."""
@@ -54,31 +67,61 @@ class _OpenedClient[ClientT]:
 
 
 class ClientLifecycle[ClientT: ClosableClient]:
-    """Tracks one provider's SDK client: unopened, open in one event loop, then closed."""
+    """Tracks one provider's SDK client: unopened, opening, open in one loop, then closed."""
 
     def __init__(self, *, provider_name: str) -> None:
         self._provider_name = provider_name
+        self._state = _LifecycleState.UNOPENED
         self._opened: _OpenedClient[ClientT] | None = None
-        self._closed = False
 
     # ---- Opening ----
 
-    def require_unopened(self) -> None:
-        """Raise ``ConfigurationError`` unless the provider has never been opened."""
-        if self._opened is None and not self._closed:
-            return
+    async def open(
+        self,
+        *,
+        construct: Callable[[], ClientT],
+        check_credentials: Callable[[ClientT], Awaitable[None]],
+    ) -> None:
+        """Construct and check the client; record it, or clean up and stay unopened."""
+        if self._state is not _LifecycleState.UNOPENED:
+            raise self._lifecycle_error(
+                "has already been opened; a provider is opened at most once"
+            )
 
-        raise self._lifecycle_error("has already been opened; a provider is opened at most once")
+        # Set before the first await, so a concurrent second open sees it.
+        self._state = _LifecycleState.OPENING
 
-    def record_opened(self, client: ClientT) -> None:
-        """Store the open client and the running event loop."""
+        try:
+            client = construct()
+        except BaseException:
+            self._abandon_opening()
+            raise
+
+        try:
+            await check_credentials(client)
+        except BaseException:
+            self._abandon_opening()
+            await client.close()
+            raise
+
+        if self._state is not _LifecycleState.OPENING:
+            # close() ran while the credentials were being checked.
+            await client.close()
+            raise self._lifecycle_error("has been closed")
+
         self._opened = _OpenedClient(client=client, event_loop=asyncio.get_running_loop())
+        self._state = _LifecycleState.OPEN
+
+    def _abandon_opening(self) -> None:
+        """Return to unopened after a failed open (unless closed meanwhile)."""
+        if self._state is _LifecycleState.OPENING:
+            self._state = _LifecycleState.UNOPENED
 
     # ---- Use ----
 
     def current_client(self) -> ClientT:
         """Return the open client, if called inside the event loop that opened it."""
-        if self._closed:
+        if self._state is _LifecycleState.CLOSED:
             raise self._lifecycle_error("has been closed")
 
         opened = self._opened
@@ -98,7 +141,7 @@ class ClientLifecycle[ClientT: ClosableClient]:
         """Close the client, if open; the lifecycle is closed for good either way."""
         opened = self._opened
         self._opened = None
-        self._closed = True
+        self._state = _LifecycleState.CLOSED
 
         if opened is not None:
             await opened.client.close()

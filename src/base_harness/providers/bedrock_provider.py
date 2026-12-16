@@ -4,23 +4,25 @@ Contract
 --------
 ``class BedrockProvider(settings: BedrockProviderSettings)`` implements
 ``ModelProvider`` with ``provider_name = "bedrock"``:
-- ``__aenter__`` builds ``AsyncAnthropicBedrockMantle`` (``endpoint: mantle``) or
-  ``AsyncAnthropicBedrock`` (``endpoint: runtime``) through ``sdk_client_options``, in
-  the running event loop, always passing ``aws_region`` and ``aws_profile`` (``None``
-  is the SDK's own default, the default AWS credential chain).
-  - A construction ``AnthropicError`` or ``ValueError`` becomes ``ConfigurationError``
-    (for example a Bedrock API key together with ``aws_profile`` on runtime).
-  - Then the **credential preflight**, which mirrors the SDK's own choice of
-    authentication: both clients set ``client.api_key`` exactly when they will send a
-    bearer key instead of signing with SigV4 (verified in the anthropic 2.20.0 source:
-    Mantle reads ``AWS_BEARER_TOKEN_BEDROCK`` or ``ANTHROPIC_AWS_API_KEY`` unless
-    ``aws_profile`` is set; runtime reads ``AWS_BEARER_TOKEN_BEDROCK``). With a bearer
-    key the preflight is skipped. Otherwise ``require_aws_credentials`` runs in a
-    worker thread with a fresh ``boto3.Session``; on failure the client is closed and
-    ``ModelAuthenticationError`` propagates.
+- ``__aenter__`` opens through ``ClientLifecycle.open`` (``client_lifecycle.py``):
+  - it builds ``AsyncAnthropicBedrockMantle`` (``endpoint: mantle``) or
+    ``AsyncAnthropicBedrock`` (``endpoint: runtime``) through
+    ``client_construction_options``, in the running event loop, always passing
+    ``aws_region`` and ``aws_profile`` (``None`` is the SDK's own default, the default
+    AWS credential chain). **Any** construction exception becomes a value-free
+    ``ConfigurationError`` (for example a Bedrock API key together with
+    ``aws_profile`` on runtime, or a malformed base-URL environment variable);
+  - then the **credential preflight** (``preflight_bedrock_credentials``) runs in a
+    worker thread. It mirrors the SDK's own choice of authentication: both clients set
+    ``client.api_key`` exactly when they will send a bearer key instead of signing
+    with SigV4 (verified in the anthropic 2.20.0 source: Mantle reads
+    ``AWS_BEARER_TOKEN_BEDROCK`` or ``ANTHROPIC_AWS_API_KEY`` unless ``aws_profile`` is
+    set; runtime reads ``AWS_BEARER_TOKEN_BEDROCK``). An empty bearer key fails; with
+    SigV4 a fresh ``boto3.Session`` must resolve credentials, deferred ones included;
+  - a failed open closes the client it built and leaves the provider unopened.
 - ``__aexit__`` closes the client; the provider cannot be opened again.
 - ``messages()`` returns the open client's ``AsyncMessages``; lifecycle misuse raises
-  ``ConfigurationError`` (``client_lifecycle.py``).
+  ``ConfigurationError``.
 - ``native_model_identifier(model)``: the override for ``model`` when
   ``model_identifier_overrides`` has one, else ``model_identifier_prefix + model``.
 - ``translate_provider_error``: botocore credential errors and the SDK's
@@ -36,27 +38,28 @@ import asyncio
 from types import TracebackType
 from typing import Self
 
-from anthropic import AnthropicError, AsyncAnthropicBedrock, AsyncAnthropicBedrockMantle
+from anthropic import AsyncAnthropicBedrock, AsyncAnthropicBedrockMantle
 from anthropic.resources.messages import AsyncMessages
 
 from base_harness.errors import ConfigurationError, ModelError
 from base_harness.providers.bedrock_credentials import (
     BEDROCK_PROVIDER_NAME,
-    require_aws_credentials,
+    preflight_bedrock_credentials,
     translate_bedrock_error,
 )
+from base_harness.providers.client_construction_options import client_construction_options
 from base_harness.providers.client_lifecycle import ClientLifecycle
 from base_harness.providers.model_pricing import PriceTable
 from base_harness.providers.provider_settings import BedrockProviderSettings
-from base_harness.providers.sdk_client_options import sdk_client_options
 from base_harness.types import ModelIdentifier
 
 type BedrockClient = AsyncAnthropicBedrockMantle | AsyncAnthropicBedrock
 
 _CONSTRUCTION_HINT = (
-    "Check aws_region, aws_profile, base_url and endpoint in the bedrock provider "
-    "settings. On the runtime endpoint a Bedrock API key (AWS_BEARER_TOKEN_BEDROCK) "
-    "cannot be combined with aws_profile: unset one of them."
+    "Check aws_region, aws_profile, base_url and endpoint in the bedrock provider settings "
+    "and, when base_url is not set, ANTHROPIC_BEDROCK_MANTLE_BASE_URL (Mantle) or "
+    "ANTHROPIC_BEDROCK_BASE_URL (runtime). On the runtime endpoint a Bedrock API key "
+    "(AWS_BEARER_TOKEN_BEDROCK) cannot be combined with aws_profile: unset one of them."
 )
 
 
@@ -100,23 +103,10 @@ class BedrockProvider:
     # ---- Lifecycle ----
 
     async def __aenter__(self) -> Self:
-        self._lifecycle.require_unopened()
-
-        client = self._construct_client()
-
-        try:
-            # The client sets api_key exactly when it sends a bearer key, not SigV4.
-            if client.api_key is None:
-                await asyncio.to_thread(
-                    require_aws_credentials,
-                    aws_profile=self._settings.aws_profile,
-                    aws_region=self._settings.aws_region,
-                )
-        except BaseException:
-            await client.close()
-            raise
-
-        self._lifecycle.record_opened(client)
+        await self._lifecycle.open(
+            construct=self._construct_client,
+            check_credentials=self._check_credentials,
+        )
 
         return self
 
@@ -128,10 +118,19 @@ class BedrockProvider:
     ) -> None:
         await self._lifecycle.close()
 
+    async def _check_credentials(self, client: BedrockClient) -> None:
+        """Run the preflight in a worker thread: botocore may block on files or endpoints."""
+        await asyncio.to_thread(
+            preflight_bedrock_credentials,
+            bearer_key=client.api_key,
+            aws_profile=self._settings.aws_profile,
+            aws_region=self._settings.aws_region,
+        )
+
     def _construct_client(self) -> BedrockClient:
-        """Build the endpoint's SDK client; translate the SDK's construction errors."""
+        """Build the endpoint's SDK client; turn any failure into a value-free error."""
         settings = self._settings
-        options = sdk_client_options(settings.timeouts, base_url=settings.base_url)
+        options = client_construction_options(settings.timeouts, base_url=settings.base_url)
 
         try:
             if settings.endpoint == "mantle":
@@ -146,9 +145,16 @@ class BedrockProvider:
                 aws_profile=settings.aws_profile,
                 **options,
             )
-        except (AnthropicError, ValueError) as error:
-            raise ConfigurationError(
-                f"The Amazon Bedrock SDK client rejected its configuration: {error}",
-                hint=_CONSTRUCTION_HINT,
-                details={"provider_name": BEDROCK_PROVIDER_NAME, "endpoint": settings.endpoint},
-            ) from error
+        except Exception as error:
+            failure_type_name = type(error).__name__
+
+        # Raised outside the except block, so the SDK's text is neither shown nor chained.
+        raise ConfigurationError(
+            f"The Amazon Bedrock SDK client could not be constructed ({failure_type_name}).",
+            hint=_CONSTRUCTION_HINT,
+            details={
+                "provider_name": BEDROCK_PROVIDER_NAME,
+                "endpoint": settings.endpoint,
+                "failure_type": failure_type_name,
+            },
+        )

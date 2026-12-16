@@ -22,9 +22,11 @@ Rules:
   and come only from the SDK and AWS credential chains.
 - ``model_prices`` ids and ``model_identifier_overrides`` keys are neutral model ids
   (``ModelIdentifierField``); price ids must be unique and override values non-empty.
-- ``base_url``, when set, must be an ``http`` or ``https`` URL with a non-empty host and
-  no query or fragment (checked with ``urllib.parse``), so a malformed URL fails here
-  instead of inside the SDK client constructor.
+- ``base_url``, when set, must be an ``http`` or ``https`` URL with a non-empty host, a
+  valid port if any, no query or fragment, and no whitespace or non-printable
+  characters (checked with ``urllib.parse``), so a malformed address fails here instead
+  of inside the SDK client constructor. ``None`` leaves the endpoint to the SDK's own
+  resolution (its base-URL environment variable first).
 - Validators raise ``ValueError`` stating the rule, never the value.
 
 This module does NOT build SDK clients (the providers do) or read files (the config
@@ -53,25 +55,34 @@ def _require_unique_model_identifiers(prices: tuple[ModelPrice, ...]) -> tuple[M
     return prices
 
 
-_ENDPOINT_URL_SCHEMES = ("http", "https")
-_ENDPOINT_URL_RULE = (
-    "base_url must be an http or https URL with a host and no query or fragment, for "
-    "example https://host/path."
+_ENDPOINT_ADDRESS_SCHEMES = ("http", "https")
+_ENDPOINT_ADDRESS_RULE = (
+    "base_url must be an http or https URL with a host, a valid port if any, no query or "
+    "fragment, and no whitespace or non-printable characters, for example "
+    "https://host/path."
 )
 
 
-def _require_endpoint_url(url: str) -> str:
-    """Require an http(s) URL with a host and no query or fragment (the message never echoes it)."""
+def _require_endpoint_address(address: str) -> str:
+    """Require a well-formed http(s) endpoint address (the message never echoes it)."""
+    if not address.isprintable() or any(character.isspace() for character in address):
+        raise ValueError(_ENDPOINT_ADDRESS_RULE)
+
     try:
-        parts = urlsplit(url)
+        parts = urlsplit(address)
         host = parts.hostname
+        # Reading the port raises ValueError for a non-numeric or out-of-range port.
+        parts.port  # noqa: B018
     except ValueError:
-        raise ValueError(_ENDPOINT_URL_RULE) from None
+        raise ValueError(_ENDPOINT_ADDRESS_RULE) from None
 
-    if parts.scheme not in _ENDPOINT_URL_SCHEMES or not host or parts.query or parts.fragment:
-        raise ValueError(_ENDPOINT_URL_RULE)
+    if parts.scheme not in _ENDPOINT_ADDRESS_SCHEMES or not host:
+        raise ValueError(_ENDPOINT_ADDRESS_RULE)
 
-    return url
+    if parts.query or parts.fragment:
+        raise ValueError(_ENDPOINT_ADDRESS_RULE)
+
+    return address
 
 
 # Classic aliases (not PEP 695 ``type`` aliases), so Pydantic inlines them and the config
@@ -79,13 +90,12 @@ def _require_endpoint_url(url: str) -> str:
 _UniqueModelPrices = Annotated[
     tuple[ModelPrice, ...], AfterValidator(_require_unique_model_identifiers)
 ]
-_EndpointUrl = Annotated[str, AfterValidator(_require_endpoint_url)]
+_EndpointAddress = Annotated[str, AfterValidator(_require_endpoint_address)]
 
 _MODEL_PRICES_DESCRIPTION = (
     "Prices in USD per million tokens, copied from the provider's pricing page. Empty "
     "means every model is unpriced."
 )
-_BASE_URL_DESCRIPTION = "The endpoint URL; None means the provider's official endpoint."
 
 
 # ---- Timeouts ----
@@ -95,7 +105,12 @@ class TimeoutSettings(HarnessSettings):
     """SDK client timeouts, the same on every provider."""
 
     request_timeout_seconds: float = Field(
-        default=600.0, gt=0, description="Seconds to wait for a whole model request."
+        default=600.0,
+        gt=0,
+        description=(
+            "Seconds each read, write or connection-pool wait may take, per operation; not "
+            "a cap on a whole request (a stream that keeps sending data never times out)."
+        ),
     )
     connect_timeout_seconds: float = Field(
         default=10.0, gt=0, description="Seconds to wait for a connection to the endpoint."
@@ -109,7 +124,14 @@ class AnthropicProviderSettings(HarnessSettings):
     """Claude through the Anthropic API (``AsyncAnthropic``)."""
 
     kind: Literal["anthropic"] = Field(description="The provider kind; always written.")
-    base_url: _EndpointUrl | None = Field(default=None, description=_BASE_URL_DESCRIPTION)
+    base_url: _EndpointAddress | None = Field(
+        default=None,
+        description=(
+            "The endpoint address; None leaves it to the SDK's own resolution: "
+            "ANTHROPIC_BASE_URL, then an Anthropic profile's base URL, then the official "
+            "endpoint."
+        ),
+    )
     timeouts: TimeoutSettings = Field(
         default=TimeoutSettings(), description="The default SDK client timeouts."
     )
@@ -139,9 +161,13 @@ class BedrockProviderSettings(HarnessSettings):
     aws_profile: str | None = Field(
         default=None, description="The AWS profile; None means the default AWS credential chain."
     )
-    base_url: _EndpointUrl | None = Field(
+    base_url: _EndpointAddress | None = Field(
         default=None,
-        description="The endpoint URL; None means the official Bedrock endpoint for aws_region.",
+        description=(
+            "The endpoint address; None leaves it to the SDK's own resolution: "
+            "ANTHROPIC_BEDROCK_MANTLE_BASE_URL (Mantle) or ANTHROPIC_BEDROCK_BASE_URL "
+            "(runtime), then the official Bedrock endpoint for aws_region."
+        ),
     )
     timeouts: TimeoutSettings = Field(
         default=TimeoutSettings(), description="The default SDK client timeouts."

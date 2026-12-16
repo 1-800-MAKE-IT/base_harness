@@ -3,11 +3,13 @@
 Contract under test (``ModelProvider`` lifecycle; ``providers/client_lifecycle.py``):
 - ``messages()`` raises ``ConfigurationError`` before the provider is opened, after it
   is closed, and when called from another event loop than the one that opened it;
-- a provider is opened at most once: a second open raises ``ConfigurationError``, both
-  while it is open and after it is closed (closed is terminal);
+- a provider is opened at most once: a second open raises ``ConfigurationError`` while
+  it is open, after it is closed (closed is terminal), and when two opens run
+  concurrently;
 - the SDK client is closed when the ``async with`` block exits.
-No request is sent: opening only builds the client (the safety net's tripwire base URL
-and fake credentials apply) and runs the credential checks.
+Failed opens are tested in ``test_providers_failed_open.py``. No request is sent:
+opening only builds the client (the safety net's tripwire base URL and fake
+credentials apply) and runs the credential checks.
 """
 
 import asyncio
@@ -87,6 +89,19 @@ async def test_a_provider_is_opened_at_most_once(build_provider: ProviderFactory
 
     with pytest.raises(ConfigurationError, match="already been opened"):
         await provider.__aenter__()
+
+
+@PROVIDER_FACTORIES
+async def test_concurrent_opens_open_once(build_provider: ProviderFactory) -> None:
+    provider = build_provider()
+
+    results = await asyncio.gather(
+        provider.__aenter__(), provider.__aenter__(), return_exceptions=True
+    )
+    await provider.__aexit__(None, None, None)
+
+    assert results[0] is provider
+    assert isinstance(results[1], ConfigurationError)
 
 
 # ---- Closing ----
