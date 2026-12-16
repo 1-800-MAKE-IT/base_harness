@@ -1,0 +1,62 @@
+"""Observability settings: trace verbosity, preview length, colour and the JSONL export path.
+
+Contract
+--------
+Public names:
+- ``TraceVerbosity``: re-exported from ``base_harness.types`` (its only definition is
+  ``types/enumerations.py``): ``silent``, ``summary`` or ``full``.
+- ``ObservabilitySettings(HarnessSettings)``, strict and frozen, with:
+  - ``trace_verbosity: TraceVerbosity`` (default ``TraceVerbosity.SUMMARY``);
+  - ``max_preview_characters: int`` (default 400, at least 1): the longest preview a
+    trace line shows;
+  - ``use_colour: bool`` (default ``False``): ANSI colours in trace lines;
+  - ``jsonl_event_path: Path | None`` (default ``None``, meaning no JSONL export).
+
+Invariants:
+- These fields are the only definition of the observability defaults; nothing else
+  restates them.
+- There is no switch to turn metrics off: metrics are always collected, because
+  ``AgentResult.usage`` reads them.
+- Observability never knows prices: they belong to the provider
+  (``providers.PriceTable``).
+
+Errors: invalid data fails validation through ``base_harness.config`` (a value below 1
+for ``max_preview_characters``, a wrong type, an unknown key).
+
+This module does NOT build sinks (``dispatcher_factory.py``) and does NOT configure the
+logging module (``logging_configuration.py``).
+"""
+
+from pathlib import Path
+
+from pydantic import Field
+
+from base_harness.config import HarnessSettings
+from base_harness.types import TraceVerbosity
+
+__all__ = ["ObservabilitySettings", "TraceVerbosity"]
+
+
+class ObservabilitySettings(HarnessSettings):
+    """How events are traced and exported; metrics are always on."""
+
+    trace_verbosity: TraceVerbosity = Field(
+        default=TraceVerbosity.SUMMARY,
+        description=(
+            "How much the trace log shows: silent (nothing), summary (runs, tools, "
+            "retries, fallbacks and verdicts) or full (adds previews)."
+        ),
+    )
+    max_preview_characters: int = Field(
+        default=400,
+        ge=1,
+        description="The longest preview of text, arguments or output in a trace line.",
+    )
+    use_colour: bool = Field(
+        default=False,
+        description="Whether trace lines carry ANSI colours (green, red, yellow).",
+    )
+    jsonl_event_path: Path | None = Field(
+        default=None,
+        description="File that receives every event as one JSON line; None means no export.",
+    )
