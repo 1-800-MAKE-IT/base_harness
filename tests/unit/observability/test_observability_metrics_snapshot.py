@@ -44,7 +44,7 @@ def completed(model: ModelIdentifier, usage: TokenUsage, latency: float) -> Mode
 
 
 def filled_registry() -> MetricsRegistry:
-    registry = MetricsRegistry()
+    registry = MetricsRegistry(maximum_tracked_runs=16)
     registry.record(completed(OPUS, TokenUsage(100, 50, 20, 300), 2.0))
     registry.record(completed(OPUS, TokenUsage(10, 5), 1.0))
     registry.record(completed(HAIKU, TokenUsage(7, 3), 0.5))
@@ -88,7 +88,7 @@ def test_render_summary_lists_tokens_calls_and_counts() -> None:
 
 
 def test_empty_snapshot_renders_empty_sections() -> None:
-    assert MetricsRegistry().snapshot().render_summary() == "\n".join(
+    assert MetricsRegistry(maximum_tracked_runs=16).snapshot().render_summary() == "\n".join(
         [
             "Tokens: in 0 (cache read 0, write 0) | out 0",
             "Models:",
@@ -101,7 +101,7 @@ def test_empty_snapshot_renders_empty_sections() -> None:
 
 
 def test_snapshot_is_frozen() -> None:
-    snapshot = MetricsRegistry().snapshot()
+    snapshot = MetricsRegistry(maximum_tracked_runs=16).snapshot()
 
     with pytest.raises(pydantic.ValidationError):
         snapshot.delegation_count = 3  # type: ignore[misc]  # frozen on purpose

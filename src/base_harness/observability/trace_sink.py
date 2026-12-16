@@ -1,29 +1,34 @@
-"""The trace sink: logs each event's formatted trace lines at INFO, optionally coloured.
+"""The trace sink: logs each event's formatted trace lines at INFO, tagged with their outcome.
 
 Contract
 --------
 Public names:
 - ``TRACE_LOGGER_NAME = "base_harness.trace"``: the logger the composition root gives
   this sink, and the logger ``configure_logging`` gives a bare ``%(message)s`` format.
-- ``TraceLoggingSink(logger, verbosity, max_preview_characters, use_colour)``: an
-  ``EventSink`` (structurally). ``handle(event)`` logs every line of
-  ``format_trace_lines(event, verbosity=..., max_preview_characters=...)`` at INFO on
-  ``logger``, one log record per line, in order.
-  - With ``use_colour``, the lines of a success are green (finished runs, tool results,
-    finished delegations, accepted outputs, gate approvals), of a failure red (failed
-    runs, tool errors, failed model calls, failed delegations) and of a gate rejection
-    yellow; other lines stay plain. Without it, lines carry no ANSI codes.
+- ``TraceOutcome = Literal["success", "failure", "warning"]`` and
+  ``TRACE_OUTCOME_ATTRIBUTE = "trace_outcome"``: the log-record attribute that carries
+  the outcome of a trace line's event.
+- ``TraceLoggingSink(logger, verbosity, max_preview_characters)``: an ``EventSink``
+  (structurally). ``handle(event)`` logs every line of ``format_trace_lines(event,
+  verbosity=..., max_preview_characters=...)`` at INFO on ``logger``, one plain-text
+  record per line, in order.
+  - Records of events with an outcome carry it as the ``trace_outcome`` extra:
+    ``success`` (finished runs, tool results, finished delegations, accepted outputs,
+    gate approvals), ``failure`` (failed runs, tool errors, failed model calls, failed
+    delegations) or ``warning`` (gate rejections). Other records have no such extra.
   - The verbosity is fixed at construction.
 
 Errors: those of ``format_trace_lines`` (the dispatcher logs and isolates them).
 
-Invariants: the sink holds only immutable configuration and a logger, which is
-thread-safe, so the sink is thread-safe.
+Invariants: messages never contain ANSI codes: colour is a console concern, applied
+only by the console formatter of ``configure_logging``. The sink holds only immutable
+configuration and a logger, which is thread-safe, so the sink is thread-safe.
 
 This module does NOT configure handlers or formatters (``logging_configuration.py``).
 """
 
 import logging
+from typing import Final, Literal
 
 from base_harness.observability.events import (
     AgentRunFinished,
@@ -37,12 +42,10 @@ from base_harness.observability.events import (
 from base_harness.observability.trace_formatting import format_trace_lines
 from base_harness.types import TraceVerbosity
 
-TRACE_LOGGER_NAME = "base_harness.trace"
+TRACE_LOGGER_NAME: Final = "base_harness.trace"
+TRACE_OUTCOME_ATTRIBUTE: Final = "trace_outcome"
 
-_GREEN = "\x1b[32m"
-_RED = "\x1b[31m"
-_YELLOW = "\x1b[33m"
-_RESET = "\x1b[0m"
+type TraceOutcome = Literal["success", "failure", "warning"]
 
 # ---- Sink ----
 
@@ -55,12 +58,10 @@ class TraceLoggingSink:
         logger: logging.Logger,
         verbosity: TraceVerbosity,
         max_preview_characters: int,
-        use_colour: bool,
     ) -> None:
         self._logger = logger
         self._verbosity = verbosity
         self._max_preview_characters = max_preview_characters
-        self._use_colour = use_colour
 
     def handle(self, event: HarnessEvent) -> None:
         """Log the event's trace lines, one record per line."""
@@ -70,30 +71,28 @@ class TraceLoggingSink:
             max_preview_characters=self._max_preview_characters,
         )
 
-        colour = _colour_of(event) if self._use_colour else None
+        outcome = _outcome_of(event)
+        extra = None if outcome is None else {TRACE_OUTCOME_ATTRIBUTE: outcome}
 
         for line in lines:
-            if colour is None:
-                self._logger.info("%s", line)
-            else:
-                self._logger.info("%s%s%s", colour, line, _RESET)
+            self._logger.info("%s", line, extra=extra)
 
 
-# ---- Colours ----
+# ---- Outcomes ----
 
 
-def _colour_of(event: HarnessEvent) -> str | None:
-    """The ANSI colour for the event's lines, or ``None`` for plain lines."""
+def _outcome_of(event: HarnessEvent) -> TraceOutcome | None:
+    """The outcome of the event's lines, or ``None`` for neutral lines."""
     match event:
         case AgentRunFinished():
-            return _GREEN if event.outcome == "succeeded" else _RED
+            return "success" if event.outcome == "succeeded" else "failure"
         case ToolCallCompleted() | SubagentDelegationFinished():
-            return _GREEN if event.succeeded else _RED
+            return "success" if event.succeeded else "failure"
         case GateVerdictIssued():
-            return _GREEN if event.approved else _YELLOW
+            return "success" if event.approved else "warning"
         case StructuredOutputAccepted():
-            return _GREEN
+            return "success"
         case ModelCallFailed():
-            return _RED
+            return "failure"
         case _:
             return None

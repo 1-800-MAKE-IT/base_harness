@@ -9,9 +9,8 @@ Public names (internal to ``observability``; ``trace_formatting.py`` is the user
 - ``describe_event(event) -> tuple[TraceLine, ...]``: the lines of one event, worded as
   in the trace format of ``docs/contracts/runtime.md``. ``ModelCallStarted`` has none;
   ``Model:`` lines, accepted outputs and the labelled previews (``Task:``, ``Thought:``,
-  ``Text:``) are full-only; failures are always shown at summary. ``in`` counts are
-  total input tokens (cache reads and writes included);
-  ``[thread 3f2a…]`` shows the first four characters of the thread id.
+  ``Text:``) are full-only; failures, with their error codes, always show at summary.
+  ``in`` counts are total input tokens; ``[thread 3f2a…]`` shows four characters.
 
 This module does NOT apply verbosity, shorten previews or indent (``trace_formatting``
 does) and raises nothing.
@@ -152,8 +151,10 @@ def _describe_tool_call(event: _ToolCallEvent) -> tuple[TraceLine, ...]:
 
     kind = "Tool result" if event.succeeded else "Tool error"
     milliseconds = round(event.duration_seconds * 1000)
+    error_code = "" if event.succeeded or event.error_code is None else f", {event.error_code}"
+    completed = f"{kind} `{event.tool_name}` ({milliseconds} ms{error_code})"
 
-    return (TraceLine(f"{kind} `{event.tool_name}` ({milliseconds} ms)", event.output_preview),)
+    return (TraceLine(completed, event.output_preview),)
 
 
 def _describe_output(event: _OutputEvent) -> tuple[TraceLine, ...]:

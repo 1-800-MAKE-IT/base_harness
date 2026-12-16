@@ -179,9 +179,9 @@ class MetricsAccumulator:
         """Return an immutable copy of every counter."""
         return MetricsSnapshot(
             total_usage=self.total_usage,
-            models={name: _frozen(ModelMetrics, c) for name, c in self.models.items()},
-            agents={name: _frozen(AgentMetrics, c) for name, c in self.agents.items()},
-            tools={name: _frozen(ToolMetrics, c) for name, c in self.tools.items()},
+            models={key: _frozen(ModelMetrics, counters) for key, counters in self.models.items()},
+            agents={key: _frozen(AgentMetrics, counters) for key, counters in self.agents.items()},
+            tools={key: _frozen(ToolMetrics, counters) for key, counters in self.tools.items()},
             outputs=_frozen(OutputMetrics, self.outputs),
             refusal_fallback_count=self.refusal_fallback_count,
             delegation_count=self.delegation_count,
@@ -194,6 +194,7 @@ def _frozen[MetricsT: BaseModel](
     counters: _ModelCounters | _AgentCounters | _ToolCounters | _OutputCounters,
 ) -> MetricsT:
     """Validate the counters' field values (same names) into their frozen snapshot model."""
-    values = {name.name: getattr(counters, name.name) for name in fields(counters)}
+    field_names = [counter_field.name for counter_field in fields(counters)]
+    values = {field_name: getattr(counters, field_name) for field_name in field_names}
 
     return metrics_type.model_validate(values)

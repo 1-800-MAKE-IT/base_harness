@@ -3,9 +3,8 @@
 Contract under test
 -------------------
 - ``summary`` shows run start (with prompt version labels) and finish, tool names with
-  results or errors, failed model calls, retries, structured-output rejections and
-  missing calls, refusal fallbacks, gate verdicts and delegation start and finish, with
-  no previews: every failure is visible.
+  results or errors (with the error code), failed model calls, retries, rejected and
+  missing outputs, fallbacks, verdicts and delegation start and finish; no previews.
 - ``full`` adds the previews (task, thinking, text, arguments, output, feedback), the
   ``Model:`` line naming the provider and accepted outputs.
 - ``silent`` gives no lines for any event; ``ModelCallStarted`` never gives a line.
@@ -70,6 +69,7 @@ MODEL_LINE = (
     "2.31 s | stop tool_use"
 )
 FALLBACK = "  Refusal fallback via anthropic: claude-opus-5-5 -> claude-sonnet-5-5 (category cyber)"
+TOOL_ERROR = "  Tool error `calculator` (1 ms, tool.execution_failed)"
 MODEL_FAILED = "  Model call failed: claude-opus-5-5 via bedrock (model.rate_limited) after 0.50 s"
 DELEGATION_FAILED = "  Delegation to fact_checker: failed (agent.iteration_limit_exceeded)"
 
@@ -143,8 +143,8 @@ GOLDEN_CASES: list[tuple[HarnessEvent, tuple[str, ...], tuple[str, ...]]] = [
             ROOT, 0.0, ToolName("calculator"), ToolCallIdentifier("toolu_2"), False,
             "tool.execution_failed", 0.001, "calculator failed: ZeroDivisionError",
         ),
-        ("  Tool error `calculator` (1 ms)",),
-        ("  Tool error `calculator` (1 ms): calculator failed: ZeroDivisionError",),
+        (TOOL_ERROR,),
+        (TOOL_ERROR + ": calculator failed: ZeroDivisionError",),
     ),
     (
         StructuredOutputRejected(ROOT, 0.0, 1, "field.path: Field required"),

@@ -83,7 +83,7 @@ def tool_completed(event_scope: EventScope, succeeded: bool, duration: float) ->
 
 
 def test_model_calls_aggregate_per_run_model_and_agent_path() -> None:
-    registry = MetricsRegistry()
+    registry = MetricsRegistry(maximum_tracked_runs=16)
     analyst = scope(RUN_A, "analyst")
     fact_checker = scope(RUN_A, "analyst", "fact_checker")
 
@@ -116,16 +116,17 @@ def test_model_calls_aggregate_per_run_model_and_agent_path() -> None:
 
 
 def test_events_without_a_run_identifier_count_only_globally() -> None:
-    registry = MetricsRegistry()
+    registry = MetricsRegistry(maximum_tracked_runs=16)
 
+    registry.record(completed(scope(RUN_A, "analyst"), TokenUsage(1, 1)))
     registry.record(completed(scope(None, "judge"), TokenUsage(3, 4)))
 
-    assert registry.snapshot().total_usage == TokenUsage(3, 4)
-    assert registry.snapshot(RUN_A).total_usage == TokenUsage.ZERO
+    assert registry.snapshot().total_usage == TokenUsage(4, 5)
+    assert registry.snapshot(RUN_A).total_usage == TokenUsage(1, 1)
 
 
 def test_agent_run_finished_counts_runs_but_adds_no_usage() -> None:
-    registry = MetricsRegistry()
+    registry = MetricsRegistry(maximum_tracked_runs=16)
     analyst = scope(RUN_A, "analyst")
 
     registry.record(completed(analyst, TokenUsage(10, 5)))
@@ -140,7 +141,7 @@ def test_agent_run_finished_counts_runs_but_adds_no_usage() -> None:
 
 
 def test_tools_outputs_verdicts_fallbacks_and_delegations_are_counted() -> None:
-    registry = MetricsRegistry()
+    registry = MetricsRegistry(maximum_tracked_runs=16)
     analyst = scope(RUN_A, "analyst")
     fact_checker = AgentName("fact_checker")
 
@@ -181,7 +182,7 @@ def test_tools_outputs_verdicts_fallbacks_and_delegations_are_counted() -> None:
 
 
 def test_events_with_an_empty_agent_path_are_not_counted_per_agent() -> None:
-    registry = MetricsRegistry()
+    registry = MetricsRegistry(maximum_tracked_runs=16)
 
     registry.record(completed(scope(RUN_A), TokenUsage(2, 2)))
 

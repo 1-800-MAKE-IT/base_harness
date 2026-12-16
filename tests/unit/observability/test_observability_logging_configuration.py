@@ -6,11 +6,15 @@ Contract under test
   its own, and handlers it did not install are kept.
 - It sets the root level, the trace logger's level and WARNING on every quiet logger.
 - The console handler gives trace records a bare ``%(message)s`` format and other
-  records the text format, or JSON with ``json_format``.
+  records the text format, or JSON with ``json_format``. Without ``use_colour`` no ANSI
+  code appears.
+- With ``use_colour``, console trace lines are coloured by their ``trace_outcome``
+  (green success, red failure, yellow warning, plain without one); file records,
+  JSON included, never carry ANSI codes.
 - The JSON format has ``timestamp``, ``level``, ``logger`` and ``message`` plus every
   ``extra`` attribute and an ``exception`` text.
 - ``log_file_path`` adds a file handler that receives every record, trace lines
-  included; reconfiguring without it removes and closes that handler. An unopenable
+  included; reconfiguring without it removes that handler and closes its file. An unopenable
   path raises ``ConfigurationError``.
 - ``LoggingSettings`` rejects an unknown level name.
 """
@@ -48,7 +52,7 @@ def restored_logging() -> Iterator[None]:
 
 
 def installed_handler(name: str) -> logging.Handler:
-    [handler] = [h for h in logging.getLogger().handlers if h.get_name() == name]
+    [handler] = [handler for handler in logging.getLogger().handlers if handler.get_name() == name]
     return handler
 
 
@@ -87,7 +91,9 @@ def test_console_shows_trace_lines_bare(json_format: bool) -> None:
     formatter = installed_handler("base_harness.console").formatter
     assert formatter is not None
 
-    trace_text = formatter.format(record(TRACE_LOGGER_NAME, "> Entering agent analyst"))
+    trace_text = formatter.format(
+        record(TRACE_LOGGER_NAME, "> Entering agent analyst", trace_outcome="success")
+    )
     other_text = formatter.format(record("base_harness.agents", "boom"))
 
     assert trace_text == "> Entering agent analyst"
@@ -95,6 +101,31 @@ def test_console_shows_trace_lines_bare(json_format: bool) -> None:
         assert json.loads(other_text)["message"] == "boom"
     else:
         assert other_text.endswith(" ERROR base_harness.agents: boom")
+
+
+@pytest.mark.parametrize(
+    ("trace_outcome", "colour"),
+    [("success", "\x1b[32m"), ("failure", "\x1b[31m"), ("warning", "\x1b[33m"), (None, "")],
+)
+def test_colour_reaches_console_trace_lines_only(
+    tmp_path: Path, trace_outcome: str | None, colour: str
+) -> None:
+    configure_logging(
+        LoggingSettings(use_colour=True, json_format=True, log_file_path=tmp_path / "harness.log")
+    )
+    console_formatter = installed_handler("base_harness.console").formatter
+    file_formatter = installed_handler("base_harness.file").formatter
+    assert console_formatter is not None
+    assert file_formatter is not None
+
+    extra = {} if trace_outcome is None else {"trace_outcome": trace_outcome}
+    trace_record = record(TRACE_LOGGER_NAME, "< Finished agent analyst", **extra)
+
+    expected_console = f"{colour}< Finished agent analyst\x1b[0m" if colour else trace_record.msg
+    assert console_formatter.format(trace_record) == expected_console
+    file_text = file_formatter.format(trace_record)
+    assert "\x1b" not in file_text
+    assert json.loads(file_text).get("trace_outcome") == trace_outcome
 
 
 def test_json_format_has_core_fields_extras_and_exception() -> None:
@@ -125,12 +156,18 @@ def test_log_file_receives_every_record_until_removed(tmp_path: Path) -> None:
 
     logging.getLogger("base_harness.tests").warning("plain record")
     logging.getLogger(TRACE_LOGGER_NAME).info("trace line")
+    file_handler = installed_handler("base_harness.file")
+    assert isinstance(file_handler, logging.FileHandler)
+    file_stream = file_handler.stream
+    assert file_stream is not None
     configure_logging(LoggingSettings())
 
     contents = log_file_path.read_text(encoding="utf-8")
     assert "WARNING base_harness.tests: plain record" in contents
     assert f"INFO {TRACE_LOGGER_NAME}: trace line" in contents
-    assert [h.get_name() for h in logging.getLogger().handlers].count("base_harness.file") == 0
+    handler_names = [handler.get_name() for handler in logging.getLogger().handlers]
+    assert "base_harness.file" not in handler_names
+    assert file_stream.closed
 
 
 def test_unopenable_log_file_raises_configuration_error(tmp_path: Path) -> None:

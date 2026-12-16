@@ -4,8 +4,8 @@ Contract under test
 -------------------
 - ``handle`` logs every formatted line at INFO on the injected logger, one record per
   line, in order, using the verbosity fixed at construction.
-- With ``use_colour`` the lines are green for successes, red for failures and yellow for
-  gate rejections, and plain for other events; without it no ANSI code appears.
+- Each record carries the event's ``trace_outcome`` (``success``, ``failure`` or
+  ``warning`` for gate rejections; none for neutral events) and never an ANSI code.
 """
 
 import logging
@@ -13,6 +13,7 @@ import logging
 import pytest
 
 from base_harness.observability import (
+    TRACE_OUTCOME_ATTRIBUTE,
     AgentRunFinished,
     EventScope,
     GateVerdictIssued,
@@ -43,8 +44,6 @@ CALCULATOR = ToolName("calculator")
 TOOL_CALL = ToolCallIdentifier("toolu_1")
 LOGGER_NAME = "tests.observability.trace"
 
-GREEN, RED, YELLOW, RESET = "\x1b[32m", "\x1b[31m", "\x1b[33m", "\x1b[0m"
-
 
 def captured_messages(
     caplog: pytest.LogCaptureFixture, sink: TraceLoggingSink, event: HarnessEvent
@@ -59,7 +58,7 @@ def captured_messages(
 
 
 def test_each_line_is_one_info_record_in_order(caplog: pytest.LogCaptureFixture) -> None:
-    sink = TraceLoggingSink(logging.getLogger(LOGGER_NAME), TraceVerbosity.FULL, 400, False)
+    sink = TraceLoggingSink(logging.getLogger(LOGGER_NAME), TraceVerbosity.FULL, 400)
     completed = ModelCallCompleted(
         SCOPE, 0.0, OPUS, "anthropic", TokenUsage(1, 2), 0.5, "end_turn", "Done.", "Think.",
         (), (), None,
@@ -76,7 +75,7 @@ def test_each_line_is_one_info_record_in_order(caplog: pytest.LogCaptureFixture)
 
 
 def test_verbosity_is_fixed_at_construction(caplog: pytest.LogCaptureFixture) -> None:
-    sink = TraceLoggingSink(logging.getLogger(LOGGER_NAME), TraceVerbosity.SILENT, 400, False)
+    sink = TraceLoggingSink(logging.getLogger(LOGGER_NAME), TraceVerbosity.SILENT, 400)
 
     assert (
         captured_messages(caplog, sink, ToolCallStarted(SCOPE, 0.0, CALCULATOR, TOOL_CALL, ""))
@@ -85,29 +84,26 @@ def test_verbosity_is_fixed_at_construction(caplog: pytest.LogCaptureFixture) ->
 
 
 @pytest.mark.parametrize(
-    ("event", "colour"),
+    ("event", "trace_outcome"),
     [
-        (AgentRunFinished(SCOPE, 0.0, 1, 0, TokenUsage(), 1.0, "succeeded", None), GREEN),
-        (AgentRunFinished(SCOPE, 0.0, 1, 0, TokenUsage(), 1.0, "failed", "x.y"), RED),
-        (ToolCallCompleted(SCOPE, 0.0, CALCULATOR, TOOL_CALL, True, None, 0.0, ""), GREEN),
-        (ToolCallCompleted(SCOPE, 0.0, CALCULATOR, TOOL_CALL, False, "x.y", 0.0, ""), RED),
-        (ModelCallFailed(SCOPE, 0.0, OPUS, "anthropic", "model.overloaded", 0.1), RED),
-        (GateVerdictIssued(SCOPE, 0.0, True, ""), GREEN),
-        (GateVerdictIssued(SCOPE, 0.0, False, "Fix it."), YELLOW),
-        (ToolCallStarted(SCOPE, 0.0, CALCULATOR, TOOL_CALL, ""), ""),
+        (AgentRunFinished(SCOPE, 0.0, 1, 0, TokenUsage(), 1.0, "succeeded", None), "success"),
+        (AgentRunFinished(SCOPE, 0.0, 1, 0, TokenUsage(), 1.0, "failed", "x.y"), "failure"),
+        (ToolCallCompleted(SCOPE, 0.0, CALCULATOR, TOOL_CALL, True, None, 0.0, ""), "success"),
+        (ToolCallCompleted(SCOPE, 0.0, CALCULATOR, TOOL_CALL, False, "x.y", 0.0, ""), "failure"),
+        (ModelCallFailed(SCOPE, 0.0, OPUS, "anthropic", "model.overloaded", 0.1), "failure"),
+        (GateVerdictIssued(SCOPE, 0.0, True, ""), "success"),
+        (GateVerdictIssued(SCOPE, 0.0, False, "Fix it."), "warning"),
+        (ToolCallStarted(SCOPE, 0.0, CALCULATOR, TOOL_CALL, ""), None),
     ],
 )
-def test_colours_only_when_enabled(
-    caplog: pytest.LogCaptureFixture, event: HarnessEvent, colour: str
+def test_records_carry_the_outcome_and_no_ansi_codes(
+    caplog: pytest.LogCaptureFixture, event: HarnessEvent, trace_outcome: str | None
 ) -> None:
-    logger = logging.getLogger(LOGGER_NAME)
-    coloured_sink = TraceLoggingSink(logger, TraceVerbosity.FULL, 400, True)
-    plain_sink = TraceLoggingSink(logger, TraceVerbosity.FULL, 400, False)
+    sink = TraceLoggingSink(logging.getLogger(LOGGER_NAME), TraceVerbosity.FULL, 400)
 
-    [plain_line] = captured_messages(caplog, plain_sink, event)
-    caplog.clear()
-    [coloured_line] = captured_messages(caplog, coloured_sink, event)
+    with caplog.at_level(logging.INFO, logger=LOGGER_NAME):
+        sink.handle(event)
 
-    assert "\x1b" not in plain_line
-    expected = f"{colour}{plain_line}{RESET}" if colour else plain_line
-    assert coloured_line == expected
+    [trace_record] = caplog.records
+    assert getattr(trace_record, TRACE_OUTCOME_ATTRIBUTE, None) == trace_outcome
+    assert "\x1b" not in trace_record.getMessage()

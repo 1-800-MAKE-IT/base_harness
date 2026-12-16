@@ -57,9 +57,10 @@ def test_writes_one_sorted_json_object_per_event(tmp_path: Path) -> None:
 
     sink.handle(COMPLETED)
     sink.handle(MISSING)
+    lines_before_close = read_lines(path)  # every line is flushed as soon as it is written
     sink.close()
 
-    [first_line, second_line] = read_lines(path)
+    [first_line, second_line] = lines_before_close
     first = json.loads(first_line)
     assert first == {
         "event": "model_call_completed",

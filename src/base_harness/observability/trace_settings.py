@@ -1,4 +1,4 @@
-"""Observability settings: trace verbosity, preview length, colour and the JSONL export path.
+"""Observability settings: trace verbosity, preview length, metrics retention and JSONL export.
 
 Contract
 --------
@@ -9,7 +9,8 @@ Public names:
   - ``trace_verbosity: TraceVerbosity`` (default ``TraceVerbosity.SUMMARY``);
   - ``max_preview_characters: int`` (default 400, at least 1): the longest preview a
     trace line shows;
-  - ``use_colour: bool`` (default ``False``): ANSI colours in trace lines;
+  - ``maximum_tracked_runs: int`` (default 1024, at least 1): how many finished runs
+    the composition root's ``MetricsRegistry`` keeps;
   - ``jsonl_event_path: Path | None`` (default ``None``, meaning no JSONL export).
 
 Invariants:
@@ -21,10 +22,10 @@ Invariants:
   (``providers.PriceTable``).
 
 Errors: invalid data fails validation through ``base_harness.config`` (a value below 1
-for ``max_preview_characters``, a wrong type, an unknown key).
+for ``max_preview_characters`` or ``maximum_tracked_runs``, a wrong type, an unknown key).
 
 This module does NOT build sinks (``dispatcher_factory.py``) and does NOT configure the
-logging module (``logging_configuration.py``).
+logging module or its colours (``logging_configuration.py``).
 """
 
 from pathlib import Path
@@ -38,7 +39,7 @@ __all__ = ["ObservabilitySettings", "TraceVerbosity"]
 
 
 class ObservabilitySettings(HarnessSettings):
-    """How events are traced and exported; metrics are always on."""
+    """How events are traced, retained and exported; metrics are always on."""
 
     trace_verbosity: TraceVerbosity = Field(
         default=TraceVerbosity.SUMMARY,
@@ -53,9 +54,13 @@ class ObservabilitySettings(HarnessSettings):
         ge=1,
         description="The longest preview of text, arguments or output in a trace line.",
     )
-    use_colour: bool = Field(
-        default=False,
-        description="Whether trace lines carry ANSI colours (green, red, yellow).",
+    maximum_tracked_runs: int = Field(
+        default=1024,
+        ge=1,
+        description=(
+            "How many runs the metrics registry keeps; only finished runs are dropped, "
+            "least recently used first."
+        ),
     )
     jsonl_event_path: Path | None = Field(
         default=None,

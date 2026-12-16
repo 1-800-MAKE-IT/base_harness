@@ -8,7 +8,7 @@ Contract under test
 - Without ``jsonl_event_path`` there are no closeables; with it, the JSONL sink is wired
   and returned as the one closeable.
 - ``ObservabilitySettings`` loads its documented defaults from an empty mapping and
-  rejects a ``max_preview_characters`` below 1.
+  rejects a ``max_preview_characters`` or ``maximum_tracked_runs`` below 1.
 """
 
 import json
@@ -47,7 +47,7 @@ COMPLETED = ModelCallCompleted(
 
 
 def test_metrics_and_trace_sinks_are_always_wired(caplog: pytest.LogCaptureFixture) -> None:
-    registry = MetricsRegistry()
+    registry = MetricsRegistry(maximum_tracked_runs=16)
     settings = updated_settings(ObservabilitySettings(), {"trace_verbosity": TraceVerbosity.FULL})
     dispatcher, closeables = build_event_dispatcher(settings, metrics_registry=registry)
 
@@ -63,7 +63,9 @@ def test_metrics_and_trace_sinks_are_always_wired(caplog: pytest.LogCaptureFixtu
 def test_jsonl_sink_is_wired_and_closeable_when_a_path_is_set(tmp_path: Path) -> None:
     path = tmp_path / "events.jsonl"
     settings = updated_settings(ObservabilitySettings(), {"jsonl_event_path": path})
-    dispatcher, closeables = build_event_dispatcher(settings, metrics_registry=MetricsRegistry())
+    dispatcher, closeables = build_event_dispatcher(
+        settings, metrics_registry=MetricsRegistry(maximum_tracked_runs=16)
+    )
 
     dispatcher.emit(COMPLETED)
     for closeable in closeables:
@@ -80,13 +82,12 @@ def test_settings_defaults_load_from_an_empty_mapping() -> None:
     assert settings == ObservabilitySettings(
         trace_verbosity=TraceVerbosity.SUMMARY,
         max_preview_characters=400,
-        use_colour=False,
+        maximum_tracked_runs=1024,
         jsonl_event_path=None,
     )
 
 
-def test_preview_limit_below_one_is_rejected() -> None:
-    with pytest.raises(ConfigurationValidationError, match="max_preview_characters"):
-        validate_settings(
-            {"max_preview_characters": 0}, ObservabilitySettings, source_description="test"
-        )
+@pytest.mark.parametrize("field_name", ["max_preview_characters", "maximum_tracked_runs"])
+def test_limits_below_one_are_rejected(field_name: str) -> None:
+    with pytest.raises(ConfigurationValidationError, match=field_name):
+        validate_settings({field_name: 0}, ObservabilitySettings, source_description="test")

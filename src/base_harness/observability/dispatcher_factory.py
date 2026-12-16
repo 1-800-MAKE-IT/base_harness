@@ -10,7 +10,8 @@ Public names:
   1. a ``MetricsSink`` over ``metrics_registry``, always: metrics are always collected,
      because ``AgentResult.usage`` reads them;
   2. a ``TraceLoggingSink`` on the ``base_harness.trace`` logger with the settings'
-     verbosity, preview length and colour (``silent`` verbosity logs nothing);
+     verbosity and preview length (``silent`` verbosity logs nothing; colour belongs to
+     ``LoggingSettings``);
   3. a ``JsonlEventSink`` when ``jsonl_event_path`` is set.
   The closeables are the sinks that hold resources: the JSONL sink when present, else
   none. The composition root closes them when it shuts down.
@@ -19,7 +20,8 @@ Errors: ``ConfigurationError`` from ``JsonlEventSink`` when the JSONL file canno
 opened.
 
 Invariants: the registry is injected, never built here, so the caller and every agent
-read the same metrics.
+read the same metrics (the composition root builds it with
+``MetricsRegistry(maximum_tracked_runs=settings.maximum_tracked_runs)``).
 
 This module does NOT configure logging handlers (``configure_logging`` does) and holds
 no state.
@@ -63,7 +65,6 @@ def build_event_dispatcher(
         logging.getLogger(TRACE_LOGGER_NAME),
         settings.trace_verbosity,
         settings.max_preview_characters,
-        settings.use_colour,
     )
 
     sinks: list[EventSink] = [MetricsSink(metrics_registry), trace_sink]

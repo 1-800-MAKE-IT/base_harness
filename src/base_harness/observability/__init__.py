@@ -12,13 +12,16 @@ This package re-exports, from its modules:
 - ``trace_formatting.py``: ``format_trace_lines``.
 - ``trace_settings.py``: ``ObservabilitySettings`` and ``TraceVerbosity`` (re-exported
   from ``base_harness.types``).
-- ``trace_sink.py``: ``TraceLoggingSink`` and ``TRACE_LOGGER_NAME``.
+- ``trace_sink.py``: ``TraceLoggingSink``, ``TRACE_LOGGER_NAME``, ``TraceOutcome`` and
+  ``TRACE_OUTCOME_ATTRIBUTE``.
 - ``metrics_registry.py``: ``MetricsRegistry``; ``metrics_snapshot.py``:
   ``MetricsSnapshot``, ``ModelMetrics``, ``AgentMetrics``, ``ToolMetrics`` and
   ``OutputMetrics``; ``metrics_sink.py``: ``MetricsSink``.
 - ``jsonl_event_sink.py``: ``JsonlEventSink``.
 - ``logging_configuration.py``: ``LoggingSettings`` and ``configure_logging``.
 - ``dispatcher_factory.py``: ``Closeable`` and ``build_event_dispatcher``.
+Internal modules, not re-exported: ``trace_line_descriptions.py``,
+``metrics_accumulator.py`` and ``log_formatters.py``.
 
 Layering: layer 2. It imports only ``errors``, ``types`` and ``config`` from the
 library; ``runtime`` imports ``EventScope`` from here, never the reverse.
@@ -63,10 +66,16 @@ from base_harness.observability.metrics_snapshot import (
 from base_harness.observability.text_preview import preview_mapping, preview_text
 from base_harness.observability.trace_formatting import format_trace_lines
 from base_harness.observability.trace_settings import ObservabilitySettings, TraceVerbosity
-from base_harness.observability.trace_sink import TRACE_LOGGER_NAME, TraceLoggingSink
+from base_harness.observability.trace_sink import (
+    TRACE_LOGGER_NAME,
+    TRACE_OUTCOME_ATTRIBUTE,
+    TraceLoggingSink,
+    TraceOutcome,
+)
 
 __all__ = [
     "TRACE_LOGGER_NAME",
+    "TRACE_OUTCOME_ATTRIBUTE",
     "AgentMetrics",
     "AgentRunFinished",
     "AgentRunStarted",
@@ -98,6 +107,7 @@ __all__ = [
     "ToolCallStarted",
     "ToolMetrics",
     "TraceLoggingSink",
+    "TraceOutcome",
     "TraceVerbosity",
     "build_event_dispatcher",
     "configure_logging",
