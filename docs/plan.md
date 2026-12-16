@@ -114,8 +114,8 @@ Required agent classes:
     results, not crashes.
 - **Prompts and skills.**
   - Jinja prompt templates live in their own folders.
-  - Prompt versions are recorded by a pre-commit hook, attached to commit messages as
-    trailers, and logged with every run.
+  - Prompt versions are recorded in a committed manifest by `base-harness-prompts record`,
+    checked read-only by the pre-commit hook and a test, and logged with every run.
   - Skills work like Claude Code skills: a `SKILL.md` index in the system prompt, plus a
     `load_skill` tool.
 - **Tools.** A tool library of pure functions, registered and injected per agent. Each
@@ -285,3 +285,4 @@ proportionate: one adversarial review plus one verification round per work packa
 | 2026-12-15 | S2: fail fast everywhere. Missing inputs, unknown keys, wrong types, missing files, missing prices under a cost cap, and unknown agent or tool names raise at once with the field path and a hint; nothing is guessed, coerced, defaulted or skipped; errors never echo secrets | User steer: silent defaults cause unpredictable, hard-to-trace behaviour |
 | 2026-12-15 | S3: lean tests. The fake server is feature-complete (three surfaces, protocol validation, eventstream): no new protocol rules or features unless a later WP cannot be tested without them. One test per behaviour or contract clause; parametrise only where inputs vary; no duplicate unit/integration coverage; every WP keeps an end-to-end test against `FakeClaudeServer` with the real SDK. G2 is one adversarial review plus one verification round, with at least 5 mutants on the riskiest logic | User steer: the testing system was over the top; validation stays paramount |
 | 2026-12-15 | S4: flexibility lives in the architecture (dependency injection, protocols, composition, small modules with rigid contracts), never in lenient inputs | User steer |
+| 2026-12-16 | Prompt versioning: explicit record plus a read-only check; no commit-mutating hooks. `base-harness-prompts record` plans against `HEAD`'s committed manifest only and writes the working tree only (entries never removed); `check` / `check --staged` (the pre-commit hook) are read-only; `prepare-commit-msg` and `Prompt-Version` trailers deleted; a repository test catches stale manifests from commits that skip hooks | G2 prompts review (`.scratch/g2-wp04-prompts-review.md`): hooks that stage manifests or add trailers cannot be made reliable across merge, rebase, cherry-pick, revert, amend and partial commits; user steer: simple, rigid, reliable |

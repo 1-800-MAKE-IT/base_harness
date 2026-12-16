@@ -62,7 +62,7 @@ base_harness/                         repo root = uv workspace root = the librar
 │   ├── plan.md                       work packages, gates, runbook, tracker, decision log
 │   ├── architecture.md               this file
 │   └── contracts/<package>.md        per-module contracts (the source of truth for APIs)
-├── .githooks/                        pre-commit + prepare-commit-msg (prompt versioning)
+├── .githooks/                        pre-commit (read-only prompt version check)
 ├── src/base_harness/
 │   ├── errors/                       central error catalogue (codes, recoverable_by_model)
 │   ├── types/                        NewType ids, enumerations, token usage, message helpers
@@ -257,15 +257,20 @@ Invariants, enforced by tests:
   - Each prompts directory has a `prompt_versions.json` manifest mapping
     `name → {version, fingerprint}`. The fingerprint is the sha256 of the template plus
     everything it includes, transitively, with line endings normalised.
-  - `.githooks/pre-commit` runs `base-harness-prompts pre-commit`. It recomputes the
-    fingerprints from the **git index**, bumps the versions that changed, and stages the
-    manifests.
-  - `.githooks/prepare-commit-msg` adds a
-    `Prompt-Version: <dir>/<name> v<N> (<fingerprint12>)` trailer for each version
-    changed in the commit, so `git log` shows which prompt versions each commit
-    introduced.
+  - `base-harness-prompts record <prompts_directory>` is an explicit developer command.
+    It plans versions only against the manifest committed at `HEAD` (an unchanged
+    fingerprint keeps its version, a changed one gets `HEAD`'s version + 1, a new prompt
+    v1) and writes the manifest in the working tree, never the index, so it is
+    idempotent until a commit. Entries are never removed, so versions never repeat.
+  - `.githooks/pre-commit` runs `base-harness-prompts check --staged`: read-only, it
+    rejects a commit whose staged manifest is stale against the staged templates. No
+    hook edits files, the index or the message; the committed manifest ties each version
+    to its commit.
+  - Merges, rebases, cherry-picks and reverts skip hooks, so a repository test checks
+    every prompts directory against `HEAD` in CI.
   - At runtime `RenderedPrompt.version_label` is `name@v3#abcdef123456`, with a `+dirty`
-    suffix if the file differs from the manifest. The labels reach the logs through
+    suffix exactly when the rendered template's fingerprint differs from the manifest
+    entry (text and fingerprint come from one snapshot of the files). The labels reach the logs through
     `AgentRunStarted` (shown in the trace at summary verbosity), `ModelCallStarted` and
     `ModelCallCompleted`, and are returned in `AgentResult.prompt_version_labels` and in
     eval reports.
