@@ -47,13 +47,15 @@ requested, never to the wire value.
 | `provider_settings.py` | `TimeoutSettings(HarnessSettings){request_timeout_seconds: float = 600.0, connect_timeout_seconds: float = 10.0}` (both `> 0`; these model fields are the only definition of the timeouts). `AnthropicProviderSettings`, `BedrockProviderSettings`, the `ProviderSettings` union and `ProviderSettingsDocument`, described below the table. |
 | `model_pricing.py` | `ModelPrice(HarnessSettings){model_identifier: ModelIdentifierField, input_per_million, output_per_million, cache_write_per_million, cache_read_per_million}` (floats `>= 0`, USD per million tokens) with `cost_of(usage: TokenUsage) -> float`, **the one cost formula**: input, output, cache-write and cache-read tokens, each times its price. `PriceTable(prices: Sequence[ModelPrice])`: the ids must be unique (`ConfigurationError` naming the duplicate). `price_for(model: ModelIdentifier) -> ModelPrice \| None`; `cost_of(model, usage) -> float \| None` (`None` when the model is unpriced); `cost_of_usage_by_model(usage_by_model: Mapping[ModelIdentifier, TokenUsage]) -> float \| None` (`None` when any used model is unpriced). |
 | `model_provider.py` | `class ModelProvider(Protocol)`, described below the table. |
-| `sdk_client_options.py` | `sdk_client_options(timeouts: TimeoutSettings, *, base_url: str \| None) -> dict[str, object]`. The result always contains `max_retries=0` and `timeout=anthropic.Timeout(request_timeout_seconds, connect=connect_timeout_seconds)`, plus `base_url` when it is not `None`. Both built-in providers construct their SDK clients only through it. |
+| `sdk_client_options.py` | `class SdkClientOptions(TypedDict){max_retries: int, timeout: anthropic.Timeout, base_url: NotRequired[str]}`, a plain `dict` at run time, typed so that `AsyncAnthropic(**options)` and both Bedrock clients type-check (mypy rejects `**dict[str, object]` there). `sdk_client_options(timeouts: TimeoutSettings, *, base_url: str \| None) -> SdkClientOptions`. The result always contains `max_retries=0` and `timeout=anthropic.Timeout(request_timeout_seconds, connect=connect_timeout_seconds)`, plus `base_url` when it is not `None`. Both built-in providers construct their SDK clients only through it. |
+| `client_lifecycle.py` | Internal (not re-exported). `ClientLifecycle[ClientT]` (`*, provider_name`), shared by both built-in providers: `require_unopened()`, `record_opened(client)` (stores the client and the running event loop), `current_client()` (the lifecycle guards of `messages()`, below) and `async close()` (terminal). Every error is a `ConfigurationError` carrying `provider_name`. |
 | `anthropic_provider.py` | `class AnthropicProvider(settings: AnthropicProviderSettings)`, `provider_name = "anthropic"`. Behaviour below the table. |
+| `bedrock_credentials.py` | Internal (not re-exported). `require_aws_credentials(*, aws_profile, aws_region)`, the SigV4 preflight, and `translate_bedrock_error(error)`, the Bedrock error translation, both described under `BedrockProvider`. |
 | `bedrock_provider.py` | `class BedrockProvider(settings: BedrockProviderSettings)`, `provider_name = "bedrock"`. Behaviour below the table. |
 | `provider_factory.py` | `build_model_provider(settings: ProviderSettings) -> ModelProvider`: a `match` on `kind` that returns an **unopened** provider. The caller opens it with `async with`. |
 | `provider_presets.py` | `ProviderPresetName = Literal["anthropic", "bedrock"]`. `provider_preset_text(name: ProviderPresetName) -> str`: the packaged preset `presets/<name>.yaml`, read unchanged with `config.read_packaged_configuration` (the CLIs' `export-config --provider NAME` writes it to a file). `load_provider_preset(name: ProviderPresetName) -> ProviderSettings` parses that text with `config.parse_yaml_mapping`, validates it as a `ProviderSettingsDocument` with `config.validate_settings` (source description from `describe_packaged_resource`) and returns its `provider`. `select_provider_settings(*, preset: ProviderPresetName \| None, config_path: Path \| None) -> ProviderSettings` returns the named preset, or the document at `config_path` (`config.load_settings`); `None` means "not chosen". Exactly one must be given; otherwise it raises `ConfigurationError` whose hint names `--provider` and `--provider-config`. The CLIs use it (graphs.md, evals.md). |
 | `presets/anthropic.yaml`, `presets/bedrock.yaml` | The packaged presets, each a `ProviderSettingsDocument` that writes only the required keys: `anthropic.yaml` is `provider: {kind: anthropic}`; `bedrock.yaml` writes `kind: bedrock`, `aws_region: us-east-1` and `model_identifier_prefix: "anthropic."`. Neither writes `model_prices`, so both have the model default, an empty price table: the library ships no price it cannot verify. A user who needs prices (for a cost cap or a cost report), another region, a cross-region inference profile (`global.anthropic.`) or the runtime endpoint exports a preset with `export-config --provider NAME`, edits it, and passes it with `--provider-config PATH` (shape below the table). |
-| `__init__.py` | Re-exports every public name above. |
+| `__init__.py` | Re-exports every public name above, except the two internal modules. |
 
 **Prices.** A provider config file carries its prices in the YAML shape below, copied from
 the provider's own pricing page (Anthropic pricing for `anthropic`, Amazon Bedrock pricing
@@ -82,6 +84,10 @@ it never needs prices.
 credential field**: credentials are secrets, not configuration, and come only from the
 SDK and AWS credential chains. Each default below is defined only here, as
 `Field(default=..., description=...)` (core.md).
+- **`base_url` rule** (both providers): when set, it must be an `http` or `https` URL
+  with a non-empty host and no query or fragment, checked with `urllib.parse` only. The
+  validator raises `ValueError` stating the rule, never the value. A malformed URL would
+  otherwise escape the SDK constructors as a raw `httpx2.InvalidURL`.
 - `AnthropicProviderSettings`:
   - `kind: Literal["anthropic"]`: **required**;
   - `base_url: str | None = None`: `None` means the provider's official endpoint;
@@ -99,9 +105,11 @@ SDK and AWS credential chains. Each default below is defined only here, as
   - `base_url: str | None = None`: `None` means the official Bedrock endpoint for
     `aws_region`;
   - `timeouts: TimeoutSettings = TimeoutSettings()`;
-  - `model_identifier_overrides: FrozenMapping[ModelIdentifierField, str] = ImmutableMapping()`:
-    a neutral id mapped to a native id, an inference profile id or an ARN (non-empty
-    values); a model without an entry uses `model_identifier_prefix`;
+  - `model_identifier_overrides: FrozenMapping[ModelIdentifierField, str]`, written as
+    `Field(default=ImmutableMapping(), ...)` (the stored type; `{}` is rejected when
+    the class is created): a neutral id mapped to a native id, an inference profile id
+    or an ARN (non-empty values); a model without an entry uses
+    `model_identifier_prefix`;
   - `model_prices: tuple[ModelPrice, ...] = ()`: empty means every model is unpriced
     (unique ids).
 - `ProviderSettings = Annotated[AnthropicProviderSettings | BedrockProviderSettings, Field(discriminator="kind")]`.
@@ -110,9 +118,10 @@ SDK and AWS credential chains. Each default below is defined only here, as
   loaders.
 
 **`ModelProvider`** (`model_provider.py`), a `Protocol`. Members:
-- `provider_name: str`: a short lowercase name used in events, traces and error details
-  (`anthropic`, `bedrock`).
-- `price_table: PriceTable`: built from the settings' `model_prices`.
+- `provider_name: str` (a read-only property): a short lowercase name used in events,
+  traces and error details (`anthropic`, `bedrock`).
+- `price_table: PriceTable` (a read-only property): built from the settings'
+  `model_prices`.
 - `native_model_identifier(model: ModelIdentifier) -> str`: the wire model id for a
   neutral id. Pure.
 - `messages() -> AsyncMessages`: the SDK resource for the current request.
@@ -122,7 +131,9 @@ SDK and AWS credential chains. Each default below is defined only here, as
 The contract every implementation keeps:
 - **Lifecycle.** The SDK client exists only inside the provider's `async with` scope. It
   is created in `__aenter__`, in the running event loop, which the provider records, and
-  closed in `__aexit__`. A provider is opened at most once; closed is terminal.
+  closed in `__aexit__`. A provider is opened at most once; closed is terminal. A failed
+  open (a construction error or a failed credential check) closes any client it built
+  and leaves the provider unopened, so a retry is allowed.
 - **`messages()`** is synchronous, so there is no first-call race. It raises
   `ConfigurationError` (not retryable) when the provider has not been opened, has been
   closed, or is called from a different event loop than the one that opened it.
@@ -154,20 +165,27 @@ The contract every implementation keeps:
 **`BedrockProvider`.**
 - `__aenter__` builds `AsyncAnthropicBedrockMantle` (`endpoint: mantle`) or
   `AsyncAnthropicBedrock` (`endpoint: runtime`) through `sdk_client_options`, always
-  passing `aws_region`, and passing `aws_profile` only when it is not `None`.
+  passing `aws_region` and `aws_profile` (`None` is the SDK's own default, the default
+  AWS credential chain).
 - It then runs a **credential preflight** that mirrors the SDK's own choice of
-  authentication (verified against the installed SDK source). The SDK uses a bearer key
-  instead of SigV4 when one is set: on Mantle `AWS_BEARER_TOKEN_BEDROCK` or
-  `ANTHROPIC_AWS_API_KEY`, on runtime `AWS_BEARER_TOKEN_BEDROCK`. With a bearer key the
-  preflight is skipped. On runtime, a bearer key together with `aws_profile` makes the
-  client raise `ValueError`, which becomes `ConfigurationError`. When the SDK would sign
-  with SigV4, a fresh `boto3.Session(profile_name=aws_profile, region_name=aws_region).get_credentials()`
-  must not be `None`. Otherwise, or when the session raises a `BotoCoreError` such as
-  `ProfileNotFound`, it raises `ModelAuthenticationError` (hint: configure the AWS
-  credential chain or the profile). The preflight never uses the SDK's process-cached
-  session.
+  authentication (verified against the installed SDK source):
+  - The choice is read from the built client: both clients set `client.api_key`
+    exactly when they will send a bearer key instead of signing with SigV4. Mantle
+    takes the key from `AWS_BEARER_TOKEN_BEDROCK` or `ANTHROPIC_AWS_API_KEY`, but a set
+    `aws_profile` wins over both (SDK precedence), so Mantle then signs with SigV4.
+    Runtime takes it from `AWS_BEARER_TOKEN_BEDROCK`; a bearer key together with
+    `aws_profile` makes the runtime client raise `ValueError`, which becomes
+    `ConfigurationError`.
+  - With a bearer key the preflight is skipped.
+  - With SigV4, `require_aws_credentials` (`bedrock_credentials.py`) runs in a worker
+    thread (`asyncio.to_thread`, because botocore may block on files or a credential
+    endpoint). A fresh `boto3.Session(profile_name=aws_profile, region_name=aws_region).get_credentials()`
+    must not be `None`. Otherwise, or when the session raises a `BotoCoreError` such as
+    `ProfileNotFound`, it raises `ModelAuthenticationError` (hint: configure the AWS
+    credential chain or the profile). The preflight never uses the SDK's
+    process-cached session.
 - A construction `AnthropicError` or `ValueError` becomes `ConfigurationError`, for
-  example only one of the two AWS keys.
+  example a runtime bearer key together with `aws_profile`.
 - `native_model_identifier(model)`: the override for `model` when present, else
   `model_identifier_prefix + model`.
 - `translate_provider_error` maps to `ModelAuthenticationError`:
@@ -181,8 +199,9 @@ The contract every implementation keeps:
 **Unit tests:**
 - settings: `kind` required; the Bedrock `aws_region` and prefix required (no
   `AWS_REGION` fallback); override keys and price ids checked by the neutral-id
-  allow-list; duplicate price ids rejected; timeouts `> 0`; no credential fields; the
-  `provider:` document shape; both packaged presets load, validate and price nothing;
+  allow-list; duplicate price ids rejected; the `base_url` rule (accepted and rejected
+  URLs on both providers, the value never echoed); timeouts `> 0`; no credential fields;
+  the `provider:` document shape; both packaged presets load, validate and price nothing;
 - `select_provider_settings`: preset, config file, neither and both;
   `provider_preset_text` returns the packaged file unchanged;
 - `PriceTable`: the cost formula, unique ids, `price_for`, `None` for an unpriced model
@@ -192,17 +211,23 @@ The contract every implementation keeps:
 - lifecycle, for both providers: `messages()` before opening, after closing and from
   another event loop raises `ConfigurationError`; a second open raises; the SDK client is
   closed on exit;
-- `AnthropicProvider`: no credentials (key removed, the empty config directory of the
-  test safety net) raises `ModelAuthenticationError` on open; a bad `ANTHROPIC_PROFILE`
-  raises `ModelAuthenticationError`; the identity id mapping;
+- `AnthropicProvider`: each raises `ModelAuthenticationError` on open: the key removed
+  with the empty config directory of the test safety net (the SDK raises
+  `CredentialsError`), a bad `ANTHROPIC_PROFILE` (`CredentialsError`), and no credential
+  source at all (all three client attributes `None`; the platform config locations
+  point at an empty temporary directory); the identity id mapping;
 - `BedrockProvider`: the preflight with a fresh `boto3.Session` and no credentials raises
-  `ModelAuthenticationError`; a bearer key skips the preflight; on runtime a bearer key
-  with `aws_profile` raises `ConfigurationError`; the prefix and override mapping; `translate_provider_error` for a `BotoCoreError`, the
-  exact SDK `RuntimeError`, and an unrelated `RuntimeError` (`None`). No test relies on
-  the SDK's cached boto3 session.
+  `ModelAuthenticationError` on both endpoints, and so does a missing `aws_profile`; a
+  bearer key skips the preflight; on runtime a bearer key with `aws_profile` raises
+  `ConfigurationError`; the prefix and override mapping; `translate_provider_error` for
+  a `BotoCoreError`, the exact SDK `RuntimeError`, and an unrelated `RuntimeError` or a
+  `RuntimeError` subclass with the same text (`None`). No test relies on the SDK's
+  cached boto3 session.
 
 **Integration tests**, against `FakeClaudeServer` inside the test safety net
-(testing.md): each provider is opened against the matching surfaces (`anthropic`,
-`bedrock_mantle`, `bedrock_runtime`) with `base_url=server.base_url_for(surface)`, sends
-one `create`, and the journal shows the native model id on the wire and the expected
-authorization scheme.
+(testing.md): each provider, built with `build_model_provider`, is opened against the
+matching surface (`anthropic`, `bedrock_mantle`, `bedrock_runtime`, plus
+`bedrock_mantle` with a Bedrock bearer key) with `base_url=server.base_url_for(surface)`
+and sends one `create` and one `stream`. The journal shows the native model id on the
+wire and the expected authorization scheme, and the open client has `max_retries=0` and
+the settings' timeouts.

@@ -1,0 +1,11 @@
+# Provider preset: Claude through Amazon Bedrock.
+# Credentials come from the AWS credential chain (or a Bedrock API key in
+# AWS_BEARER_TOKEN_BEDROCK), never from this file. For another region, a cross-region
+# inference profile (model_identifier_prefix: "global.anthropic."), the runtime
+# endpoint or prices, export this preset (export-config --provider bedrock), edit it,
+# and pass it with --provider-config PATH. The keys are documented in
+# docs/contracts/providers.md.
+provider:
+  kind: bedrock
+  aws_region: us-east-1
+  model_identifier_prefix: "anthropic."
