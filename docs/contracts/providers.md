@@ -45,7 +45,7 @@ requested, never to the wire value.
 | File | Contract |
 |---|---|
 | `provider_settings.py` | `TimeoutSettings(HarnessSettings){request_timeout_seconds: float = 600.0, connect_timeout_seconds: float = 10.0}` (both `> 0`; these model fields are the only definition of the timeouts). `request_timeout_seconds` is the per-operation read, write and connection-pool timeout, not a cap on a whole request: a stream that keeps sending data never times out (a total cap, if wanted, belongs to `models`). `AnthropicProviderSettings`, `BedrockProviderSettings`, the `ProviderSettings` union and `ProviderSettingsDocument`, described below the table. |
-| `model_pricing.py` | `ModelPrice(HarnessSettings){model_identifier: ModelIdentifierField, input_per_million, output_per_million, cache_write_per_million, cache_read_per_million}` (floats `>= 0`, USD per million tokens) with `cost_of(usage: TokenUsage) -> float`, **the one cost formula**: input, output, cache-write and cache-read tokens, each times its price. `PriceTable(prices: Sequence[ModelPrice])`: the ids must be unique (`ConfigurationError` naming the duplicate). `price_for(model: ModelIdentifier) -> ModelPrice \| None`; `cost_of(model, usage) -> float \| None` (`None` when the model is unpriced); `cost_of_usage_by_model(usage_by_model: Mapping[ModelIdentifier, TokenUsage]) -> float \| None` (`None` when any used model is unpriced). |
+| `model_pricing.py` | `CacheTimeToLive(StrEnum){five_minutes = "5m", one_hour = "1h"}`, the lifetime of a prompt-cache write (the API charges 1-hour writes more than 5-minute writes). `ModelPrice(HarnessSettings){model_identifier: ModelIdentifierField, input_per_million, output_per_million, cache_write_five_minutes_per_million, cache_write_one_hour_per_million, cache_read_per_million}` (all required, floats `>= 0`, USD per million tokens) with `cost_of(usage: TokenUsage, *, cache_time_to_live: CacheTimeToLive) -> float`, **the one cost formula**: input, output, cache-write and cache-read tokens, each times its price, with cache writes at the write price of `cache_time_to_live`. `PriceTable(prices: Sequence[ModelPrice])`: the ids must be unique (`ConfigurationError` naming the duplicate). `price_for(model: ModelIdentifier) -> ModelPrice \| None`; `cost_of(model, usage, *, cache_time_to_live) -> float \| None` (`None` when the model is unpriced); `cost_of_usage_by_model(usage_by_model: Mapping[ModelIdentifier, TokenUsage], *, cache_time_to_live) -> float \| None` (`None` when any used model is unpriced). The time to live is required in every cost helper (it is model configuration, defined once in `models`; nothing here defaults it). `TokenUsage` does not split cache writes by time to live, so all cache-write tokens in one `usage` are priced at the one time to live given; a caller whose usage mixes both prices each part separately. |
 | `model_provider.py` | `class ModelProvider(Protocol)`, described below the table. |
 | `client_construction_options.py` | `class ClientConstructionOptions(TypedDict){max_retries: int, timeout: anthropic.Timeout, base_url: NotRequired[str]}`, a plain `dict` at run time, typed so that `AsyncAnthropic(**options)` and both Bedrock clients type-check (mypy rejects `**dict[str, object]` there). `client_construction_options(timeouts: TimeoutSettings, *, base_url: str \| None) -> ClientConstructionOptions`. The result always contains `max_retries=0` (`CLIENT_MAX_RETRIES`) and `timeout=anthropic.Timeout(request_timeout_seconds, connect=connect_timeout_seconds)`, plus `base_url` when it is not `None`. Both built-in providers construct their SDK clients only through it. |
 | `client_lifecycle.py` | Internal (not re-exported). `ClientLifecycle[ClientT]` (`*, provider_name`), shared by both built-in providers, with the states unopened, opening, open and closed. `async open(*, construct, check_credentials)` marks the lifecycle *opening* synchronously, before its first await, then calls `construct()` and awaits `check_credentials(client)`; on success it records the client and the running event loop; on any failure it closes the client it built (if any), returns to *unopened* and re-raises. `current_client()` holds the lifecycle guards of `messages()` (below); `async close()` is terminal. Every lifecycle error is a `ConfigurationError` carrying `provider_name`. |
@@ -71,7 +71,8 @@ provider:
     - model_identifier: claude-opus-5-5
       input_per_million: <USD>
       output_per_million: <USD>
-      cache_write_per_million: <USD>
+      cache_write_five_minutes_per_million: <USD>
+      cache_write_one_hour_per_million: <USD>
       cache_read_per_million: <USD>
 ```
 
@@ -230,7 +231,8 @@ The contract every implementation keeps:
   the `provider:` document shape; both packaged presets load, validate and price nothing;
 - `select_provider_settings`: preset, config file, neither and both;
   `provider_preset_text` returns the packaged file unchanged;
-- `PriceTable`: the cost formula, unique ids, `price_for`, `None` for an unpriced model
+- `PriceTable`: the cost formula (cache writes at the 5-minute and at the 1-hour price),
+  unique ids, `price_for`, `None` for an unpriced model
   in `cost_of` and `cost_of_usage_by_model`;
 - `client_construction_options`: `max_retries=0` and the timeout always present;
   `base_url` omitted when `None`;

@@ -41,7 +41,8 @@ PRICE: dict[str, object] = {
     "model_identifier": "claude-opus-5-5",
     "input_per_million": 1,
     "output_per_million": 2,
-    "cache_write_per_million": 3,
+    "cache_write_five_minutes_per_million": 3,
+    "cache_write_one_hour_per_million": 4,
     "cache_read_per_million": 4,
 }
 

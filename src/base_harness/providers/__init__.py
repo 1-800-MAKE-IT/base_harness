@@ -11,7 +11,7 @@ client exists only inside that block, built with ``max_retries=0``.
 This package re-exports, from its modules:
 - ``provider_settings.py``: ``TimeoutSettings``, ``AnthropicProviderSettings``,
   ``BedrockProviderSettings``, ``ProviderSettings`` and ``ProviderSettingsDocument``;
-- ``model_pricing.py``: ``ModelPrice`` and ``PriceTable``;
+- ``model_pricing.py``: ``CacheTimeToLive``, ``ModelPrice`` and ``PriceTable``;
 - ``model_provider.py``: ``ModelProvider``;
 - ``client_construction_options.py``: ``client_construction_options`` and
   ``ClientConstructionOptions``;
@@ -35,7 +35,7 @@ from base_harness.providers.client_construction_options import (
     ClientConstructionOptions,
     client_construction_options,
 )
-from base_harness.providers.model_pricing import ModelPrice, PriceTable
+from base_harness.providers.model_pricing import CacheTimeToLive, ModelPrice, PriceTable
 from base_harness.providers.model_provider import ModelProvider
 from base_harness.providers.provider_factory import build_model_provider
 from base_harness.providers.provider_presets import (
@@ -57,6 +57,7 @@ __all__ = [
     "AnthropicProviderSettings",
     "BedrockProvider",
     "BedrockProviderSettings",
+    "CacheTimeToLive",
     "ClientConstructionOptions",
     "ModelPrice",
     "ModelProvider",
