@@ -1,83 +1,101 @@
-"""Prompt fingerprints: one sha256 over a template and everything it includes, transitively.
+"""Template snapshots and fingerprints: a root template plus everything it includes, read once.
 
 Contract
 --------
 Public names:
-- ``TemplateSourceReader``: ``Callable[[str], str | None]``. Given a ``/``-separated
-  template name relative to one prompts directory, it returns the template's normalised
-  source (frontmatter kept), or ``None`` when the template does not exist. It abstracts
-  the working tree (``template_loader.read_directory_template``) versus the git index.
-- ``compute_fingerprint(root_template_name, read_source) -> str``: the sha256 hex digest
-  of the root template plus every template it includes, extends or imports, transitively.
-  - Names are canonicalised with ``jinja2.loaders.split_template_path`` (``./a`` is
-    ``a``) before ``read_source`` sees them, so a reader only gets clean relative names.
-  - References are found in each template's body (frontmatter stripped) with
-    ``jinja2.Environment().parse`` and ``jinja2.meta.find_referenced_templates``.
-  - Inputs are ordered by template name and each is framed as its UTF-8 name, a NUL
-    byte, its UTF-8 source and a NUL byte, so the result depends only on the names and
-    normalised sources, never on traversal order.
-  - The full normalised source is hashed, frontmatter included: changing a description
-    or the declared inputs changes the fingerprint.
+- ``TemplateSourceReader``: ``Callable[[str], str | None]``. Given a canonical template
+  name relative to one prompts directory, it returns the template's normalised source
+  (frontmatter kept), or ``None`` when the template does not exist. It abstracts the
+  working tree (``template_sources.read_directory_template``) versus the git index.
+- ``collect_template_sources(root_template_name, read_source) -> ImmutableMapping[str,
+  str]``: the **snapshot** of a template tree: canonical name to normalised source for
+  the root and every template it includes, extends or imports, transitively. Each
+  template is read exactly once. References are found in each body (frontmatter
+  stripped) with ``jinja2.Environment().parse`` and
+  ``jinja2.meta.find_referenced_templates``; names are canonicalised with
+  ``template_sources.canonical_template_name`` before the reader sees them.
+- ``fingerprint_template_sources(sources) -> str``: the sha256 hex digest of a snapshot.
+  Templates are ordered by name, and each is framed as its UTF-8 name, a NUL byte, its
+  UTF-8 source and a NUL byte, so the digest depends only on names and normalised
+  sources. Frontmatter is included: a changed description or input list changes it.
+- ``compute_fingerprint(root_template_name, read_source) -> str``: the two steps above.
+
+``PromptLibrary`` renders from the same snapshot it fingerprints, so a rendered text and
+its version label always describe the same bytes.
 
 Errors:
-- ``PromptNotFoundError``: the root or an included template does not exist (or its name
-  escapes the directory); details ``template`` and, for an include, ``included_by``.
+- ``PromptNotFoundError``: the root or an included template does not exist; details
+  ``template`` and, for an include, ``included_by``.
 - ``PromptFormatError``: an include cycle (``"include cycle: a -> b -> a"``), a dynamic
-  include whose name is not a literal string, a Jinja syntax error, or invalid
+  include (a name that is not a literal string), an include name that is absolute, holds
+  a drive or ``:``, or escapes the directory, a Jinja syntax error, or invalid
   frontmatter in any template of the tree.
 
 This module does NOT read files or git itself; the reader does.
 """
 
 import hashlib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 import jinja2
 import jinja2.meta
-from jinja2.loaders import split_template_path
 
 from base_harness.errors import PromptFormatError, PromptNotFoundError
+from base_harness.prompts.template_sources import canonical_template_name
 from base_harness.prompts.template_text import split_frontmatter
+from base_harness.types import ImmutableMapping
 
 type TemplateSourceReader = Callable[[str], str | None]
 
 
-# ---- Public entry point ----
+# ---- Public entry points ----
 
 
-def compute_fingerprint(root_template_name: str, read_source: TemplateSourceReader) -> str:
-    """Return the sha256 hex digest of the root template and all its includes.
+def collect_template_sources(
+    root_template_name: str, read_source: TemplateSourceReader
+) -> ImmutableMapping[str, str]:
+    """Return the snapshot of the root template's tree: canonical name to source.
 
     Raises:
         PromptNotFoundError: The root or an included template does not exist.
-        PromptFormatError: An include cycle, a dynamic include, a syntax error or
+        PromptFormatError: A cycle, a dynamic or invalid include name, a syntax error or
             invalid frontmatter.
     """
     collected_sources: dict[str, str] = {}
     root_name = _canonical_name(root_template_name, included_by=None)
 
-    _collect_sources(root_name, read_source, (), collected_sources, jinja2.Environment())
+    _collect(root_name, read_source, (), collected_sources, jinja2.Environment())
 
+    return ImmutableMapping(collected_sources)
+
+
+def fingerprint_template_sources(sources: Mapping[str, str]) -> str:
+    """Return the sha256 hex digest of a snapshot, framed by sorted name."""
     digest = hashlib.sha256()
 
-    for template_name in sorted(collected_sources):
+    for template_name in sorted(sources):
         digest.update(template_name.encode("utf-8") + b"\0")
-        digest.update(collected_sources[template_name].encode("utf-8") + b"\0")
+        digest.update(sources[template_name].encode("utf-8") + b"\0")
 
     return digest.hexdigest()
+
+
+def compute_fingerprint(root_template_name: str, read_source: TemplateSourceReader) -> str:
+    """Return the fingerprint of the root template's tree (collect, then digest)."""
+    return fingerprint_template_sources(collect_template_sources(root_template_name, read_source))
 
 
 # ---- Traversal ----
 
 
-def _collect_sources(
+def _collect(
     template_name: str,
     read_source: TemplateSourceReader,
     include_path: tuple[str, ...],
     collected_sources: dict[str, str],
     parsing_environment: jinja2.Environment,
 ) -> None:
-    """Depth-first: read ``template_name`` and, recursively, every template it references."""
+    """Depth-first: read ``template_name`` once and, recursively, what it references."""
     if template_name in include_path:
         cycle = (*include_path[include_path.index(template_name) :], template_name)
         raise PromptFormatError(
@@ -90,18 +108,15 @@ def _collect_sources(
         return
 
     source = read_source(template_name)
-    included_by = include_path[-1] if include_path else None
 
     if source is None:
-        raise _not_found(template_name, included_by)
+        raise _not_found(template_name, include_path[-1] if include_path else None)
 
     collected_sources[template_name] = source
     nested_path = (*include_path, template_name)
 
     for referenced_name in _referenced_names(template_name, source, parsing_environment):
-        _collect_sources(
-            referenced_name, read_source, nested_path, collected_sources, parsing_environment
-        )
+        _collect(referenced_name, read_source, nested_path, collected_sources, parsing_environment)
 
 
 def _referenced_names(
@@ -143,16 +158,17 @@ def _referenced_names(
 
 
 def _canonical_name(template_name: str, *, included_by: str | None) -> str:
-    """Return ``template_name`` as clean ``/``-joined segments; reject escaping names."""
-    try:
-        pieces = split_template_path(template_name)
-    except jinja2.TemplateNotFound:
-        pieces = []
+    """Return the canonical name; reject names that cannot name a file inside."""
+    canonical_name = canonical_template_name(template_name)
 
-    if not pieces:
-        raise _not_found(template_name, included_by)
+    if canonical_name is None:
+        raise PromptFormatError(
+            f"Template name {template_name!r} is not a relative path inside the prompts directory.",
+            hint="Name templates by '/'-separated relative paths, without '..', drives or ':'.",
+            details={"template": template_name, "included_by": included_by or "(root)"},
+        )
 
-    return "/".join(pieces)
+    return canonical_name
 
 
 def _not_found(template_name: str, included_by: str | None) -> PromptNotFoundError:

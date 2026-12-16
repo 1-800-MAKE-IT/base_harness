@@ -1,2 +1,2 @@
 #!/bin/sh
-exec uv run --no-sync base-harness-prompts pre-commit
+exec uv run --no-sync base-harness-prompts check --staged

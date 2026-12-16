@@ -25,8 +25,9 @@ Errors: ``PromptManifestError`` (details ``source``) for unreadable or unwritabl
 text that is not UTF-8, invalid JSON, a repeated key, or data that fails validation (the
 ``ConfigurationError`` is chained as the cause).
 
-The manifest is written by the versioning tools only (``versioning_operations``); this
-module does NOT plan versions or touch git.
+The manifest is written only by ``base-harness-prompts record``
+(``versioning_operations.record_working_tree``); this module does NOT plan versions or
+touch git.
 """
 
 import json

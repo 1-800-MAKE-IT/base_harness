@@ -67,6 +67,6 @@ class PromptManifestError(PromptError):
 
     error_code = ErrorCode.PROMPT_MANIFEST_INVALID
     default_hint = (
-        "Fix the manifest JSON, or let the pre-commit hook "
-        "(`base-harness-prompts pre-commit`) rewrite it."
+        "Fix the manifest JSON, or regenerate it with "
+        "`base-harness-prompts record`."
     )

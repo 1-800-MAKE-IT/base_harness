@@ -3,26 +3,29 @@
 Contract
 --------
 Public names:
-- ``PromptLibrary(search_directories)``: the directories are searched in order and the
-  first one holding ``<name>.md.j2`` wins, so applications put their own directory
-  before ``default_prompt_directory()``. An empty sequence, or a path that is not a
-  directory, raises ``PromptNotFoundError`` at once.
-  - Each directory is a ``prompt_directory.PromptDirectory`` with its own Jinja
-    environment (``StrictUndefined``, no autoescape, ``keep_trailing_newline``,
-    ``trim_blocks``, ``lstrip_blocks``), so includes resolve inside the root template's
-    own directory, and its manifest is read lazily, once.
+- ``PromptLibrary(search_directories)``: fails fast with ``PromptNotFoundError`` for an
+  empty sequence or a path that is not a directory. The first directory holding
+  ``<name>.md.j2`` wins, so applications put their own directory before
+  ``default_prompt_directory()``. Each directory is a ``PromptDirectory``: includes
+  resolve inside the root template's own directory only, and each manifest is read
+  lazily, once per library.
   - ``metadata(name) -> PromptMetadata``: ``PromptNotFoundError`` (listing the available
     names and the searched directories) when no directory holds the prompt.
   - ``list_prompts() -> tuple[PromptMetadata, ...]``: every root prompt, sorted by name,
     first directory winning.
   - ``render(name, variables, *, optional_variables=frozenset()) -> RenderedPrompt``:
-    ``PromptRenderError`` when a declared input is missing or a supplied variable is
-    neither declared nor in ``optional_variables``; Jinja errors (an undefined variable
-    under ``StrictUndefined``, for example) become ``PromptRenderError``. The
-    fingerprint is computed from the root's directory before rendering, so include
-    cycles, dynamic includes and syntax errors fail with ``PromptFormatError`` and
-    missing includes with ``PromptNotFoundError``; the version comes from that
-    directory's manifest.
+    1. takes **one snapshot** of the template tree from the root's directory
+       (``collect_template_sources``): cycles, dynamic or invalid include names, syntax
+       errors and bad frontmatter raise ``PromptFormatError``, missing includes
+       ``PromptNotFoundError``;
+    2. reads the root's frontmatter from that snapshot and checks the variables:
+       ``PromptRenderError`` when a declared input is missing or a supplied variable is
+       neither declared nor in ``optional_variables``;
+    3. renders that snapshot (``render_template_sources``; Jinja errors, such as an
+       undefined variable under ``StrictUndefined``, become ``PromptRenderError``) and
+       fingerprints that same snapshot, so the text and the label always describe the
+       same bytes, whatever happens to the files meanwhile;
+    4. attaches the entry of the directory's manifest (``RenderedPrompt.create``).
   Errors raised for a known directory name it (``root_prompts.in_prompt_directory``).
 - ``default_prompt_directory() -> Path``: ``base_harness/prompt_templates`` through
   ``importlib.resources.files``; ``PromptNotFoundError`` if the package is not on the
@@ -36,7 +39,10 @@ from importlib import resources
 from pathlib import Path
 
 from base_harness.errors import PromptNotFoundError, PromptRenderError
-from base_harness.prompts.fingerprinting import compute_fingerprint
+from base_harness.prompts.fingerprinting import (
+    collect_template_sources,
+    fingerprint_template_sources,
+)
 from base_harness.prompts.prompt_directory import PromptDirectory
 from base_harness.prompts.prompt_metadata import PromptMetadata, is_valid_prompt_name
 from base_harness.prompts.rendered_prompt import RenderedPrompt
@@ -45,6 +51,7 @@ from base_harness.prompts.root_prompts import (
     read_root_prompt_metadata,
     root_template_name,
 )
+from base_harness.prompts.template_loader import render_template_sources
 from base_harness.types import PromptName
 
 _DEFAULT_TEMPLATES_PACKAGE = "base_harness.prompt_templates"
@@ -89,16 +96,17 @@ class PromptLibrary:
         template_name = root_template_name(prompt_name)
 
         with in_prompt_directory(str(prompt_directory.directory)):
-            metadata = read_root_prompt_metadata(prompt_name, prompt_directory.read_source)
+            sources = collect_template_sources(template_name, prompt_directory.read_source)
+
+            metadata = read_root_prompt_metadata(prompt_name, sources.get)
             _check_variables(metadata, variables, optional_variables)
 
-            fingerprint = compute_fingerprint(template_name, prompt_directory.read_source)
-            text = prompt_directory.render_template(template_name, variables)
+            text = render_template_sources(sources, template_name, variables)
 
         return RenderedPrompt.create(
             prompt_name,
             text,
-            fingerprint=fingerprint,
+            fingerprint=fingerprint_template_sources(sources),
             recorded_entry=prompt_directory.manifest.prompts.get(prompt_name),
         )
 

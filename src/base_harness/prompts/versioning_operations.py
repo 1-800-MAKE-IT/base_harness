@@ -1,42 +1,42 @@
-"""Versioning operations: record and check prompt manifests from the working tree or git index.
+"""Versioning operations: record a manifest explicitly, and check manifests read-only.
 
 Contract
 --------
-Public names:
-- ``discover_prompt_directories(paths) -> tuple[str, ...]``: re-exported from
-  ``root_prompts``: the sorted directories that directly contain at least one
-  ``*.md.j2`` and are named ``prompts`` or ``prompt_templates``.
-- ``record_working_tree(prompts_dir) -> ManifestPlan``: plans from the working-tree files
-  against the directory's current manifest (the one reference) and writes the canonical
-  manifest (only when its bytes change).
-- ``check_working_tree(prompts_dir) -> tuple[PromptName, ...]``: the stale names, sorted:
-  prompts whose recorded entry differs from the plan, is missing, or no longer has a
-  template. Empty means the manifest is current. Writes nothing.
-- ``record_index(root) -> tuple[ManifestPlan, ...]``: for every prompts directory
-  discovered in the index (sorted), plans from **index** content against two
-  references, ``HEAD:<dir>/prompt_versions.json`` and the staged manifest (each empty
-  when absent). If any directory fails, it raises before writing anything; then it
-  writes each canonical manifest to the working tree and stages them all.
-- ``commit_message_trailers(root) -> tuple[str, ...]``: compares each staged manifest of
-  a discovered directory with ``HEAD`` and returns, sorted,
-  ``Prompt-Version: <dir>/<name> v<N> (<fingerprint[:12]>)`` for every entry that is new
-  or whose version changed.
+The only version reference is the manifest committed at ``HEAD`` (``plan_manifest``), so
+recording is idempotent until the next commit, and nothing here touches the git index.
 
-Every root prompt is validated before it is fingerprinted
-(``root_prompts.validated_root_fingerprints``). Errors name their directory
-(``root_prompts.in_prompt_directory``): ``PromptNotFoundError``, ``PromptFormatError``
-and ``PromptManifestError`` (also for git and write failures).
+Public names:
+- ``discover_prompt_directories`` (re-exported from ``root_prompts``).
+- ``record_working_tree(prompts_directory) -> ManifestPlan``: fingerprints the
+  working-tree root prompts (each validated first), plans against
+  ``HEAD:<prompts_directory>/prompt_versions.json`` (empty before the first commit or
+  when absent) and writes the canonical manifest to the working tree, only when its
+  bytes change. ``prompts_directory`` must lie inside a git working tree.
+- ``check_working_tree(prompts_directory) -> tuple[PromptName, ...]``: the stale names
+  (``stale_names``) of the working-tree manifest against that plan. Writes nothing.
+- ``StalePrompts``: frozen dataclass ``{prompts_directory: str, names: tuple[PromptName,
+  ...]}``.
+- ``check_index(root) -> tuple[StalePrompts, ...]``: for every prompts directory
+  discovered in the index (sorted), plans from **staged** content against ``HEAD`` and
+  compares the plan with the **staged** manifest; returns only the stale directories.
+  Read-only: this is what the pre-commit hook runs.
+
+Errors name their directory (``root_prompts.in_prompt_directory``):
+``PromptNotFoundError``, ``PromptFormatError``, and ``PromptManifestError`` for git
+failures, invalid manifests and write failures.
 
 This module does NOT parse command lines or print (``versioning_cli`` does).
 """
 
+from dataclasses import dataclass
 from pathlib import Path
 
+from base_harness.errors import PromptManifestError
 from base_harness.prompts.git_repository import (
+    find_repository_root,
     list_index_paths,
+    read_head_file,
     read_index_file,
-    read_revision_file,
-    stage_paths,
 )
 from base_harness.prompts.prompt_directory import PromptDirectory
 from base_harness.prompts.root_prompts import (
@@ -52,83 +52,99 @@ from base_harness.prompts.version_manifest import (
     parse_manifest_bytes,
     write_manifest,
 )
-from base_harness.prompts.version_planning import ManifestPlan, plan_manifest
+from base_harness.prompts.version_planning import ManifestPlan, plan_manifest, stale_names
 from base_harness.types import PromptName
 
 __all__ = [
+    "StalePrompts",
+    "check_index",
     "check_working_tree",
-    "commit_message_trailers",
     "discover_prompt_directories",
-    "record_index",
     "record_working_tree",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class StalePrompts:
+    """The stale prompt names of one prompts directory (repository-relative)."""
+
+    prompts_directory: str
+    names: tuple[PromptName, ...]
 
 
 # ---- Working tree ----
 
 
-def _plan_working_tree(prompts_dir: Path) -> tuple[ManifestPlan, PromptVersionManifest]:
-    """Plan a working-tree directory against its current manifest; return both."""
-    prompt_directory = PromptDirectory(prompts_dir)
-
-    with in_prompt_directory(str(prompts_dir)):
-        fingerprints = validated_root_fingerprints(
-            prompt_directory.root_names(), prompt_directory.read_source
-        )
-
-    current_manifest = prompt_directory.manifest
-
-    return (plan_manifest(fingerprints, (current_manifest,)), current_manifest)
-
-
-def record_working_tree(prompts_dir: Path) -> ManifestPlan:
-    """Plan from the working tree and write the canonical manifest."""
-    plan, _current_manifest = _plan_working_tree(prompts_dir)
-    write_manifest(prompts_dir / MANIFEST_FILE_NAME, plan.manifest)
+def record_working_tree(prompts_directory: Path) -> ManifestPlan:
+    """Plan from the working tree against HEAD and write the canonical manifest."""
+    plan, _recorded_manifest = _plan_working_tree(prompts_directory)
+    write_manifest(prompts_directory / MANIFEST_FILE_NAME, plan.manifest)
 
     return plan
 
 
-def check_working_tree(prompts_dir: Path) -> tuple[PromptName, ...]:
-    """Return the prompts whose recorded entry is stale, sorted; empty when current."""
-    plan, current_manifest = _plan_working_tree(prompts_dir)
-    planned_entries = plan.manifest.prompts
-    recorded_entries = current_manifest.prompts
+def check_working_tree(prompts_directory: Path) -> tuple[PromptName, ...]:
+    """Return the stale names of the working-tree manifest, sorted; empty when current."""
+    plan, recorded_manifest = _plan_working_tree(prompts_directory)
 
-    names = set(planned_entries) | set(recorded_entries)
+    return stale_names(plan.manifest, recorded_manifest)
 
-    return tuple(
-        sorted(name for name in names if planned_entries.get(name) != recorded_entries.get(name))
-    )
+
+def _plan_working_tree(prompts_directory: Path) -> tuple[ManifestPlan, PromptVersionManifest]:
+    """Plan a working-tree directory against HEAD; return the plan and the recorded manifest."""
+    prompt_directory = PromptDirectory(prompts_directory)
+
+    with in_prompt_directory(str(prompts_directory)):
+        fingerprints = validated_root_fingerprints(
+            prompt_directory.root_names(), prompt_directory.read_source
+        )
+        root = find_repository_root(prompts_directory)
+        committed_manifest = _committed_manifest(
+            root, _repository_relative(root, prompts_directory)
+        )
+
+    return (plan_manifest(fingerprints, committed_manifest), prompt_directory.manifest)
+
+
+def _repository_relative(root: Path, prompts_directory: Path) -> str:
+    """Return the ``/``-separated path of ``prompts_directory`` relative to ``root``."""
+    try:
+        relative = prompts_directory.resolve().relative_to(root.resolve())
+    except ValueError as error:
+        raise PromptManifestError(
+            f"Prompts directory {prompts_directory} is not inside the repository {root}.",
+            details={"prompts_directory": str(prompts_directory)},
+        ) from error
+
+    return relative.as_posix()
 
 
 # ---- Git index ----
 
 
-def record_index(root: Path) -> tuple[ManifestPlan, ...]:
-    """Plan every prompts directory from index content, then write and stage the manifests."""
+def check_index(root: Path) -> tuple[StalePrompts, ...]:
+    """Return the prompts directories whose staged manifest is stale against staged content."""
     index_paths = list_index_paths(root)
+    stale_directories: list[StalePrompts] = []
 
-    # Plan every directory first: any failure raises before a single file is written.
-    planned = [
-        (f"{directory}/{MANIFEST_FILE_NAME}", _plan_index_directory(root, directory, index_paths))
-        for directory in discover_prompt_directories(index_paths)
-    ]
+    for directory in discover_prompt_directories(index_paths):
+        names = _stale_in_index(root, directory, index_paths)
 
-    for manifest_path, plan in planned:
-        write_manifest(root / manifest_path, plan.manifest)
+        if names:
+            stale_directories.append(StalePrompts(prompts_directory=directory, names=names))
 
-    stage_paths(root, [manifest_path for manifest_path, _plan in planned])
-
-    return tuple(plan for _manifest_path, plan in planned)
+    return tuple(stale_directories)
 
 
-def _plan_index_directory(root: Path, directory: str, index_paths: tuple[str, ...]) -> ManifestPlan:
-    """Plan one directory from index content against HEAD's and the staged manifest."""
+def _stale_in_index(
+    root: Path, directory: str, index_paths: tuple[str, ...]
+) -> tuple[PromptName, ...]:
+    """Plan one directory from staged content against HEAD; compare with the staged manifest."""
     prefix = f"{directory}/"
     indexed = frozenset(index_paths)
+    manifest_path = prefix + MANIFEST_FILE_NAME
 
-    def read_index_source(template_name: str) -> str | None:
+    def read_staged_source(template_name: str) -> str | None:
         path = prefix + template_name
 
         if path not in indexed:
@@ -140,50 +156,23 @@ def _plan_index_directory(root: Path, directory: str, index_paths: tuple[str, ..
 
     with in_prompt_directory(f"{directory} (git index)"):
         fingerprints = validated_root_fingerprints(
-            list_root_prompt_names(relative_paths), read_index_source
+            list_root_prompt_names(relative_paths), read_staged_source
         )
+        committed_manifest = _committed_manifest(root, directory)
+        staged_bytes = read_index_file(root, manifest_path) if manifest_path in indexed else None
+        staged_manifest = _manifest_from_bytes(staged_bytes, f":{manifest_path} (git index)")
 
-    head_manifest, staged_manifest = _head_and_staged_manifests(root, directory, indexed)
-
-    return plan_manifest(fingerprints, (head_manifest, staged_manifest))
-
-
-def commit_message_trailers(root: Path) -> tuple[str, ...]:
-    """Return a sorted ``Prompt-Version`` trailer for each new or changed staged entry."""
-    index_paths = list_index_paths(root)
-    indexed = frozenset(index_paths)
-    trailers: list[str] = []
-
-    for directory in discover_prompt_directories(index_paths):
-        head_manifest, staged_manifest = _head_and_staged_manifests(root, directory, indexed)
-
-        for name, entry in staged_manifest.prompts.items():
-            head_entry = head_manifest.prompts.get(name)
-
-            if head_entry is None or head_entry.version != entry.version:
-                trailers.append(
-                    f"Prompt-Version: {directory}/{name} v{entry.version} "
-                    f"({entry.fingerprint[:12]})"
-                )
-
-    return tuple(sorted(trailers))
+    return stale_names(plan_manifest(fingerprints, committed_manifest).manifest, staged_manifest)
 
 
 # ---- Manifests in git ----
 
 
-def _head_and_staged_manifests(
-    root: Path, directory: str, indexed: frozenset[str]
-) -> tuple[PromptVersionManifest, PromptVersionManifest]:
-    """Return the manifest of ``directory`` at ``HEAD`` and in the index (empty when absent)."""
-    manifest_path = f"{directory}/{MANIFEST_FILE_NAME}"
-    head_bytes = read_revision_file(root, "HEAD", manifest_path)
-    staged_bytes = read_index_file(root, manifest_path) if manifest_path in indexed else None
+def _committed_manifest(root: Path, directory: str) -> PromptVersionManifest:
+    """Return the manifest of a repository-relative directory at HEAD (empty when absent)."""
+    manifest_path = MANIFEST_FILE_NAME if directory == "." else f"{directory}/{MANIFEST_FILE_NAME}"
 
-    return (
-        _manifest_from_bytes(head_bytes, f"HEAD:{manifest_path}"),
-        _manifest_from_bytes(staged_bytes, f":{manifest_path} (git index)"),
-    )
+    return _manifest_from_bytes(read_head_file(root, manifest_path), f"HEAD:{manifest_path}")
 
 
 def _manifest_from_bytes(raw: bytes | None, source_description: str) -> PromptVersionManifest:
