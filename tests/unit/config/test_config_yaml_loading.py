@@ -2,18 +2,21 @@
 
 Contract under test
 -------------------
-- Unambiguous plain scalars resolve as in PyYAML's ``SafeLoader``; quoted and ``!!str``
-  scalars stay strings. A leading byte order mark and CRLF work.
+- Unambiguous plain scalars resolve as in PyYAML's ``SafeLoader`` (``1.0e+3``, ``0x1F``
+  included); quoted scalars stay strings; a leading byte order mark and CRLF work.
 - A plain scalar that YAML 1.1 and 1.2 read differently raises with its line, column and
-  a hint to quote it: one case per family (boolean word, leading zero, binary, underscores,
-  sexagesimal).
+  a hint to quote it: at least one case per table row (boolean words including ``y`` and
+  ``n``, leading zero, binary, ``0o`` octal, underscores, exponents without a dot or
+  sign, sexagesimal including ``1:5``).
 - Each loader rule rejects with ``ConfigurationParseError``, the 1-based line and
   column and a hint: a repeated key (also in ``details["key"]``), an anchor, an alias,
-  a date (the hint says to quote it), a merge key, an explicit ``!!set``, a Python tag
-  and a local tag. Invalid YAML syntax reports its position the same way.
-- A root that is not a mapping (empty, a list, a scalar) raises.
-- JSON-incompatible data raises with the field path: a non-string key at the root or
-  nested, and an infinite number.
+  a date (the hint says to quote it), a merge key, and explicit tags whether the value
+  is quoted or not (``!!int "017"``, ``!!str``, a Python tag, a local tag). Invalid YAML
+  syntax reports its position the same way.
+- A document nested too deeply for the parser, or holding a plain integer too long to
+  build, raises ``ConfigurationParseError`` (never ``RecursionError``/``ValueError``).
+- A root that is not a mapping (empty, a list, a scalar) raises; so does JSON-incompatible
+  data, with the field path (a non-string key at the root or nested, an infinite number).
 """
 
 import pytest
@@ -40,7 +43,7 @@ def parse_error(text: str) -> ConfigurationParseError:
 def test_unambiguous_scalars_resolve_and_quoted_scalars_stay_strings() -> None:
     text = (
         "\ufeffflag: true\r\ncount: 15\r\nratio: 0.5\r\nnothing: null\r\n"
-        "quoted: 'off'\r\nzero_padded: \"017\"\r\ntagged: !!str yes\r\n"
+        "big: 1.0e+3\r\nhexadecimal: 0x1F\r\nquoted: 'off'\r\nzero_padded: \"017\"\r\n"
     )
 
     assert parse(text) == {
@@ -48,9 +51,10 @@ def test_unambiguous_scalars_resolve_and_quoted_scalars_stay_strings() -> None:
         "count": 15,
         "ratio": 0.5,
         "nothing": None,
+        "big": 1000.0,
+        "hexadecimal": 31,
         "quoted": "off",
         "zero_padded": "017",
-        "tagged": "yes",
     }
 
 
@@ -58,10 +62,16 @@ def test_unambiguous_scalars_resolve_and_quoted_scalars_stay_strings() -> None:
     ("value", "description"),
     [
         ("off", "a YAML 1.1 boolean word"),
+        ("y", "a YAML 1.1 boolean word"),
+        ("N", "a YAML 1.1 boolean word"),
         ("017", "a number with a leading zero"),
         ("0b101", "a binary or signed hexadecimal number"),
+        ("0o17", "a 0o octal number"),
         ("1_000.5", "a number with underscores"),
+        ("1e3", "an exponent number without a dot or an exponent sign"),
+        ("1.0e3", "an exponent number without a dot or an exponent sign"),
         ("10:30", "a sexagesimal number"),
+        ("1:5", "a sexagesimal number"),
     ],
 )
 def test_plain_scalars_read_differently_by_yaml_versions_are_rejected(
@@ -88,14 +98,10 @@ def test_plain_scalars_read_differently_by_yaml_versions_are_rejected(
         ("copy: *base\n", "anchors and aliases are not supported", 1, 7),
         ("day: 2024-01-01\n", "unsupported YAML type 'timestamp'", 1, 6),
         ("<<: {a: 1}\n", "unsupported YAML type 'merge'", 1, 1),
-        ("items: !!set {a}\n", "unsupported YAML type 'set'", 1, 8),
-        (
-            "run: !!python/object:os.system {}\n",
-            "unsupported YAML type 'python/object:os.system'",
-            1,
-            6,
-        ),
-        ("value: !local 1\n", "unsupported YAML type '!local'", 1, 8),
+        ('count: !!int "017"\n', "explicit tags are not supported", 1, 8),
+        ("name: !!str yes\n", "explicit tags are not supported", 1, 7),
+        ("run: !!python/object:os.system {}\n", "explicit tags are not supported", 1, 6),
+        ("value: !local 1\n", "explicit tags are not supported", 1, 8),
         ("name: [unclosed\n", "expected ',' or ']', but got '<stream end>'", 2, 1),
     ],
 )
@@ -121,6 +127,27 @@ def test_date_hint_says_to_quote() -> None:
 
     assert hint is not None
     assert "Quote dates and times" in hint
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        (
+            "value: " + "[" * 3000 + "]" * 3000 + "\n",
+            "Configuration in settings.yaml is nested too deeply to read.",
+        ),
+        (
+            "value: " + "1" * 5000 + "\n",
+            "settings.yaml holds a value that cannot be built, such as a plain integer "
+            "with thousands of digits.",
+        ),
+    ],
+)
+def test_documents_too_deep_or_too_large_to_build_are_rejected(text: str, message: str) -> None:
+    error = parse_error(text)
+
+    assert error.message == message
+    assert error.hint is not None
 
 
 # ---- Root kind ----

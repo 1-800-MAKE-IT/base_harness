@@ -84,14 +84,17 @@ hint. Nothing is interpolated, converted, merged or guessed.
    `float`, `str`, lists (or tuples) and mappings with `str` keys. Anything else raises
    `ConfigurationParseError` naming the path, with a hint to quote the value: a
    non-string key (`1:`, `null:`, `true:`), `.inf`/`.nan`, and, in data that is already
-   parsed, a `date`, a `set` or `bytes` (the loader itself rejects unquoted dates).
+   parsed, a `date`, a `set` or `bytes` (the loader itself rejects unquoted dates). Data
+   nested too deeply to walk raises `ConfigurationParseError` too (never
+   `RecursionError`).
 5. **Validate in strict JSON mode.** The checked data is serialised with `json.dumps`
    and validated with the model's `model_validate_json`. The models are strict, so only
    lossless JSON forms are accepted: array → tuple, string → enum member, string →
    `Path`, int → float, object → `FrozenMapping`. A string `"3"` for an int, `"true"`
    for a bool, `3.0` for an int, a string for a sequence and a number for a string are
    all rejected (verified in pydantic 2.14).
-6. **Return** the frozen model.
+6. **Return** the frozen model. A missing key takes the field's default as declared;
+   defaults are never re-validated per input (see the defaults rule below).
 
 That is the whole pipeline. Steps 4–6 are `validate_settings(data, settings_type, *,
 source_description)`, the only other entry point: the same rule applied to data that is
@@ -111,15 +114,17 @@ read differently, so a document means the same in every YAML tool:
 | a leading zero | `017`, `-012` | octal: `017` is 15 |
 | underscores | `1_000`, `1_000.5` | `1000`, `1000.5` |
 | binary or signed hexadecimal | `0b101`, `+0x1F` | `5`, `31` |
-| sexagesimal | `10:30`, `1:20:00` | `630`, `4800` |
+| `0o` octal | `0o17` | a string (1.2: `15`) |
+| an exponent without a dot or without an exponent sign | `1e3`, `1E5`, `1.0e3` | a string (1.2: a float) |
+| sexagesimal | `10:30`, `1:5`, `1:20:00` | `630`, `65`, `4800` |
 
 Each raises `ConfigurationParseError` with the line, the column and the hint "Quote it if
-it is a string; otherwise write plain decimal, true or false." Quoted and `!!str`
+it is a string; otherwise write plain decimal, true or false." Everything else reads the
+same in both versions (`true`, `null`, `15`, `0.5`, `1.0e+3`, `0x1F`, `.inf`). Quoted
 scalars are never checked. A plain date or time (`2026-12-15`) is rejected as an
-unsupported type (quote it). `1e3` and `0o17` stay strings in PyYAML, so strict
-validation rejects them for a number field (write `1000.0`, `15`). A string that looks
-like a number, a boolean or null **must be quoted** (`"1.0"`, `"null"`): strict
-validation rejects the unquoted form instead of converting it.
+unsupported type (quote it). A string that looks like a number, a boolean or null
+**must be quoted** (`"1.0"`, `"null"`): strict validation rejects the unquoted form
+instead of converting it. The table lives in `yaml_scalar_spellings.py`.
 
 **Strict loader** (`yaml_loading.py`): a `yaml.SafeLoader` subclass that keeps PyYAML's
 standard resolution and adds only rejections. Each raises `ConfigurationParseError`
@@ -129,8 +134,12 @@ standard resolution and adds only rejections. Each raises `ConfigurationParseErr
 - a plain scalar in the table above;
 - the merge key `<<` and a plain date or time (implicit types other than the standard
   ones);
-- an explicit tag other than `!!null`, `!!bool`, `!!int`, `!!float`, `!!str`, `!!seq`
-  and `!!map` (`!!set`, `!!binary`, `!!timestamp`, `!!omap`, `!!python/…`, local `!tags`);
+- **every explicit tag**, quoted or not (`!!str`, `!!int "017"`, `!!set`,
+  `!!python/…`, local `!tags`, `!`): configuration never needs tags, and a tag would
+  convert values with YAML 1.1 rules;
+- a document nested too deeply for the parser, or holding a value Python cannot build
+  (a plain integer with thousands of digits), instead of leaking a `RecursionError` or
+  `ValueError`;
 - invalid YAML.
 
 A leading BOM is skipped and CRLF line endings work.
@@ -138,9 +147,9 @@ A leading BOM is skipped and CRLF line endings work.
 ### Rules for every settings and data model (all packages)
 
 - `HarnessSettings` and `HarnessDataModel` use
-  `ConfigDict(strict=True, frozen=True, extra="forbid", validate_default=True)`. Code
-  that constructs settings in Python passes exact types: enum members, tuples, `Path`s,
-  model instances, and dicts for mappings.
+  `ConfigDict(strict=True, frozen=True, extra="forbid")`. Code that constructs settings
+  in Python passes exact types: enum members, tuples, `Path`s, model instances, and a
+  `dict` or an `ImmutableMapping` for a mapping.
 - **Defaults are defined once, explicitly, on the settings-model field**, as
   `Field(default=..., description=...)` (or `default_factory` for a mutable value), with
   the meaning stated in the field description and in the contract. In the contracts,
@@ -153,8 +162,18 @@ A leading BOM is skipped and CRLF line endings work.
     model ids, Bedrock `aws_region`, prompt template names, output models, tool names
     and file paths. Missing means fail; never guess.
   - An optional feature may default to `None`, and `None` has one documented meaning.
-  - Defaults are validated strictly too, so a default is written as its exact type
-    (`CacheTimeToLive.five_minutes`, not `"5m"`).
+  - **Each default is checked once, when its class is complete**
+    (`__pydantic_on_complete__` on both bases, so a model with forward references is
+    checked when it is rebuilt): it must be valid in strict Python mode against the
+    field's annotation and `Field` constraints, and validation must return it unchanged
+    (same type, equal value). Otherwise the class statement raises
+    `ConfigurationValidationError` naming the class and the field (source `the defaults
+    of <module>.<class>`), so a bad default fails at import. A default is therefore
+    written as the exact value the field stores (`CacheTimeToLive.five_minutes`, not
+    `"5m"`; `()`, not `[]`; `1.0`, not `1`). Defaults are **never re-validated per
+    input** (`validate_default` stays off): every validation mode uses the default as
+    written. Not covered: `@field_validator` functions and factories that take the
+    validated data.
   - Internal frozen dataclasses that are not configuration (requests, responses, events,
     policies) may keep code-level defaults where they are part of a function's API.
 - Validators raise only `ValueError` or `PydanticCustomError`, never a `HarnessError`
@@ -162,31 +181,36 @@ A leading BOM is skipped and CRLF line endings work.
 - **Validator messages state the rule, never the value.** A config value may be
   sensitive, and validator messages are used verbatim in `ConfigurationValidationError`.
 - Every `Mapping` field uses `FrozenMapping[K, V]`; no raw `dict` or `MappingProxyType`
-  fields (R-F11). An empty default is `Field(default={}, ...)`, validated into an
-  `ImmutableMapping`. Pydantic validates a default through the JSON-mode schema when
-  the pipeline validates JSON, so a default must be a value that schema accepts:
-  `ImmutableMapping()` and `Path(...)` defaults fail there (paths are required anyway).
+  fields (R-F11). An empty default is exactly `Field(default=ImmutableMapping(), ...)`.
+  A raw dict default (`{}`) is rejected at class creation with its own reason, because
+  defaults are stored as written and a dict would stay mutable.
 - Changed copies come from `updated_settings`; `model_copy(update=...)` is banned (it
   skips validation). An architecture test greps for it.
 
 | File | Contract |
 |---|---|
-| `settings_base.py` | `class HarnessSettings(BaseModel)`, the base of every settings model: `model_config = ConfigDict(strict=True, frozen=True, extra="forbid", validate_default=True)`, no fields. `class HarnessDataModel(BaseModel)`, the same config, for frozen boundary data (tool outputs, verdicts, reports). These two are the only inheritance allowed for settings. |
-| `frozen_mapping.py` | `FrozenMapping[K, V] = Annotated[Mapping[K, V], ...]` (a classic generic alias), the field type for every mapping field. It validates from a JSON object in JSON mode, and in Python from a `dict` or an `ImmutableMapping` (its own stored form, so a mapping read from one model can be passed to another); any other type, other `Mapping`s included, is rejected. Keys validate as `K` and values as `V`, nested `FrozenMapping`s included. It stores a `types.ImmutableMapping`, so the value survives `copy.deepcopy` and pickling and is hashable when its values are (a frozen model holding one stays hashable). `model_dump` and `model_dump_json` give a plain dict; the JSON schema is a plain object. The static type is `Mapping[K, V]`, so mypy rejects item assignment. Immutability is shallow. `ImmutableMapping` is re-exported here. |
+| `settings_base.py` | `class HarnessSettings(BaseModel)`, the base of every settings model: `model_config = ConfigDict(strict=True, frozen=True, extra="forbid")`, no fields. `class HarnessDataModel(BaseModel)`, the same config, for frozen boundary data (tool outputs, verdicts, reports). Both define `__pydantic_on_complete__` to run `default_checks.require_valid_defaults` (the defaults rule above). These two are the only inheritance allowed for settings. |
+| `frozen_mapping.py` | `FrozenMapping[K, V] = Annotated[Mapping[K, V], ...]` (a classic generic alias), the field type for every mapping field. It validates from a JSON object in JSON mode, and in Python from a `dict` or an `ImmutableMapping` (its own stored form, so defaults, `updated_settings` and a mapping read from another model work); any other type, other `Mapping`s included, is rejected. Keys validate as `K` and values as `V`, nested `FrozenMapping`s included. It stores a `types.ImmutableMapping`, so the value survives `copy.deepcopy` and pickling and is hashable when its values are (a frozen model holding one stays hashable). `model_dump` and `model_dump_json` give a plain dict; the JSON schema is a plain object. The static type is `Mapping[K, V]`, so mypy rejects item assignment. Immutability is shallow. `ImmutableMapping` is re-exported here. |
 | `configuration_files.py` | `read_configuration_file(path: Path) -> str`: the file's text, decoded as strict UTF-8. `read_packaged_configuration(package: str, resource_path: str) -> str`: the same for a resource read through `importlib.resources` (works from wheels; `/` separators). The `export-config` commands of the workspace CLIs write this text unchanged. `describe_packaged_resource(package, resource_path) -> str` (`"<package>:<resource_path>"`), the source description for packaged documents. Errors (details always name the source): `ConfigurationFileNotFoundError` (file, package or resource missing); `ConfigurationError` (a package name that is not absolute and dotted, or a file that exists but cannot be read); `ConfigurationParseError` (non-UTF-8 bytes). It neither parses nor imports `yaml`. |
 | `yaml_loading.py` | The only module that imports `yaml`. `parse_yaml_mapping(text: str, *, source_description: str) -> dict[str, object]` parses with the strict loader (rules above) and requires a mapping root: an empty document or another root kind raises `ConfigurationParseError`. |
 | `validation_reasons.py` | Internal (not re-exported). `value_free_reason(error_details) -> str`: the reason for one Pydantic error, **never containing an input value**. Error types whose message can echo input (a discriminator tag, a parser message, an exception text) get a fixed reason built from schema context only (for example `The 'kind' tag does not match any of the expected tags: 'first', 'second'`); other built-in messages are schema-only and used as is; `value_error` and `assertion_error` use the validator's own message, which is why validators state the rule, never the value. |
-| `validation_paths.py` | Internal (not re-exported). `display_path(root_type, location, *, path_prefix="") -> str` renders a Pydantic `loc`, guided by the type annotations: `.name` for fields (by name or alias) and identifier-like keys, `[index]` for items and integer keys, `["key"]` (JSON-quoted) for other keys, ` (as <label>)` for a union member or discriminator tag, ` (key)` for a key-validation marker, `<root>` for an empty location. Where the walk cannot follow a type, parts are rendered by shape. |
-| `settings_loading.py` | Generic over a PEP 695 type parameter `[SettingsT: BaseModel]` (there is **no** importable `SettingsT`). `load_settings(path: Path, settings_type) -> SettingsT`: the pipeline above, steps 1–6. `validate_settings(data: Mapping[str, object], settings_type, *, source_description: str) -> SettingsT`: steps 4–6 (the JSON-compatibility check, then strict JSON-mode validation). A `ValidationError` becomes `ConfigurationValidationError`: message `Configuration in <source> is invalid:` then one `- <field path>: <reason>` line per failure (paths from `validation_paths.py`, reasons from `validation_reasons.py`); details `source` and `field_paths` (comma-separated). **No message contains an input value**, and the `ValidationError`, whose text includes the inputs, is not chained: the error is raised `from None`. Only `ConfigurationError` subclasses are raised. There are no other loaders. A packaged document is `validate_settings(parse_yaml_mapping(read_packaged_configuration(...)), ...)`, with `describe_packaged_resource` as the source description. |
-| `settings_updates.py` | `updated_settings[SettingsT: BaseModel](model: SettingsT, changes: Mapping[str, object]) -> SettingsT`: a new, fully re-validated `type(model)`. It replaces **top-level fields only**, with no deep merge. Each key of `changes` names a top-level field, and its value replaces that field wholesale: a nested model is replaced by the model instance given, never merged field by field. To change one nested field, build the nested model with `updated_settings` first and pass the result. Each change is serialised with `pydantic_core.to_jsonable_python` (a `Path` becomes its string, an enum member its value, a tuple a list, a model or an `ImmutableMapping` a dict); fields not named keep their current values, taken from `model.model_dump(mode="json")` restricted to the declared fields. The merged data then goes through `validate_settings` against `type(model)` (strict JSON mode), so typed values and their JSON forms are both accepted (`EffortLevel.HIGH` or `"high"`, a `Path` or its string, a tuple or a list), wrong types are rejected (`"3"` or `3.0` for an int), every field and model validator runs again, and an unknown field name raises `ConfigurationValidationError` before anything is validated. A value that cannot be serialised (an arbitrary object) raises `ConfigurationParseError`. Failures are reported exactly as `validate_settings` reports them (field paths, never values; source description `"update of <ModelName>"`). `model` is never changed. Models with field aliases must set `validate_by_name=True`. It is the only sanctioned way to derive a changed settings or data object: runtime overrides (`model_identifier`, `effort`), refusal-fallback pinning, and composition roots placing run-time values. |
+| `yaml_scalar_spellings.py` | Internal. `ambiguous_spelling(text) -> str \| None`: the description of the first row of the YAML 1.1/1.2 table above whose pattern matches the whole plain scalar, or `None`; `AMBIGUOUS_SPELLING_HINT`. No `yaml` import. |
+| `json_compatibility.py` | Internal. `require_json_compatible(data, *, source_description, root_type=Any)`: step 4 of the pipeline; the first offending path and type (never the value) in a `ConfigurationParseError`. `too_deeply_nested_error(source_description)`: the shared error for data too deep to parse or walk. |
+| `default_checks.py` | Internal. `require_valid_defaults(model_type)`: the class-creation check of the defaults rule above. |
+| `validation_failures.py` | Internal. `FieldProblem(field_path, reason)`, `field_problems(error, root_type, *, location_prefix=())` and `validation_failure(problems, source) -> ConfigurationValidationError`: the one value-free failure format shared by `validate_settings`, `updated_settings` and the default check. |
+| `validation_paths.py` | Internal (not re-exported). `display_path(root_type, location) -> str` renders a Pydantic `loc`, guided by the type annotations: `.name` for fields (by name or alias) and identifier-like keys, `[index]` for items and integer keys, `["key"]` (JSON-quoted) for other keys, ` (as <label>)` for a union member or discriminator tag, ` (key)` for a key-validation marker, `<root>` for an empty location. Where the walk cannot follow a type, parts are rendered by shape. |
+| `settings_loading.py` | Generic over a PEP 695 type parameter `[SettingsT: BaseModel]` (there is **no** importable `SettingsT`). `load_settings(path: Path, settings_type) -> SettingsT`: the pipeline above, steps 1–6. `validate_settings(data: Mapping[str, object], settings_type, *, source_description: str) -> SettingsT`: steps 4–6 (the JSON-compatibility check, then strict JSON-mode validation). A `ValidationError` becomes `ConfigurationValidationError`: message `Configuration in <source> is invalid:` then one `- <field path>: <reason>` line per failure (`validation_failures.py`: paths from `validation_paths.py`, reasons from `validation_reasons.py`); details `source` and `field_paths` (comma-separated). **No message contains an input value**, and the `ValidationError`, whose text includes the inputs, is not chained: the error is raised `from None`. Only `ConfigurationError` subclasses are raised. There are no other loaders. A packaged document is `validate_settings(parse_yaml_mapping(read_packaged_configuration(...)), ...)`, with `describe_packaged_resource` as the source description. |
+| `settings_updates.py` | `updated_settings[SettingsT: BaseModel](model: SettingsT, changes: Mapping[str, object]) -> SettingsT`: a new, fully re-validated `type(model)`. It replaces **top-level fields only**, with no deep merge. Each key of `changes` names a top-level field, and its value replaces that field wholesale: a nested model is replaced by the model instance given, never merged field by field. To change one nested field, build the nested model with `updated_settings` first and pass the result. Fields not named keep their current values, read from the model's attributes (never from a dump, so excluded fields, secrets and non-finite floats survive). `{current attribute values, **changes}` is validated against `type(model)` with `model_validate(..., strict=True)`: strict Python mode, with **no conversion**. Changes must be exact types (enum members, tuples, `Path`s, model instances, a `dict` or an `ImmutableMapping` for a mapping); JSON forms (`"high"` for an enum, a list for a tuple, a string for a `Path`) and wrong types (`"3"` for an int, an arbitrary object) are rejected. Callers holding JSON data use `validate_settings`. Every field and model validator runs again, and an unknown field name raises `ConfigurationValidationError` before anything is validated. Only `ConfigurationValidationError` is raised. Failures are reported exactly as `validate_settings` reports them (field paths, never values; source description `"update of <ModelName>"`). `model` is never changed. Models with field aliases must set `validate_by_name=True`. It is the only sanctioned way to derive a changed settings or data object: runtime overrides (`model_identifier`, `effort`), refusal-fallback pinning, and composition roots placing run-time values. |
 | `__init__.py` | Re-exports `HarnessSettings`, `HarnessDataModel`, `FrozenMapping`, `ImmutableMapping`, `load_settings`, `validate_settings`, `updated_settings`, `parse_yaml_mapping`, `read_configuration_file`, `read_packaged_configuration` and `describe_packaged_resource`. |
 
 Tests cover, one test per rule:
-- the strict loader: each rejection (repeated key, anchor, alias, merge key, a
-  non-standard tag, one spelling per row of the YAML 1.1/1.2 table with its line and
-  column, quoted forms accepted), an empty document, a non-mapping root, BOM and CRLF;
-- JSON compatibility: an unquoted date, a set, a non-string key and a non-finite float,
-  each naming the path with the quoting hint;
+- the strict loader: each rejection (repeated key, anchor, alias, merge key, explicit
+  tags quoted or not, at least one spelling per row of the YAML 1.1/1.2 table with its
+  line and column, including `y`/`n` and `1:5`; quoted forms accepted), a document too
+  deep to parse and a plain integer too long to build, an empty document, a non-mapping
+  root, BOM and CRLF;
+- JSON compatibility: a date, a set, a non-string key and a non-finite float, each
+  naming the path with the quoting hint; data too deep to walk;
 - strict JSON mode: the lossless forms accepted (array → tuple, string → enum member and
   `Path`, int → float); `"3"` for an int, `"true"` for a bool, `3.0` for an int and a
   string for a sequence rejected; field paths in the error with no input echoed;
@@ -199,10 +223,15 @@ Tests cover, one test per rule:
 - validation reasons and paths never containing input values (including discriminator
   tags and validator messages);
 - `updated_settings`: a top-level replacement, a nested model replaced whole, an unknown
-  field rejected, typed values and their JSON forms accepted (an enum member and its
-  string, a `Path`, a tuple), a wrong type (`"3"` for an int) and an unserialisable
-  object rejected, validators re-run, the original unchanged;
-- a settings default of the wrong type fails at class use (`validate_default`);
+  field rejected, exact types accepted (an enum member, a `Path`, a tuple, an
+  `ImmutableMapping`), JSON forms and wrong types rejected (an enum's string, a list
+  for a tuple, `"3"` for an int, a string for a `Path`, an arbitrary object), unchanged
+  fields kept exactly (an excluded field and an infinite float included), validators
+  re-run, the original unchanged;
+- defaults: a wrong type (`"3"` for an int) and a non-stored form (a raw `{}` for a
+  `FrozenMapping`, with its own reason; `1` for a float) fail at class creation naming
+  the class and the field, on both bases; a model with forward references is checked
+  when rebuilt;
 - neutral model identifiers: first-party ids accepted (date suffixes included);
   `anthropic.claude-opus-5-5`, `@`-forms, spaces, uppercase and ARNs rejected with the
   overrides hint and without echoing the value.

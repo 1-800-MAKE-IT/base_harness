@@ -2,25 +2,32 @@
 
 Contract under test
 -------------------
-- A change replaces its top-level field wholesale: a nested model given as a mapping is
-  rebuilt from that mapping alone (its unnamed fields take their declared defaults, not
-  the old values), and a mapping field becomes exactly the given mapping.
-- Unchanged fields keep their values exactly (tuple, ``Path``, enum, float, frozen
-  mapping, nested model), and the original model is never changed.
-- Changes may be typed Python values (a ``Path``, an enum member, a tuple) or JSON
-  forms (an enum's string value); they are validated in strict JSON mode, so a string
-  for an int fails with the field path, and model validators run again.
-- A key that is not a field raises ``ConfigurationValidationError`` listing it; a value
-  that cannot be serialised raises ``ConfigurationParseError``.
+- A change replaces its top-level field wholesale: a nested model becomes exactly the
+  model instance given (never merged with the old one), and a mapping field becomes
+  exactly the given mapping.
+- Unchanged fields keep their values exactly, read from attributes: tuple, ``Path``,
+  enum, an infinite float and an excluded field (which a dump would lose), frozen
+  mapping, nested model; the original model is never changed.
+- Changes are validated in strict Python mode with no conversion: exact types are
+  accepted (a ``Path``, an enum member, a tuple, an ``ImmutableMapping``); JSON forms
+  and loose values (an enum's string, a list for a tuple, a string for an int or a
+  ``Path``, an arbitrary object) fail with the field path, and model validators run
+  again. Validation is strict even for a model type that is not strict itself.
+- A key that is not a field raises ``ConfigurationValidationError`` listing it.
 """
 
 from pathlib import Path
 
 import pytest
-from pydantic import Field, model_validator
+from pydantic import BaseModel, Field, model_validator
 
-from base_harness.config import FrozenMapping, HarnessSettings, updated_settings
-from base_harness.errors import ConfigurationParseError, ConfigurationValidationError
+from base_harness.config import (
+    FrozenMapping,
+    HarnessSettings,
+    ImmutableMapping,
+    updated_settings,
+)
+from base_harness.errors import ConfigurationValidationError
 from base_harness.types import EffortLevel
 
 
@@ -35,9 +42,10 @@ class ModelSettings(HarnessSettings):
     max_output_tokens: int = Field(default=4000, description="Output token cap.")
     streaming: bool = Field(default=False, description="Whether responses stream.")
     temperature: float = Field(default=1.0, description="Sampling temperature.")
+    audit_tag: str = Field(default="none", exclude=True, description="Never dumped.")
     stop_words: tuple[str, ...] = Field(default=(), description="Stop sequences.")
     workspace: Path | None = Field(default=None, description="None means no workspace.")
-    headers: FrozenMapping[str, str] = Field(default={}, description="Extra.")
+    headers: FrozenMapping[str, str] = Field(default=ImmutableMapping(), description="Extra.")
     caching: CachingSettings = Field(default=CachingSettings(), description="Caching.")
 
     @model_validator(mode="after")
@@ -50,7 +58,8 @@ class ModelSettings(HarnessSettings):
 ORIGINAL = ModelSettings(
     model_identifier="claude-opus-5-5",
     effort=EffortLevel.HIGH,
-    temperature=0.5,
+    temperature=float("inf"),
+    audit_tag="kept",
     stop_words=("END",),
     workspace=Path("data/work"),
     headers={"team": "sales", "tier": "gold"},
@@ -59,7 +68,7 @@ ORIGINAL = ModelSettings(
 
 
 def test_a_nested_model_is_replaced_not_merged() -> None:
-    updated = updated_settings(ORIGINAL, {"caching": {"enabled": True}})
+    updated = updated_settings(ORIGINAL, {"caching": CachingSettings(enabled=True)})
 
     assert updated.caching == CachingSettings(enabled=True, time_to_live="5m")
     assert ORIGINAL.caching == CachingSettings(enabled=False, time_to_live="1h")
@@ -83,13 +92,35 @@ def test_unchanged_fields_keep_their_exact_values() -> None:
         assert type(updated_value) is type(original_value), field_name
 
 
-def test_enum_string_is_accepted_and_wrong_types_fail_strictly() -> None:
-    assert updated_settings(ORIGINAL, {"effort": "max"}).effort is EffortLevel.MAX
-
+@pytest.mark.parametrize(
+    ("field_name", "loose_value"),
+    [
+        ("effort", "max"),
+        ("stop_words", ["STOP"]),
+        ("max_output_tokens", "8000"),
+        ("workspace", "elsewhere"),
+        ("workspace", object()),
+    ],
+)
+def test_json_forms_and_loose_values_are_rejected(field_name: str, loose_value: object) -> None:
     with pytest.raises(ConfigurationValidationError) as caught:
-        updated_settings(ORIGINAL, {"max_output_tokens": "8000"})
+        updated_settings(ORIGINAL, {field_name: loose_value})
 
-    assert caught.value.details["field_paths"] == "max_output_tokens"
+    # A union field (``Path | None``) reports one path per member, all under the field.
+    field_paths = caught.value.details["field_paths"]
+    assert isinstance(field_paths, str)
+    assert field_paths.startswith(field_name)
+
+
+class LenientModel(BaseModel):
+    count: int
+
+
+def test_validation_is_strict_for_any_model_type() -> None:
+    with pytest.raises(ConfigurationValidationError) as caught:
+        updated_settings(LenientModel(count=1), {"count": "3"})
+
+    assert caught.value.details["field_paths"] == "count"
 
 
 def test_model_validators_run_again() -> None:
@@ -111,16 +142,15 @@ def test_unknown_fields_are_rejected_before_validation() -> None:
 def test_typed_python_values_are_accepted() -> None:
     updated = updated_settings(
         ORIGINAL,
-        {"workspace": Path("elsewhere"), "effort": EffortLevel.MAX, "stop_words": ("STOP",)},
+        {
+            "workspace": Path("elsewhere"),
+            "effort": EffortLevel.MAX,
+            "stop_words": ("STOP",),
+            "headers": ImmutableMapping({"team": "ops"}),
+        },
     )
 
     assert updated.workspace == Path("elsewhere")
     assert updated.effort is EffortLevel.MAX
     assert updated.stop_words == ("STOP",)
-
-
-def test_values_that_cannot_become_json_are_rejected() -> None:
-    with pytest.raises(ConfigurationParseError) as caught:
-        updated_settings(ORIGINAL, {"workspace": object()})
-
-    assert caught.value.details["field_path"] == "workspace"
+    assert updated.headers == {"team": "ops"}

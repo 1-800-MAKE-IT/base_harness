@@ -16,11 +16,10 @@ Public names:
   - The JSON schema is a plain object schema, with no extra ``$defs`` entries.
   - The static type is ``Mapping[K, V]``, so mypy accepts a dict literal when a model is
     built in code and rejects item assignment.
-  - For an empty default, write ``Field(default={}, description=...)``: it is validated
-    into an ``ImmutableMapping`` like any default and appears as ``{}`` in JSON schemas.
-    Not ``ImmutableMapping()``: ``validate_settings`` validates in JSON mode, and
-    Pydantic validates defaults through the JSON-mode schema, which accepts only a
-    JSON object (a ``dict``).
+  - For an empty default, write ``Field(default=ImmutableMapping(), description=...)``:
+    defaults are stored as written (checked once at class creation, never re-validated),
+    so the default must already be the frozen type; ``{}`` is rejected at class
+    creation. It appears as ``{}`` in JSON schemas.
 - ``ImmutableMapping`` is re-exported from ``base_harness.config`` for convenience; it
   is defined in ``base_harness.types.immutable_mapping`` (layer 0).
 

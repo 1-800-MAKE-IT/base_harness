@@ -17,6 +17,9 @@ Public name (used inside ``base_harness.config``; not re-exported by the package
   value, and hints to quote the value in YAML. The location is rendered by
   ``validation_paths.display_path`` against ``root_type`` (``<root>`` for the document
   itself). Details: ``source`` and ``field_path``.
+- Data nested too deeply for the walk (a ``RecursionError``) raises
+  ``too_deeply_nested_error(source_description)``: a ``ConfigurationParseError`` that
+  ``yaml_loading.py`` also raises when the parser itself runs out of stack.
 
 Why: ``settings_loading.validate_settings`` serialises the data with ``json.dumps`` for
 strict JSON-mode validation, and ``json.dumps`` would silently turn the key ``1`` into
@@ -38,6 +41,7 @@ _QUOTE_HINT = (
     "Settings data holds only mappings with string keys, lists, strings, finite numbers, "
     "booleans and null. In YAML, quote dates, times and keys such as 1, true or null."
 )
+_NESTING_HINT = "Flatten the structure: configuration needs only a few levels of nesting."
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +59,10 @@ def require_json_compatible(
     data: object, *, source_description: str, root_type: object = Any
 ) -> None:
     """Raise ``ConfigurationParseError`` unless ``data`` is JSON-compatible."""
-    found = _first_incompatibility(data, ())
+    try:
+        found = _first_incompatibility(data, ())
+    except RecursionError:
+        raise too_deeply_nested_error(source_description) from None
 
     if found is None:
         return
@@ -67,6 +74,15 @@ def require_json_compatible(
         f"{field_path} holds {found.description}.",
         hint=_QUOTE_HINT,
         details={"source": source_description, "field_path": field_path},
+    )
+
+
+def too_deeply_nested_error(source_description: str) -> ConfigurationParseError:
+    """The error for data nested too deeply to parse or walk."""
+    return ConfigurationParseError(
+        f"Configuration in {source_description} is nested too deeply to read.",
+        hint=_NESTING_HINT,
+        details={"source": source_description},
     )
 
 

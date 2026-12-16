@@ -11,7 +11,7 @@ Contract under test
   values included; a JSON dump validates back to an equal model.
 - Frozen models holding such fields are hashable and survive ``copy.deepcopy``,
   ``model_copy(deep=True)`` and pickling.
-- A declared ``{}`` default is validated into a frozen ``ImmutableMapping`` in both
+- A declared ``ImmutableMapping()`` default is the frozen empty mapping in both
   validation modes.
 - The JSON schema is a plain object schema without ``$defs`` entries for the mapping.
 
@@ -37,10 +37,10 @@ class Stage(HarnessSettings):
 class Pipeline(HarnessSettings):
     limits: FrozenMapping[str, int]
     nested: FrozenMapping[str, FrozenMapping[str, int]] = Field(
-        default={}, description="Nested limits; none by default."
+        default=ImmutableMapping(), description="Nested limits; none by default."
     )
     stages: FrozenMapping[str, Stage] = Field(
-        default={}, description="Stages by name; none by default."
+        default=ImmutableMapping(), description="Stages by name; none by default."
     )
 
 

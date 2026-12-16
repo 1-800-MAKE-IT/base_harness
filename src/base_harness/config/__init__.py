@@ -10,7 +10,7 @@ and defaults live only on the model fields that declare them.
 
 This package re-exports, from its modules:
 - ``settings_base.py``: ``HarnessSettings`` and ``HarnessDataModel`` (strict, frozen,
-  ``extra="forbid"``, defaults validated).
+  ``extra="forbid"``; each default checked once at class creation).
 - ``frozen_mapping.py``: ``FrozenMapping`` (the field type for every mapping field in a
   settings or data model), plus ``ImmutableMapping`` (its read-only runtime value,
   defined in ``base_harness.types.immutable_mapping``).

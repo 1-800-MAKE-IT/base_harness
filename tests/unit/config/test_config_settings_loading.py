@@ -2,20 +2,18 @@
 
 Contract under test
 -------------------
-- ``load_settings(path, model_type)`` reads UTF-8, parses strictly and validates in
-  strict JSON mode. Lossless forms are accepted: an array for a tuple, a string for an
-  enum member or a ``Path``, an int for a float, a JSON object for a nested model or a
-  ``FrozenMapping``. A missing key takes the default declared on the model.
-- Strict failures raise ``ConfigurationValidationError`` naming the field path: a string
-  for an int, a string for a bool, a float for an int, a bool for a string, a string for
-  a tuple, an unknown key and a missing required key. All failures are listed at once,
-  and the ``ValidationError`` is not chained.
-- A missing file raises ``ConfigurationFileNotFoundError``, a directory raises plain
-  ``ConfigurationError``, non-UTF-8 bytes raise ``ConfigurationParseError``.
-- ``validate_settings`` applies the same rule to parsed data, strict even for a model
-  type that is not strict itself: a frozen mapping and
-  ``StrEnum`` members are JSON-compatible; a date, a set, a ``Path`` or a model instance
-  raises ``ConfigurationParseError`` naming the field path.
+- ``load_settings(path, settings_type)`` reads UTF-8, parses and validates in strict JSON
+  mode: lossless forms are accepted (array to tuple, string to enum member or ``Path``,
+  int to float, object to nested model or ``FrozenMapping``); missing keys take defaults.
+- Strict failures raise ``ConfigurationValidationError`` naming each field path (a
+  string for an int or bool, a float for an int, a bool for a string, a string for a
+  tuple, an unknown or missing key), all at once; the ``ValidationError`` is not chained.
+- A missing file raises ``ConfigurationFileNotFoundError``, a directory plain
+  ``ConfigurationError``, non-UTF-8 bytes ``ConfigurationParseError``.
+- ``validate_settings`` applies the same rule to parsed data, strict even for a lenient
+  model type. A frozen mapping and ``StrEnum`` members are JSON-compatible; a date, a
+  set, a ``Path`` or a model instance raises ``ConfigurationParseError`` naming the
+  field path, and so does data nested too deeply to walk (never ``RecursionError``).
 """
 
 from datetime import date
@@ -53,7 +51,7 @@ class AgentSettings(HarnessSettings):
     tools: tuple[str, ...] = Field(default=(), description="Tool names; none by default.")
     workspace: Path | None = Field(default=None, description="None means no workspace.")
     limits: LimitSettings | None = Field(default=None, description="None means no limits.")
-    labels: FrozenMapping[str, str] = Field(default={}, description="Tags.")
+    labels: FrozenMapping[str, str] = Field(default=ImmutableMapping(), description="Tags.")
 
 
 def write_settings(tmp_path: Path, text: str) -> Path:
@@ -190,3 +188,12 @@ def test_json_incompatible_values_are_rejected(value: object, type_name: str) ->
 
     assert caught.value.details["field_path"] == "labels.since"
     assert f"a value of type {type_name}" in caught.value.message
+
+
+def test_data_nested_too_deeply_is_rejected() -> None:
+    nested: dict[str, object] = {}
+    for _ in range(5000):
+        nested = {"inner": nested}
+
+    with pytest.raises(ConfigurationParseError, match="nested too deeply"):
+        validate_settings({"labels": nested}, AgentSettings, source_description="code")

@@ -21,7 +21,9 @@ no importable ``SettingsT``):
   mode accepts only lossless forms: an array for a tuple, a string for an enum member
   or a ``Path``, an int for a float. It rejects ``"3"`` for an int, ``"true"`` for a
   bool, ``3.0`` for an int, ``true`` for a string and a string for a list. Missing
-  values take the defaults declared on the model and nothing else.
+  values take the defaults declared on the model and nothing else; defaults are not
+  re-validated per input (each was checked once, when its class was created:
+  ``default_checks.py``).
 
 Errors (only ``ConfigurationError`` subclasses; each names the source):
 - ``ConfigurationFileNotFoundError``: there is no file at ``path``
@@ -30,9 +32,8 @@ Errors (only ``ConfigurationError`` subclasses; each names the source):
 - ``ConfigurationParseError``: the bytes are not UTF-8, the YAML is invalid or breaks
   a loader rule, the root is not a mapping, or the data is not JSON-compatible.
 - ``ConfigurationValidationError``: message ``Configuration in <source> is invalid:``
-  then one ``- <field path>: <reason>`` line per failure (paths from
-  ``validation_paths.py``, reasons from ``validation_reasons.py``). Details: ``source``
-  and ``field_paths`` (comma-separated).
+  then one ``- <field path>: <reason>`` line per failure (``validation_failures.py``).
+  Details: ``source`` and ``field_paths`` (comma-separated).
 
 Invariant: no message contains an input value (a value may be a secret pasted into the
 wrong field). The ``ValidationError``, whose text includes the inputs, is not chained:
@@ -42,27 +43,15 @@ This module does NOT import ``yaml``; parsing lives in ``yaml_loading.py``.
 """
 
 import json
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping
 from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
 
 from base_harness.config.configuration_files import read_configuration_file
 from base_harness.config.json_compatibility import require_json_compatible
-from base_harness.config.validation_paths import display_path
-from base_harness.config.validation_reasons import value_free_reason
+from base_harness.config.validation_failures import field_problems, validation_failure
 from base_harness.config.yaml_loading import parse_yaml_mapping
-from base_harness.errors import ConfigurationValidationError
-
-
-@dataclass(frozen=True, slots=True)
-class _FieldProblem:
-    """One failing field: its display path and its value-free reason."""
-
-    field_path: str
-    reason: str
-
 
 # ---- The pipeline ----
 
@@ -92,35 +81,8 @@ def validate_settings[SettingsT: BaseModel](
     try:
         return settings_type.model_validate_json(json_text, strict=True)
     except ValidationError as error:
-        problems = _field_problems(error, settings_type)
+        problems = field_problems(error, settings_type)
 
     # Raised outside the except block and from None: the ValidationError's own text
     # includes the input values, so it must not appear in any traceback.
-    raise _validation_failure(problems, source_description) from None
-
-
-# ---- Error formatting ----
-
-
-def _field_problems(error: ValidationError, settings_type: type[BaseModel]) -> list[_FieldProblem]:
-    """Turn Pydantic's errors into display paths and value-free reasons."""
-    return [
-        _FieldProblem(
-            field_path=display_path(settings_type, error_details["loc"]),
-            reason=value_free_reason(error_details),
-        )
-        for error_details in error.errors(include_url=False, include_input=False)
-    ]
-
-
-def _validation_failure(
-    problems: Sequence[_FieldProblem], source: str
-) -> ConfigurationValidationError:
-    """Build one error listing every problem, one per line."""
-    problem_lines = [f"- {problem.field_path}: {problem.reason}" for problem in problems]
-    field_paths = ", ".join(problem.field_path for problem in problems)
-
-    return ConfigurationValidationError(
-        f"Configuration in {source} is invalid:\n" + "\n".join(problem_lines),
-        details={"source": source, "field_paths": field_paths},
-    )
+    raise validation_failure(problems, source_description) from None
