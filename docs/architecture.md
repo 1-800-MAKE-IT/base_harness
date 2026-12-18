@@ -173,8 +173,9 @@ per injected subagent, for example `delegate_to_fact_checker(task, context)`.
   budget bound them, and their JSON must arrive whole).
 - A subagent failure becomes an error tool result only when its `HarnessError` has
   `recoverable_by_model` (for example its iteration limit or a refusal), so the
-  supervisor can retry or re-plan. Every other error propagates: authentication, budget,
-  configuration and any non-`HarnessError` bug.
+  supervisor can retry or re-plan. Every other error propagates: a non-recoverable
+  `HarnessError` (authentication, budget, configuration) unchanged, and any other
+  exception, a bug, as a `DelegationError` naming the subagent, with the cause chained.
 - Delegation calls made in the same assistant message run sequentially, after the
   ordinary tools, which run concurrently (`contracts/tools.md`, `ToolExecutor.execute`).
 - Subagents are compiled with `checkpointer=None` and inherit the parent's saver. They
@@ -222,10 +223,12 @@ provider, and every model setting names a neutral model id, so one agent YAML ru
 either provider unchanged.
 
 **Run-scoped overrides** live in a frozen `RunSettings` built by the caller (for example
-from CLI flags). `runtime.build_root_runnable_config` places it in
-`config["configurable"]["base_harness_run_settings"]`.
+from CLI flags), with the run's optional label and tags (shown on the root agent's trace
+line and in the JSONL run-start records). `runtime.build_root_runnable_config` places it
+in `config["configurable"]["base_harness_run_settings"]`.
 - The keys of `RunSettings.agent_overrides` are **override targets**: an agent name, or
-  `"<agent name>.gate"` for that agent's gate verifier.
+  `"<agent name>.gate"` for that agent's gate verifier, which takes the model and effort
+  overrides only (the gate has no model-call cap of its own).
 - Each agent reads the `RunContext` from its `RunnableConfig` on every model call and
   applies `run_settings.overrides_for(target)` with `runtime.apply_agent_overrides`.
 - Because subagents receive derived child configs, the overrides cascade to any depth.
@@ -234,7 +237,9 @@ from CLI flags). `runtime.build_root_runnable_config` places it in
 `RunBudgetSettings{max_model_calls, max_input_tokens, max_output_tokens,
 max_estimated_cost}`. The runtime's `RunBudgetLedger` holds it and enforces it per run
 identifier on every model call of the run; the cost is estimated with the injected
-provider's price table.
+provider's price table. Every model call belongs to a run: a call without a run
+identifier fails fast, and work outside any agent (the eval judges) runs under a run
+identifier of its own.
 
 Invariants, enforced by tests:
 - `thread_id` is identical for every agent in a run, at any depth.
@@ -321,9 +326,11 @@ provider.
   limits, overloads and connection errors itself (exponential backoff with jitter,
   honouring `retry-after`), and emits `ModelCallRetried`, so retries are visible in
   traces and metrics.
-- Before every attempt (retries and refusal fallbacks included) it checks the runtime's
-  run budget in a `RunBudgetLedger` keyed by run identifier, and raises
-  `ModelBudgetExceededError` (not recoverable) once a cap would be exceeded.
+- Before every attempt (retries and refusal fallbacks included) it reserves the call
+  against the runtime's run budget in a `RunBudgetLedger` keyed by run identifier (check
+  and reservation are one atomic step), and raises `ModelBudgetExceededError` (not
+  recoverable) once a cap would be exceeded. Every answered call's usage, a refused
+  call's included, reaches the ledger and the metrics before any fallback or error.
 - A refusal can be retried once on a fallback model, client-side on every provider; the
   agent then pins the fallback (its neutral id) for the rest of the turn.
 
@@ -334,13 +341,14 @@ provider.
   concurrent runs and repeated invocations of one agent stay separable. Every run of an
   agent gets a fresh invocation identifier; its gate runs inside that invocation.
   Every model-call event also names the `provider_name` that served it. The dispatcher
-  fans each event out to sinks; a failing sink is logged, never raised.
+  fans each event out to sinks; a failing sink is logged, never raised. It also owns the
+  preview limit: emitters make every `*_preview` field with `EventDispatcher.preview`.
 - Sinks:
   - `TraceLoggingSink`: LangChain-style readable lines on the `base_harness.trace`
     logger, indented by agent depth.
   - `MetricsSink`: feeds a thread-safe `MetricsRegistry`, always on, that aggregates per
     run, per model, per agent path and per invocation path (plus a global total):
-    tokens (input, output, cache write, cache read), calls, failures, retries, latency, tool successes and
+    tokens (input, output, 5-minute and 1-hour cache writes, cache reads), calls, failures, retries, latency, tool successes and
     failures, structured output retries and gate verdicts. `AgentResult.usage` (exact
     per invocation) and the CLIs read it. Metrics are in-process: after a resume, usage
     covers only the calls made since. Observability never knows prices: a caller
@@ -456,7 +464,9 @@ system must work the first time it runs.
    - frozen `@dataclass(frozen=True, slots=True)` for internal values;
    - frozen Pydantic models (`extra="forbid"`) at every boundary: YAML, tool arguments,
      tool configs and outputs; settings and boundary data use the strict bases
-     `HarnessSettings` and `HarnessDataModel` (rule 14);
+     `HarnessSettings` and `HarnessDataModel` (rule 14); every model-facing input (tool
+     arguments, emitted and final outputs) is validated in strict JSON mode by
+     `tools.validate_model_input`, the same rule as the config pipeline;
    - `TypedDict` for LangGraph state;
    - `Protocol` for injected collaborators.
 6. Composition over inheritance. No class hierarchies beyond the errors, Pydantic models
@@ -490,9 +500,13 @@ system must work the first time it runs.
     a profile); no settings model has a credential field.
 14. Pydantic models:
     - settings models subclass `HarnessSettings` and boundary data `HarnessDataModel`,
-      both `ConfigDict(strict=True, frozen=True, extra="forbid", validate_default=True)`;
-      code that builds settings in Python passes exact types (enum members, tuples,
-      `Path`s, model instances, dicts for mappings);
+      both `ConfigDict(strict=True, frozen=True, extra="forbid")`; these are the only
+      settings bases, so settings that share fields nest a shared model (composition)
+      instead of subclassing one; code that builds settings in Python passes exact types
+      (enum members, tuples, `Path`s, model instances, dicts for mappings);
+    - defaults are not re-validated per input (`validate_default` stays off): each
+      default is checked once, when its class is built, and must be the exact value the
+      field stores (`EffortLevel.LOW`, not `"low"`; `()`, not `[]`; core.md);
     - a default is defined **once**, on its settings-model field, as
       `Field(default=..., description=...)` with its meaning stated; nothing restates or
       overrides it (no CLI option default mirroring it, no `value or fallback` in code,
@@ -526,9 +540,13 @@ system must work the first time it runs.
 ## 10. Known limits (v1)
 
 - **No automatic context management.** Conversation threads are append-only and grow
-  without bound. A thread that reaches the model's context window fails with
-  `ModelContextWindowExceededError`; the remedy is a new thread or shorter inputs.
-  Compaction is deferred (G0, F21).
+  without bound. A request that no longer fits the model's context window is rejected
+  with a 400 and fails with `ModelRequestInvalidError` (the API gives no stable signal
+  for this cause, so the error carries the API message and a hint naming an over-long
+  conversation among the causes). A generation that fills the window stops with
+  `model_context_window_exceeded` and fails with `ModelContextWindowExceededError`.
+  Either way the remedy is a new thread or shorter inputs. Compaction is deferred (G0,
+  F21).
 - **Request ids on Bedrock.** `request_identifier` (events and error details) is read
   from the `request-id` header. Whether real Bedrock sends it is checked at gate G6; if
   it does not, the provider will name the header to read.

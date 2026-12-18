@@ -33,15 +33,16 @@ LangGraph facts (`.scratch/research/langgraph-semantics.md`, G0 experiments):
 | `model_reference.py` | `ModelReference = Annotated[type[BaseModel], ...]`, a field type accepting an import string `"package.module:ClassName"` (resolved with `importlib`) or a class. It checks that the target is a `BaseModel` subclass and that `build_input_schema(model)` succeeds, and otherwise raises **`ValueError`** with a clear message (R-F14: never a `HarnessError` inside a validator; the loaders turn it into `ConfigurationValidationError` with the field path). It serialises back to `"module:qualname"`. Config is trusted code, like tool modules: document this. |
 | `output_settings.py` | `class StructuredOutputSettings(HarnessSettings)`: `emit_tool_name: ToolNameField` (**required**: a tool name has no universally correct value; each owning field's default instance names it once, for example `emit_output` on `ReactAgentSettings.structured_output`); `emit_tool_description: str = "Submit your final answer. Call this exactly once, alone, when the task is complete. The arguments must match the schema exactly."`; `max_invalid_attempts: int = 3` (`>= 1`); `max_missing_attempts: int = 2` (`>= 1`); `strict_schema: bool = False`. |
 | `emit_tool.py` | `build_emit_tool_definition(output_model, settings) -> ToolParam` uses `tools.tool_schema.build_input_schema` and sets `strict` only when `settings.strict_schema`; strict with problems from `check_strict_compatibility` raises `OutputModelError` listing them. `find_emit_calls(calls: Sequence[ToolCall], settings) -> tuple[ToolCall, ...]`. |
-| `output_validation.py` | `@dataclass(frozen=True) class AcceptedOutput{model_instance: BaseModel, json_data: dict[str, object]}` (`model_dump(mode="json")`). `@dataclass(frozen=True) class RejectedOutput{feedback: str}`. `validate_emitted_output(arguments: Mapping, output_model) -> AcceptedOutput \| RejectedOutput` validates in **JSON mode** (`output_model.model_validate_json` of the arguments as JSON text), because the arguments are JSON from the API and output models may be strict (`HarnessDataModel`): a JSON array fills a tuple field, a string an enum field. Feedback from `format_validation_feedback(subject="<emit tool name> arguments")`. Never raises for model mistakes. |
+| `output_validation.py` | `@dataclass(frozen=True) class AcceptedOutput{model_instance: BaseModel, json_data: dict[str, object]}` (`model_dump(mode="json")`). `@dataclass(frozen=True) class RejectedOutput{feedback: str}`. `validate_emitted_output(arguments: Mapping, output_model) -> AcceptedOutput \| RejectedOutput` validates with `tools.validate_model_input` (tools.md): **strict JSON mode**, the one rule for every model-facing input, whatever the output model's own config. A JSON array fills a tuple field and a string an enum field; nothing else is converted. Feedback from `format_validation_feedback(subject="<emit tool name> arguments")`. Never raises for model mistakes. |
 | `output_messages.py` | Versioned templates: `render_missing_output_reminder(prompt_library, *, emit_tool_name, attempt_number, max_attempts) -> RenderedPrompt` (`structured_output_missing_reminder`) and `render_invalid_output_feedback(prompt_library, *, feedback, attempt_number, max_attempts) -> RenderedPrompt` (`structured_output_invalid_feedback`). Fixed protocol texts: `emit_alone_feedback(emit_tool_name) -> str` = `"<emit> must be called alone, after you have read these tool results."`; `emit_exactly_once_feedback(emit_tool_name) -> str` = `"Call <emit> exactly once."`; `only_emit_available_feedback(emit_tool_name) -> str` = `"Only <emit> is available here."`. |
 | `structured_completion.py` | `class StructuredCompletion(model_client: ModelClient, prompt_library: PromptLibrary, events: EventDispatcher)`, a reusable **non-graph** loop for one-shot structured calls (the gate verifier, the eval judges). `async complete(*, scope: EventScope, model_settings: ModelSettings, system_prompt: RenderedPrompt, user_text: str, output_model: type[OutputT], settings: StructuredOutputSettings) -> StructuredCompletionResult[OutputT]`. Behaviour below. |
 | `__init__.py` | Re-exports. |
 
 **`StructuredCompletion.complete` behaviour** (R-F06). The conversation starts as
 `[user_text_message(user_text)]`. Every request offers **only** the emit tool and carries
-`scope` (the model client's ledger applies the run budget by its run identifier). For
-each response:
+`scope`, which must have a run identifier (the model client's ledger applies the run
+budget by it; models.md). Rejections emit `StructuredOutputRejected` with
+`feedback_preview=events.preview(feedback)`. For each response:
 - **Accepted:** exactly one `tool_use`, it is the emit, and validation accepts it. Return
   at once; no final `tool_result` is needed because the conversation is discarded.
 - **Invalid:** any other response with `tool_use` blocks. Append the assistant message,
@@ -66,6 +67,10 @@ and `prompt_version_labels: tuple[str, ...]`.
 ---
 
 ## `agents/` (WP7: settings, state, nodes, ReAct and gated; WP8: supervisor, delegation, factory)
+
+Every `*_preview` field that an agent component emits (`task_preview`,
+`feedback_preview`) is made with `events.preview(...)`, which applies the dispatcher's
+limit (runtime.md); no agent component has a preview setting of its own.
 
 ### Settings (WP7: `agent_settings.py`, `agent_settings_union.py`, `agent_tree.py`)
 
@@ -220,8 +225,8 @@ finalize      → END
    then, when `active_model_identifier` is set, `updated_settings(..., {"model_identifier": active_model_identifier})`.
 2. Raises `AgentIterationLimitError` when `model_call_count >= effective_max_model_calls(...)`.
 3. Builds a `ModelRequest(scope=run_context.event_scope(), ...)` from the frozen system
-   blocks, all `messages` and
-   `toolset.definitions(trailing=[emit definition])`, and awaits `model_client.complete`.
+   blocks, all `messages` and `components.tool_definitions` (built once at assembly),
+   and awaits `model_client.complete`.
 4. Writes `model_call_count + 1`, the new `usage`, `last_response_had_tool_calls` and
    `last_response_was_empty`. When the response has `served_by_fallback`, it sets
    `active_model_identifier = response.model_identifier` for the rest of the turn
@@ -254,11 +259,15 @@ finalize      → END
 - Renders the request template with `task_text`, the transcript, the candidate output
   (JSON, sorted keys) and the `review_criteria`. It calls
   `StructuredCompletion.complete(scope=run_context.event_scope(), model_settings=apply_agent_overrides(gate.model, run_settings.overrides_for(gate_override_target(agent_name))), output_model=GateVerdict, ...)`
-  (R-F20). **The gate runs inside its agent's invocation**: its calls use the agent's own
-  scope unchanged (same `agent_path` and `invocation_path`, no extra entry), so the
-  agent's invocation usage and per-agent metrics include them.
+  (R-F20). Only the `model_identifier` and `effort` overrides reach the verifier: the
+  gate has no model-call cap to override (its calls are bounded by its
+  `structured_output` attempt limits and the run budget), so `max_model_calls` has no
+  owner on a `.gate` target (runtime.md). **The gate runs inside its agent's
+  invocation**: its calls use the agent's own scope unchanged (same `agent_path` and
+  `invocation_path`, no extra entry), so the agent's invocation usage and per-agent
+  metrics include them.
 - Sets `gate_run_count = 1` and `gate_verdict`, records the verifier's version labels,
-  and emits `GateVerdictIssued`.
+  and emits `GateVerdictIssued` (`feedback_preview=events.preview(verdict.feedback)`).
 - **Approved:** appends nothing; routing goes to `finalize`.
 - **Rejected:** appends exactly one user message with one `tool_result` for
   `candidate_emit_tool_call_identifier` whose content is the rendered `gate_feedback`
@@ -276,7 +285,7 @@ a JSON array for `issues`.
 | File | Contract |
 |---|---|
 | `agent_dependencies.py` | `@dataclass(frozen=True, slots=True) class AgentDependencies{model_client: ModelClient, prompt_library: PromptLibrary, tool_registry: ToolRegistry, provided_tool_configurations: ProvidedToolConfigurations, skill_catalogue: SkillCatalogue, events: EventDispatcher, metrics: MetricsRegistry}`, the DI bundle every agent receives. (The run budget ledger lives inside the model client.) |
-| `agent_components.py` | `@dataclass(frozen=True) class AgentComponents{agent_name, agent_kind, settings: ReactAgentSettings, system_prompt: RenderedPrompt, system_blocks, toolset: BoundToolset, tool_executor: ToolExecutor, emit_tool_definition: ToolParam, output_model, input_model, prompt_library, model_client, events, prompt_version_labels}`. `assemble_agent_components(settings, dependencies, *, agent_kind: str, extra_tools: Sequence[BoundTool] = ()) -> AgentComponents`:<br>1. Binds the YAML tools: `bind_tools(registry, settings.tools, agent_name=settings.name, provided_configurations=dependencies.provided_tool_configurations, additional_tools=...)`.<br>2. Adds `load_skill` when `skills` is non-empty.<br>3. Adds the `extra_tools` (delegations).<br>4. Checks name uniqueness, including the emit tool name.<br>5. Renders the system template **once** with `agent_name`, `agent_role`, `emit_tool_name`, `output_model_name`, `skills` (index entries), `tool_names` and `delegate_names`, all as `optional_variables`, merged with `settings.prompts.variables`. |
+| `agent_components.py` | `@dataclass(frozen=True) class AgentComponents{agent_name, agent_kind, settings: ReactAgentSettings, system_prompt: RenderedPrompt, system_blocks, toolset: BoundToolset, tool_executor: ToolExecutor, emit_tool_definition: ToolParam, tool_definitions: tuple[ToolParam, ...], output_model, input_model, prompt_library, model_client, events, prompt_version_labels}`. `assemble_agent_components(settings, dependencies, *, agent_kind: str, extra_tools: Sequence[BoundTool] = ()) -> AgentComponents`:<br>1. Binds the YAML tools: `bind_tools(registry, settings.tools, agent_name=settings.name, provided_configurations=dependencies.provided_tool_configurations, additional_tools=...)`.<br>2. Adds `load_skill` when `skills` is non-empty.<br>3. Adds the `extra_tools` (delegations).<br>4. Checks name uniqueness, including the emit tool name.<br>5. Builds the emit definition (`build_emit_tool_definition`) and then **all** definitions once: `tool_definitions = tuple(toolset.definitions(strict=settings.tool_execution.strict_tool_schemas, trailing=[emit_tool_definition]))`. A tool schema that cannot be strict raises `ToolDefinitionError` here (and an emit schema `OutputModelError`), before any model call.<br>6. Renders the system template **once** with `agent_name`, `agent_role`, `emit_tool_name`, `output_model_name`, `skills` (index entries), `tool_names` and `delegate_names`, all as `optional_variables`, merged with `settings.prompts.variables`. |
 | `gate_components.py` | `@dataclass(frozen=True) class GateComponents{settings, override_target: str, system_prompt: RenderedPrompt, structured_completion: StructuredCompletion, prompt_library, events}` and `assemble_gate_components(gate_settings, dependencies, *, agent_name) -> GateComponents` (`override_target = gate_override_target(agent_name)`). |
 | `react_graph_builder.py` | `build_agent_graph(components, gate: GateComponents \| None) -> StateGraph[AgentState]` with `input_schema=AgentInput`, the only graph builder, wired as in the diagram above; `gate` and its routes exist only when `gate` is given. `compile_agent_graph(graph, *, checkpointer, name) -> CompiledStateGraph`. `recursion_limit_for(max_model_calls) -> int` returns `6 * max_model_calls + 10` (documented derivation). |
 | `task_input.py` | `render_task_text(task: str \| BaseModel \| Mapping, *, input_model, task_template, prompt_library) -> tuple[str, tuple[str, ...]]` returns `(text, prompt version labels)`. A `str` is allowed only when `input_model` is `None`. A `Mapping` is validated into `input_model` with `config.validate_settings` (a `ConfigurationValidationError` becomes `AgentConfigurationError` with the field paths). A model instance must be an instance of `input_model`. With `task_template` (R-F29), the variables are the top-level fields of `instance.model_dump(mode="json")`, rendered with `optional_variables` = every field name; the template's declared `inputs` must be a subset of those field names, and a `task_template` requires an `input_model` (both raise `AgentConfigurationError`; `validate_agent_tree` checks them eagerly). Without a template the text is `"Task input:\n```json\n<sorted JSON>\n```"`. |
@@ -296,13 +305,14 @@ a JSON array for `issues`.
    Every node reads its scope from that child config, so all calls of this invocation
    carry its `invocation_path`.
 3. Renders the task text.
-4. Emits `AgentRunStarted` with the child scope and the prompt version labels (system
-   prompt and task template).
+4. Emits `AgentRunStarted` with the child scope, `task_preview=events.preview(task_text)`,
+   the prompt version labels (system prompt and task template), and `run_label` and
+   `run_tags` copied from `run_context.run_settings` (runtime.md).
 5. Awaits `compiled_graph.ainvoke({"task_text": ...}, child_config)`.
 6. Maps `GraphRecursionError` to `AgentIterationLimitError`.
-7. Validates `final_output` with the output model, in JSON mode like
-   `validate_emitted_output`; a `ValidationError` here is a bug, so it raises
-   `AgentError`.
+7. Validates `final_output` with the output model through `tools.validate_model_input`,
+   the same strict JSON rule as `validate_emitted_output`; a `ValidationError` here is a
+   bug, so it raises `AgentError`.
 8. Builds the `AgentResult` (labels: system prompt, task template and the state's
    per-turn labels, sorted and unique; `usage` from
    `metrics.usage_for(run_identifier, child invocation_path)`) and emits
@@ -319,20 +329,28 @@ a JSON array for `issues`.
 
 **`build_delegation_tool`.**
 - The arguments model is `subagent.input_model` when present (the tools contract accepts
-  any `BaseModel`). Otherwise it is
-  `DelegationArguments(ToolArguments){task: str (min 1, described as "complete, self-contained instructions; the subagent cannot see this conversation"), context: str | None = None}`,
+  any `BaseModel` and validates it in strict JSON mode, the same rule `render_task_text`
+  applies to a mapping). Otherwise it is
+  `DelegationArguments(HarnessDataModel){task: str (min 1, described as "complete, self-contained instructions; the subagent cannot see this conversation"), context: str | None = None}`,
   turned into the text `task`, plus `"\n\nContext:\n<context>"` when given.
 - The spec has `requires_invocation_context=True`. The `BoundTool` has
   `execution_policy=ToolExecutionPolicy(no_timeout=True, truncate_output=False)`
   (R-F07): the subagent's own caps and the run budget bound it, and its JSON is never
   cut.
-- The function emits `SubagentDelegationStarted` and `SubagentDelegationFinished` (scope
-  from `context.scope`), awaits `subagent.run(task, runnable_config=context.runnable_config)`
-  (the `AgentRunner` derives the child config), and returns `output_json` as sorted JSON.
-- Errors (R-F08): the function converts nothing. Every exception propagates to
-  `ToolExecutor`, which turns a `HarnessError` with `recoverable_by_model` into an error
-  result (the supervisor can retry or re-plan) and lets everything else propagate: any
-  other `HarnessError`, and any non-`HarnessError` (a bug in our own code).
+- The function emits `SubagentDelegationStarted` (`task_preview=events.preview(task)`)
+  and `SubagentDelegationFinished` (scope from `context.scope`), awaits
+  `subagent.run(task, runnable_config=context.runnable_config)` (the `AgentRunner`
+  derives the child config), and returns `output_json` as sorted JSON.
+- Errors (R-F08):
+  - A `HarnessError` propagates unchanged to `ToolExecutor`, which turns one with
+    `recoverable_by_model` into an error result (the supervisor can retry or re-plan)
+    and lets every other one propagate (authentication, budget, configuration), with
+    its own code.
+  - Any other `Exception` from the subagent run is a bug in our own code that must not
+    be shown to the model: the function raises **`DelegationError`** (its explicit
+    raiser; not recoverable) naming the subagent and the exception type in `details`,
+    with the cause chained, so the failure says which delegation broke.
+    `asyncio.CancelledError` and other `BaseException`s propagate untouched.
 - The description is
   `settings.tool_description or f"Delegate a task to the {name} subagent: {role}. Returns its validated {output model name} as JSON."`.
 
@@ -343,8 +361,8 @@ a JSON array for `issues`.
 | File | Contract |
 |---|---|
 | `runtime_settings.py` | `class HarnessRuntimeSettings(HarnessSettings)`: `retries: RetrySettings = RetrySettings()`, `checkpointer: CheckpointerSettings = CheckpointerSettings()`, `observability: ObservabilitySettings = ObservabilitySettings()`, `logging: LoggingSettings = LoggingSettings()`, `prompt_directories: tuple[Path, ...] = ()` and `skill_directories: tuple[Path, ...] = ()` (empty: no application directories; the library's default prompt directory is always searched last), `tool_modules: tuple[str, ...] = ()`, `include_built_in_tools: bool = True`, `run_budget: RunBudgetSettings = RunBudgetSettings(max_model_calls=200)` (the budget of every run on this runtime; this default caps model calls only, so it needs no prices). Each default is defined only on these fields. It has **no provider field**: the provider is injected into `HarnessRuntime.open`, so the settings validate without one. `resolve_relative_paths(settings, base_directory: Path) -> HarnessRuntimeSettings` resolves relative paths (the directory tuples, `checkpointer.sqlite_path` and `observability.jsonl_event_path`) with `config.updated_settings`, rebuilding the nested `checkpointer` and `observability` models with their own `updated_settings` call and replacing them whole (top-level replacement only). |
-| `agent_tree_validation.py` | `validate_agent_tree(settings: AgentSettings, *, registry: ToolRegistry, provided_tool_configurations: ProvidedToolConfigurations, skill_catalogue: SkillCatalogue) -> None` walks the whole tree eagerly, before anything is built (R-F14, R-F23): binds every agent's tools (`bind_tools`, so tool configs are validated with their YAML context and every `configuration: null` binding must find its provided configuration), checks the selected skills exist, checks tool-name uniqueness per agent, checks each `task_template` against its `input_model` (R-F29), and calls `validate_unique_agent_names([settings])`. It raises the first `HarnessError` found. It needs no provider: model settings are provider-neutral and already validated, so a tree valid for one provider is valid for every provider. |
-| `harness_runtime.py` | `class HarnessRuntime`, an async context manager. `HarnessRuntime.open(settings, *, provider: ModelProvider, base_directory: Path, provided_tool_configurations: ProvidedToolConfigurations, configure_process_logging: bool = True)`. The `provider` is **required, already opened and owned by the caller**: the runtime never builds, opens or closes it, and keeps no ownership flag. `provided_tool_configurations` is required too (pass `{}` when the composition root provides none). In order:<br>1. Resolves paths.<br>2. Configures logging, when requested.<br>3. Builds the `MetricsRegistry` and the event dispatcher (metrics always wired).<br>4. Opens the checkpointer.<br>5. Builds the `RunBudgetLedger(provider.price_table, settings.run_budget)` and the `ClaudeModelClient(provider, settings.retries, events, budget_ledger)`.<br>6. Builds the prompt library (`prompt_directories` + `default_prompt_directory()`).<br>7. Builds the tool registry (built-ins + `tool_modules`).<br>8. Builds the skill catalogue.<br>Exposes `settings`, `dependencies: AgentDependencies` (holding the provided tool configurations), `checkpointer`, `metrics: MetricsRegistry`, `validate_agent_tree(settings)` (the function above with this runtime's registry, provided configurations and catalogue) and `build_agent(settings, *, nested: bool = False)` (validates the tree, then builds; top-level agents get the runtime's checkpointer, `nested=True` agents, such as workflow nodes, get `None` and inherit the workflow's). Callers build their own `RunSettings` (overrides only; the run budget is `settings.run_budget`). `__aexit__` closes everything it opened in reverse order, even when a step fails; the provider stays open for its owner. Agents receive the `ModelClient` through `AgentDependencies` and never see the provider. |
+| `agent_tree_validation.py` | `validate_agent_tree(settings: AgentSettings, *, registry: ToolRegistry, provided_tool_configurations: ProvidedToolConfigurations, skill_catalogue: SkillCatalogue) -> None` walks the whole tree eagerly, before anything is built (R-F14, R-F23): binds every agent's tools (`bind_tools`, so tool configs are validated with their YAML context and every `configuration: null` binding must find its provided configuration), checks the selected skills exist, checks tool-name uniqueness per agent, builds each agent's tool and emit definitions with its `strict_tool_schemas` and `strict_schema` (so a schema that cannot be strict fails here), checks each `task_template` against its `input_model` (R-F29), and calls `validate_unique_agent_names([settings])`. It raises the first `HarnessError` found. It needs no provider: model settings are provider-neutral and already validated, so a tree valid for one provider is valid for every provider. |
+| `harness_runtime.py` | `class HarnessRuntime`, an async context manager. `HarnessRuntime.open(settings, *, provider: ModelProvider, base_directory: Path, provided_tool_configurations: ProvidedToolConfigurations, configure_process_logging: bool = True)`. The `provider` is **required, already opened and owned by the caller**: the runtime never builds, opens or closes it, and keeps no ownership flag. `provided_tool_configurations` is required too (pass `{}` when the composition root provides none). In order:<br>1. Resolves paths.<br>2. Configures logging, when requested.<br>3. Builds the `MetricsRegistry(maximum_tracked_runs=settings.observability.maximum_tracked_runs)` and the event dispatcher (`build_event_dispatcher`; metrics always wired, preview limit from the observability settings).<br>4. Opens the checkpointer.<br>5. Builds the `RunBudgetLedger(provider.price_table, settings.run_budget, run_activity=metrics, maximum_tracked_runs=settings.observability.maximum_tracked_runs)` (one retention limit and one definition of a finished run for both) and the `ClaudeModelClient(provider, settings.retries, events, budget_ledger)`.<br>6. Builds the prompt library (`prompt_directories` + `default_prompt_directory()`).<br>7. Builds the tool registry (built-ins + `tool_modules`).<br>8. Builds the skill catalogue.<br>Exposes `settings`, `dependencies: AgentDependencies` (holding the provided tool configurations), `checkpointer`, `metrics: MetricsRegistry`, `validate_agent_tree(settings)` (the function above with this runtime's registry, provided configurations and catalogue) and `build_agent(settings, *, nested: bool = False)` (validates the tree, then builds; top-level agents get the runtime's checkpointer, `nested=True` agents, such as workflow nodes, get `None` and inherit the workflow's). Callers build their own `RunSettings` (overrides, run label and tags; the run budget is `settings.run_budget`). `__aexit__` closes everything it opened in reverse order, even when a step fails; the provider stays open for its owner. Agents receive the `ModelClient` through `AgentDependencies` and never see the provider. |
 | `__init__.py` | Re-exports. |
 
 ## Prompt templates shipped in `src/base_harness/prompt_templates/` (WP7)
@@ -371,9 +389,14 @@ the prompts stay cache-stable; `prompt_versions.json` is recorded with the versi
 ## Known limits (v1)
 
 - **No automatic context management** (R-F21, deferred). Threads are append-only and
-  grow without bound. A thread that reaches the context window fails with
-  `ModelContextWindowExceededError`, whose hint says to start a new thread or shorten
-  the inputs. The agents README documents this.
+  grow without bound. A thread whose request no longer fits the context window is
+  rejected by the API with a 400 and fails with `ModelRequestInvalidError`: the API
+  gives no stable signal for this cause, so the error carries the API message and a
+  hint that lists an over-long conversation among the causes (models.md). A generation
+  that fills the window while the model writes stops with
+  `model_context_window_exceeded` and fails with `ModelContextWindowExceededError`.
+  Either way the remedy is a new thread or shorter inputs. The agents README documents
+  this.
 - **Usage after a resume.** Metrics are in-process, and a resume is a new run (new run
   identifier, new invocation ids). After a crash and resume, `AgentResult.usage` covers
   only the calls made since the resume; `own_usage` comes from checkpointed state and is
@@ -389,8 +412,11 @@ input (template fields, the subset rule); settings validators (`kind`, prompt te
 names and emit tool names required; the derived tool name length);
 `validate_unique_agent_names` across trees; `validate_agent_tree` failures (bad tool
 config with its YAML context, a `configuration: null` binding without a provided
-configuration, missing skill); `HarnessRuntimeSettings()` valid with no provider; a
-strict output model (tuple and enum fields) accepting JSON emit arguments.
+configuration, missing skill, a tool schema that cannot be strict under
+`strict_tool_schemas`); `HarnessRuntimeSettings()` valid with no provider; a strict
+output model (tuple and enum fields) accepting JSON emit arguments, and a lax one
+rejecting `"3"` for an `int`; a subagent raising a non-`HarnessError` surfacing as
+`DelegationError` with the cause chained.
 
 **Integration tests** run the real agents through real graphs against `FakeClaudeServer`
 (protocol validation **on**) with the real SDK, on the `anthropic` surface (the layers
