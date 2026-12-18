@@ -20,7 +20,9 @@ Public names (all strict, frozen ``HarnessDataModel``s, built by ``MetricsRegist
     input of ``provider.price_table.cost_of_usage_by_model(...)`` for a caller that wants
     a cost;
   - ``render_summary() -> str``: multi-line text for the CLI (tokens, calls and counts,
-    sorted by key; never a cost). ``in`` counts are total input tokens.
+    sorted by key; never a cost). ``in`` counts are total input tokens; ``write`` is
+    the cache writes of both lifetimes. Every ``usage`` keeps the five-minute and
+    one-hour cache writes apart, because the provider prices them differently.
 
 Invariants: token usage comes only from ``ModelCallCompleted`` events; snapshots hold
 no prices and never change after construction.

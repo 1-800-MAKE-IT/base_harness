@@ -8,7 +8,8 @@ Public names (internal to ``observability``; ``trace_line_descriptions.py`` is t
 - ``describe_model_call(event) -> tuple[TraceLine, ...]``: ``ModelCallStarted`` has no
   line; ``ModelCallCompleted`` gives the full-only ``Thought:`` and ``Text:`` previews
   and the full-only ``Model:`` line (``in`` = total input tokens, cache reads and writes
-  included); failed calls, retries and refusal fallbacks always show.
+  included; ``write`` = cache writes of both lifetimes); failed calls, retries and
+  refusal fallbacks always show.
 - ``describe_tool_call(event) -> tuple[TraceLine, ...]``: ``Invoking`` (arguments as the
   preview) and ``Tool result`` / ``Tool error`` with the duration in milliseconds; a
   tool error shows its error code at every verbosity.

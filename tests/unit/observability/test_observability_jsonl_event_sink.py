@@ -4,9 +4,10 @@ Contract under test
 -------------------
 - The sink creates missing parent directories and appends one flushed line per event:
   ``{"event": <name>, "scope": {thread_id, run_identifier, agent_path, invocation_path},
-  "occurred_at", ...fields}`` with ``TokenUsage`` as a dict, tuples as lists, sorted
-  keys and non-ASCII text kept; ``provider_name`` is included for model calls, and the
-  run's label and tags for run starts.
+  "occurred_at", ...fields}`` with ``TokenUsage`` as a dict of its five counts (the
+  five-minute and one-hour cache writes kept apart), tuples as lists, sorted keys and
+  non-ASCII text kept; ``provider_name`` is included for model calls, and the run's
+  label and tags for run starts.
 - Reopening the same path appends; events written from many threads never interleave.
 - ``close()`` is idempotent; an event after ``close()`` raises ``ConfigurationError``,
   as does a path that cannot be opened (a directory).
@@ -42,8 +43,15 @@ SCOPE = EventScope(
     (AgentName("supervisor"), AgentName("analyst")),
     (InvocationIdentifier("i1"), InvocationIdentifier("i2")),
 )
+USAGE = TokenUsage(
+    input_tokens=1,
+    output_tokens=2,
+    cache_creation_five_minutes_input_tokens=3,
+    cache_creation_one_hour_input_tokens=5,
+    cache_read_input_tokens=4,
+)
 COMPLETED = ModelCallCompleted(
-    SCOPE, 12.5, ModelIdentifier("claude-opus-5-5"), "bedrock", TokenUsage(1, 2, 3, 4), 0.75,
+    SCOPE, 12.5, ModelIdentifier("claude-opus-5-5"), "bedrock", USAGE, 0.75,
     "tool_use", "Grüße", "", (ToolName("calculator"),), ("system@v1#abc",), None,
 )  # fmt: skip
 MISSING = StructuredOutputMissing(EventScope.unscoped(), 13.0, 1)
@@ -78,7 +86,8 @@ def test_writes_one_sorted_json_object_per_event(tmp_path: Path) -> None:
         "usage": {
             "input_tokens": 1,
             "output_tokens": 2,
-            "cache_creation_input_tokens": 3,
+            "cache_creation_five_minutes_input_tokens": 3,
+            "cache_creation_one_hour_input_tokens": 5,
             "cache_read_input_tokens": 4,
         },
         "latency_seconds": 0.75,

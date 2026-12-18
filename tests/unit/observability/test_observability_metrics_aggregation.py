@@ -60,6 +60,10 @@ def scope(run: RunIdentifier | None, *agent_names: str) -> EventScope:
     )
 
 
+def token_usage(input_count: int, output_count: int) -> TokenUsage:
+    return TokenUsage(input_tokens=input_count, output_tokens=output_count)
+
+
 def completed(
     event_scope: EventScope, usage: TokenUsage, model: ModelIdentifier = OPUS, latency: float = 1.0
 ) -> ModelCallCompleted:
@@ -87,18 +91,18 @@ def test_model_calls_aggregate_per_run_model_and_agent_path() -> None:
     analyst = scope(RUN_A, "analyst")
     fact_checker = scope(RUN_A, "analyst", "fact_checker")
 
-    registry.record(completed(analyst, TokenUsage(10, 1), latency=1.0))
-    registry.record(completed(analyst, TokenUsage(5, 2), model=SONNET, latency=3.0))
+    registry.record(completed(analyst, token_usage(10, 1), latency=1.0))
+    registry.record(completed(analyst, token_usage(5, 2), model=SONNET, latency=3.0))
     registry.record(ModelCallFailed(analyst, 0.0, OPUS, "anthropic", "model.overloaded", 0.5))
     registry.record(ModelCallRetried(analyst, 0.0, OPUS, "anthropic", 1, "model.overloaded", 2.0))
-    registry.record(completed(fact_checker, TokenUsage(100, 10), latency=2.0))
-    registry.record(completed(scope(RUN_B, "analyst"), TokenUsage(7, 7)))
+    registry.record(completed(fact_checker, token_usage(100, 10), latency=2.0))
+    registry.record(completed(scope(RUN_B, "analyst"), token_usage(7, 7)))
 
     run_a = registry.snapshot(RUN_A)
 
-    assert run_a.total_usage == TokenUsage(115, 13)
+    assert run_a.total_usage == token_usage(115, 13)
     assert run_a.models[OPUS] == ModelMetrics(
-        usage=TokenUsage(110, 11),
+        usage=token_usage(110, 11),
         call_count=3,
         failure_count=1,
         retry_count=1,
@@ -106,36 +110,38 @@ def test_model_calls_aggregate_per_run_model_and_agent_path() -> None:
         latency_total_seconds=3.5,
         latency_maximum_seconds=2.0,
     )
-    assert run_a.models[SONNET].usage == TokenUsage(5, 2)
-    assert run_a.agents["analyst"].usage == TokenUsage(15, 3)
+    assert run_a.models[SONNET].usage == token_usage(5, 2)
+    assert run_a.agents["analyst"].usage == token_usage(15, 3)
     assert run_a.agents["analyst"].model_call_count == 3
     assert run_a.agents["analyst"].model_failure_count == 1
-    assert run_a.agents["analyst/fact_checker"].usage == TokenUsage(100, 10)
-    assert registry.snapshot(RUN_B).total_usage == TokenUsage(7, 7)
-    assert registry.snapshot().total_usage == TokenUsage(122, 20)
+    assert run_a.agents["analyst/fact_checker"].usage == token_usage(100, 10)
+    assert registry.snapshot(RUN_B).total_usage == token_usage(7, 7)
+    assert registry.snapshot().total_usage == token_usage(122, 20)
 
 
 def test_events_without_a_run_identifier_count_only_globally() -> None:
     registry = MetricsRegistry(maximum_tracked_runs=16)
 
-    registry.record(completed(scope(RUN_A, "analyst"), TokenUsage(1, 1)))
-    registry.record(completed(scope(None, "judge"), TokenUsage(3, 4)))
+    registry.record(completed(scope(RUN_A, "analyst"), token_usage(1, 1)))
+    registry.record(completed(scope(None, "judge"), token_usage(3, 4)))
 
-    assert registry.snapshot().total_usage == TokenUsage(4, 5)
-    assert registry.snapshot(RUN_A).total_usage == TokenUsage(1, 1)
+    assert registry.snapshot().total_usage == token_usage(4, 5)
+    assert registry.snapshot(RUN_A).total_usage == token_usage(1, 1)
 
 
 def test_agent_run_finished_counts_runs_but_adds_no_usage() -> None:
     registry = MetricsRegistry(maximum_tracked_runs=16)
     analyst = scope(RUN_A, "analyst")
 
-    registry.record(completed(analyst, TokenUsage(10, 5)))
-    registry.record(AgentRunFinished(analyst, 0.0, 1, 0, TokenUsage(10, 5), 1.0, "succeeded", None))
-    registry.record(AgentRunFinished(analyst, 0.0, 1, 0, TokenUsage(10, 5), 1.0, "failed", "x.y"))
+    registry.record(completed(analyst, token_usage(10, 5)))
+    registry.record(
+        AgentRunFinished(analyst, 0.0, 1, 0, token_usage(10, 5), 1.0, "succeeded", None)
+    )
+    registry.record(AgentRunFinished(analyst, 0.0, 1, 0, token_usage(10, 5), 1.0, "failed", "x.y"))
 
     snapshot = registry.snapshot(RUN_A)
-    assert snapshot.total_usage == TokenUsage(10, 5)
-    assert snapshot.agents["analyst"].usage == TokenUsage(10, 5)
+    assert snapshot.total_usage == token_usage(10, 5)
+    assert snapshot.agents["analyst"].usage == token_usage(10, 5)
     assert snapshot.agents["analyst"].run_count == 2
     assert snapshot.agents["analyst"].failed_run_count == 1
 
@@ -184,8 +190,8 @@ def test_tools_outputs_verdicts_fallbacks_and_delegations_are_counted() -> None:
 def test_events_with_an_empty_agent_path_are_not_counted_per_agent() -> None:
     registry = MetricsRegistry(maximum_tracked_runs=16)
 
-    registry.record(completed(scope(RUN_A), TokenUsage(2, 2)))
+    registry.record(completed(scope(RUN_A), token_usage(2, 2)))
 
     snapshot = registry.snapshot(RUN_A)
-    assert snapshot.total_usage == TokenUsage(2, 2)
+    assert snapshot.total_usage == token_usage(2, 2)
     assert dict(snapshot.agents) == {}

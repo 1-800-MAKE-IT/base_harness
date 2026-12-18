@@ -8,9 +8,9 @@ Contract under test
   run's identical invocation ids never mix in; an unmatched prefix gives zero usage.
 - Reading a run the registry does not hold raises ``ConfigurationError`` naming it.
 - Past ``maximum_tracked_runs`` the least recently used **finished** run (recorded to
-  or read) is dropped, and reading it raises; a running run (an open invocation) is
-  never dropped, even past the limit. The global total keeps every event. A limit
-  below 1 raises ``ConfigurationError``.
+  or read) is dropped and reading it raises; a running run is never dropped. The global
+  total keeps every event; a limit below 1 raises ``ConfigurationError``.
+- ``is_running`` is true only while a run has an open invocation.
 - Recording into two runs from many threads at once loses nothing.
 """
 
@@ -74,21 +74,33 @@ def invocations(*identifiers: str) -> tuple[InvocationIdentifier, ...]:
 def test_usage_for_sums_an_invocation_and_everything_beneath_it() -> None:
     registry = MetricsRegistry(maximum_tracked_runs=16)
     for event in (
-        call_in("run-a", (SUPERVISOR,), TokenUsage(1, 0)),  # the loop
-        call_in("run-a", (SUPERVISOR,), TokenUsage(2, 0)),  # its gate, same invocation
-        call_in("run-a", (SUPERVISOR, FIRST_CHECK), TokenUsage(10, 0)),
-        call_in("run-a", (SUPERVISOR, FIRST_CHECK, ("verifier", "v1")), TokenUsage(20, 0)),
-        call_in("run-a", (SUPERVISOR, SECOND_CHECK), TokenUsage(100, 0)),
-        call_in("run-a", (("supervisor", "s2"),), TokenUsage(1000, 0)),
-        call_in("run-b", (SUPERVISOR, FIRST_CHECK), TokenUsage(5000, 0)),
+        call_in("run-a", (SUPERVISOR,), TokenUsage(input_tokens=1, output_tokens=0)),  # the loop
+        call_in(
+            "run-a", (SUPERVISOR,), TokenUsage(input_tokens=2, output_tokens=0)
+        ),  # its gate, same invocation
+        call_in("run-a", (SUPERVISOR, FIRST_CHECK), TokenUsage(input_tokens=10, output_tokens=0)),
+        call_in(
+            "run-a",
+            (SUPERVISOR, FIRST_CHECK, ("verifier", "v1")),
+            TokenUsage(input_tokens=20, output_tokens=0),
+        ),
+        call_in("run-a", (SUPERVISOR, SECOND_CHECK), TokenUsage(input_tokens=100, output_tokens=0)),
+        call_in("run-a", (("supervisor", "s2"),), TokenUsage(input_tokens=1000, output_tokens=0)),
+        call_in("run-b", (SUPERVISOR, FIRST_CHECK), TokenUsage(input_tokens=5000, output_tokens=0)),
     ):
         registry.record(event)
 
     run_a = RunIdentifier("run-a")
-    assert registry.usage_for(run_a, invocations("s1", "f1")) == TokenUsage(30, 0)
-    assert registry.usage_for(run_a, invocations("s1", "f2")) == TokenUsage(100, 0)
-    assert registry.usage_for(run_a, invocations("s1")) == TokenUsage(133, 0)
-    assert registry.usage_for(run_a, ()) == TokenUsage(1133, 0)
+    assert registry.usage_for(run_a, invocations("s1", "f1")) == TokenUsage(
+        input_tokens=30, output_tokens=0
+    )
+    assert registry.usage_for(run_a, invocations("s1", "f2")) == TokenUsage(
+        input_tokens=100, output_tokens=0
+    )
+    assert registry.usage_for(run_a, invocations("s1")) == TokenUsage(
+        input_tokens=133, output_tokens=0
+    )
+    assert registry.usage_for(run_a, ()) == TokenUsage(input_tokens=1133, output_tokens=0)
     assert registry.usage_for(run_a, invocations("s1", "f9")) == TokenUsage.ZERO
 
 
@@ -106,16 +118,22 @@ def test_least_recently_used_finished_run_is_dropped_past_the_limit() -> None:
     registry = MetricsRegistry(maximum_tracked_runs=3)
 
     registry.record(started_in("run-a"))  # run-a keeps an open invocation
-    registry.record(call_in("run-a", (SUPERVISOR,), TokenUsage(1, 0)))
-    registry.record(call_in("run-b", (SUPERVISOR,), TokenUsage(2, 0)))
-    registry.record(call_in("run-c", (SUPERVISOR,), TokenUsage(4, 0)))
+    registry.record(call_in("run-a", (SUPERVISOR,), TokenUsage(input_tokens=1, output_tokens=0)))
+    registry.record(call_in("run-b", (SUPERVISOR,), TokenUsage(input_tokens=2, output_tokens=0)))
+    registry.record(call_in("run-c", (SUPERVISOR,), TokenUsage(input_tokens=4, output_tokens=0)))
     registry.snapshot(RunIdentifier("run-b"))  # reading makes run-b recently used
-    registry.record(call_in("run-d", (SUPERVISOR,), TokenUsage(8, 0)))
+    registry.record(call_in("run-d", (SUPERVISOR,), TokenUsage(input_tokens=8, output_tokens=0)))
 
-    assert registry.usage_for(RunIdentifier("run-a"), ()) == TokenUsage(1, 0)
-    assert registry.usage_for(RunIdentifier("run-b"), ()) == TokenUsage(2, 0)
-    assert registry.usage_for(RunIdentifier("run-d"), ()) == TokenUsage(8, 0)
-    assert registry.snapshot().total_usage == TokenUsage(15, 0)
+    assert registry.usage_for(RunIdentifier("run-a"), ()) == TokenUsage(
+        input_tokens=1, output_tokens=0
+    )
+    assert registry.usage_for(RunIdentifier("run-b"), ()) == TokenUsage(
+        input_tokens=2, output_tokens=0
+    )
+    assert registry.usage_for(RunIdentifier("run-d"), ()) == TokenUsage(
+        input_tokens=8, output_tokens=0
+    )
+    assert registry.snapshot().total_usage == TokenUsage(input_tokens=15, output_tokens=0)
 
     with pytest.raises(ConfigurationError, match="run-c"):
         registry.usage_for(RunIdentifier("run-c"), ())
@@ -126,15 +144,29 @@ def test_running_runs_are_kept_past_the_limit_until_they_finish() -> None:
 
     registry.record(started_in("run-a"))
     registry.record(started_in("run-b"))
-    registry.record(call_in("run-a", (SUPERVISOR,), TokenUsage(1, 0)))
+    registry.record(call_in("run-a", (SUPERVISOR,), TokenUsage(input_tokens=1, output_tokens=0)))
 
-    assert registry.usage_for(RunIdentifier("run-a"), ()) == TokenUsage(1, 0)
+    assert registry.usage_for(RunIdentifier("run-a"), ()) == TokenUsage(
+        input_tokens=1, output_tokens=0
+    )
     assert registry.usage_for(RunIdentifier("run-b"), ()) == TokenUsage.ZERO
 
     registry.record(finished_in("run-a"))
 
     with pytest.raises(ConfigurationError, match="run-a"):
         registry.usage_for(RunIdentifier("run-a"), ())
+
+
+def test_is_running_follows_open_invocations() -> None:
+    registry = MetricsRegistry(maximum_tracked_runs=16)
+    registry.record(started_in("run-a"))
+    registry.record(started_in("run-a"))  # a nested invocation
+    registry.record(finished_in("run-a"))
+    assert registry.is_running(RunIdentifier("run-a"))
+
+    registry.record(finished_in("run-a"))
+    assert not registry.is_running(RunIdentifier("run-a"))
+    assert not registry.is_running(RunIdentifier("run-z"))
 
 
 def test_limit_below_one_raises_configuration_error() -> None:
@@ -145,8 +177,8 @@ def test_limit_below_one_raises_configuration_error() -> None:
 def test_concurrent_recording_loses_nothing() -> None:
     registry = MetricsRegistry(maximum_tracked_runs=16)
     calls = (
-        call_in("run-a", (SUPERVISOR,), TokenUsage(1, 1)),
-        call_in("run-b", (SUPERVISOR,), TokenUsage(1, 1)),
+        call_in("run-a", (SUPERVISOR,), TokenUsage(input_tokens=1, output_tokens=1)),
+        call_in("run-b", (SUPERVISOR,), TokenUsage(input_tokens=1, output_tokens=1)),
     )
 
     def record_many(thread_index: int) -> None:
@@ -160,7 +192,9 @@ def test_concurrent_recording_loses_nothing() -> None:
         thread.join()
 
     run_a = registry.snapshot(RunIdentifier("run-a"))
-    assert registry.snapshot().total_usage == TokenUsage(2000, 2000)
-    assert run_a.total_usage == TokenUsage(1000, 1000)
+    assert registry.snapshot().total_usage == TokenUsage(input_tokens=2000, output_tokens=2000)
+    assert run_a.total_usage == TokenUsage(input_tokens=1000, output_tokens=1000)
     assert run_a.models["claude-opus-5-5"].call_count == 1000
-    assert registry.usage_for(RunIdentifier("run-b"), ()) == TokenUsage(1000, 1000)
+    assert registry.usage_for(RunIdentifier("run-b"), ()) == TokenUsage(
+        input_tokens=1000, output_tokens=1000
+    )

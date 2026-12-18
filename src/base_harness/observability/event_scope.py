@@ -12,7 +12,7 @@ Public names:
     entry of ``agent_path`` (the same length), so two runs of the same agent in one run
     have distinct invocation paths even though their agent paths are equal.
 - ``EventScope.unscoped() -> EventScope`` (classmethod): ``None`` ids and empty paths,
-  for work outside a run (eval judges, unit tests).
+  for work outside any run (unit tests and other code that emits no run events).
 
 Inputs and outputs: scopes are built inside runs by ``runtime.RunContext.event_scope()``
 and attached to every event (``events.py``); sinks read them.

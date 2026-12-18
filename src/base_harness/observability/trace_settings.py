@@ -9,8 +9,9 @@ Public names:
   - ``trace_verbosity: TraceVerbosity`` (default ``TraceVerbosity.SUMMARY``);
   - ``max_preview_characters: int`` (default 400, at least 1): the longest preview a
     trace line shows;
-  - ``maximum_tracked_runs: int`` (default 1024, at least 1): how many finished runs
-    the composition root's ``MetricsRegistry`` keeps;
+  - ``maximum_tracked_runs: int`` (default 1024, at least 1): how many runs the
+    composition root's ``MetricsRegistry`` keeps (only finished runs are dropped); the
+    run budget ledger follows the same retention, through ``MetricsRegistry.is_running``;
   - ``jsonl_event_path: Path | None`` (default ``None``, meaning no JSONL export).
 
 Invariants:
@@ -58,8 +59,9 @@ class ObservabilitySettings(HarnessSettings):
         default=1024,
         ge=1,
         description=(
-            "How many runs the metrics registry keeps; only finished runs are dropped, "
-            "least recently used first."
+            "How many runs the metrics registry (and the run budget ledger, which follows "
+            "the same retention) keeps; only finished runs are dropped, least recently "
+            "used first."
         ),
     )
     jsonl_event_path: Path | None = Field(

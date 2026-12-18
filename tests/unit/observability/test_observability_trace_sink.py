@@ -60,8 +60,8 @@ def captured_messages(
 def test_each_line_is_one_info_record_in_order(caplog: pytest.LogCaptureFixture) -> None:
     sink = TraceLoggingSink(logging.getLogger(LOGGER_NAME), TraceVerbosity.FULL, 400)
     completed = ModelCallCompleted(
-        SCOPE, 0.0, OPUS, "anthropic", TokenUsage(1, 2), 0.5, "end_turn", "Done.", "Think.",
-        (), (), None,
+        SCOPE, 0.0, OPUS, "anthropic", TokenUsage(input_tokens=1, output_tokens=2), 0.5,
+        "end_turn", "Done.", "Think.", (), (), None,
     )  # fmt: skip
 
     messages = captured_messages(caplog, sink, completed)

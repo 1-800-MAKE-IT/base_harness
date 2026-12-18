@@ -20,6 +20,9 @@ Public names:
     prefix (``()`` = the whole run): the invocation and everything beneath it (its gate,
     structured-output retries, refused calls, fallbacks and subagent invocations, failed
     ones included). A prefix that matches nothing gives zero usage.
+  - ``is_running(run_identifier) -> bool``: whether the run has an open invocation
+    (``False`` when not held); never raises, never marks the run recently used. The run
+    budget ledger uses it to drop only finished runs.
 
 Errors: ``ConfigurationError`` (with ``run_identifier`` and ``maximum_tracked_runs`` in
 ``details``) when ``snapshot`` or ``usage_for`` names a run the registry does not hold:
@@ -28,9 +31,9 @@ returns silently wrong numbers.
 
 Invariants:
 - Past ``maximum_tracked_runs`` runs, the least recently used **finished** run (no open
-  invocation) is dropped. Recording to, or reading, a run makes it the most recently
-  used. A running run is never dropped, so while more runs than the limit are running,
-  all of them are kept. The global total keeps every event.
+  invocation) is dropped; recording to, or reading, a run makes it the most recently
+  used. A running run is never dropped, even past the limit. The global total keeps
+  every event.
 - Metrics are in-process only: nothing is persisted, so after a resume they cover only
   the calls made since.
 
@@ -142,6 +145,13 @@ class MetricsRegistry:
 
     # ---- Reading ----
 
+    def is_running(self, run_identifier: RunIdentifier) -> bool:
+        """Return whether the run has an open invocation (``False`` when not held)."""
+        with self._lock:
+            tracked_run = self._runs.get(run_identifier)
+
+            return tracked_run is not None and tracked_run.open_invocation_count > 0
+
     def snapshot(self, run_identifier: RunIdentifier | None = None) -> MetricsSnapshot:
         """Return the metrics of one run, or the global ones for ``None``."""
         with self._lock:
@@ -176,9 +186,8 @@ class MetricsRegistry:
             raise ConfigurationError(
                 f"The metrics registry holds no run {run_identifier!r}.",
                 hint=(
-                    "Either no event of this run reached the registry (wire a MetricsSink "
-                    "over this registry into the run's dispatcher), or the run finished and "
-                    "was dropped (raise `maximum_tracked_runs`)."
+                    "No event of this run reached the registry (wire a MetricsSink into its "
+                    "dispatcher), or it finished and was dropped (raise maximum_tracked_runs)."
                 ),
                 details={
                     "run_identifier": run_identifier,

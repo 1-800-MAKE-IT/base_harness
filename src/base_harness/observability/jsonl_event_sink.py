@@ -8,9 +8,10 @@ Public names:
   satisfies ``EventSink`` structurally.
   - ``handle(event)`` writes one line ``{"event": <event_name>, "scope": {"thread_id",
     "run_identifier", "agent_path": [...], "invocation_path": [...]}, "occurred_at",
-    ...every other field}``, with ``TokenUsage`` values as dicts of their four counts,
-    tuples as lists, sorted keys and non-ASCII text kept; then flushes. Writing and
-    flushing happen under a ``threading.Lock``, so concurrent events never interleave.
+    ...every other field}``, with ``TokenUsage`` values as dicts of their five counts
+    (five-minute and one-hour cache writes apart), tuples as lists, sorted keys and
+    non-ASCII text kept; then flushes. Writing and flushing happen under a
+    ``threading.Lock``, so concurrent events never interleave.
   - ``close()`` closes the file; calling it again does nothing.
 
 Errors:

@@ -55,6 +55,9 @@ ROOT = EventScope(
 OPUS = ModelIdentifier("claude-opus-5-5")
 LABELS = ("analyst_system@v3#abcdef123456",)
 QUERY = ToolName("sqlite_query")
+RUN_USAGE = TokenUsage(input_tokens=300, output_tokens=1100, cache_read_input_tokens=4900)
+FAILED_RUN_USAGE = TokenUsage(input_tokens=10, output_tokens=5)
+CALL_USAGE = TokenUsage(input_tokens=300, output_tokens=340, cache_read_input_tokens=900)
 
 ENTERING = (
     "> Entering agent analyst (gated_react) [thread 3f2a…] label: nightly tags: sales, eu "
@@ -88,27 +91,23 @@ GOLDEN_CASES: list[tuple[HarnessEvent, tuple[str, ...], tuple[str, ...]]] = [
         (ENTERING, "  Task: Analyse the sales"),
     ),
     (
-        AgentRunFinished(ROOT, 0.0, 4, 6, TokenUsage(300, 1100, 0, 4900), 12.44, "succeeded", None),
+        AgentRunFinished(ROOT, 0.0, 4, 6, RUN_USAGE, 12.44, "succeeded", None),
         (FINISHED,),
         (FINISHED,),
     ),
     (
-        AgentRunFinished(ROOT, 0.0, 1, 0, TokenUsage(10, 5), 0.25, "failed", "model.refused"),
+        AgentRunFinished(ROOT, 0.0, 1, 0, FAILED_RUN_USAGE, 0.25, "failed", "model.refused"),
         (FINISHED_FAILED,),
         (FINISHED_FAILED,),
     ),
     (ModelCallStarted(ROOT, 0.0, OPUS, "anthropic", 3, LABELS), (), ()),
     (
         ModelCallCompleted(
-            ROOT, 0.0, OPUS, "anthropic", TokenUsage(300, 340, 0, 900), 2.314, "tool_use",
+            ROOT, 0.0, OPUS, "anthropic", CALL_USAGE, 2.314, "tool_use",
             "Let me query.", "Need the totals.", (QUERY,), LABELS, "req_1",
         ),
         (),
-        (
-            "  Thought: Need the totals.",
-            "  Text: Let me query.",
-            MODEL_LINE,
-        ),
+        ("  Thought: Need the totals.", "  Text: Let me query.", MODEL_LINE),
     ),
     (
         ModelCallFailed(ROOT, 0.0, OPUS, "bedrock", "model.rate_limited", 0.5),

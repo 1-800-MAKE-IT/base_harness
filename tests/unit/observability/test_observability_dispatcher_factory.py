@@ -41,8 +41,8 @@ SCOPE = EventScope(
     ThreadId("t"), RunIdentifier("run-1"), (AgentName("analyst"),), (InvocationIdentifier("i"),)
 )
 COMPLETED = ModelCallCompleted(
-    SCOPE, 0.0, ModelIdentifier("claude-opus-5-5"), "anthropic", TokenUsage(3, 4), 1.0,
-    "end_turn", "", "", (), (), None,
+    SCOPE, 0.0, ModelIdentifier("claude-opus-5-5"), "anthropic",
+    TokenUsage(input_tokens=3, output_tokens=4), 1.0, "end_turn", "", "", (), (), None,
 )  # fmt: skip
 
 
@@ -58,7 +58,9 @@ def test_metrics_and_trace_sinks_are_always_wired(caplog: pytest.LogCaptureFixtu
         dispatcher.emit(COMPLETED)
 
     assert closeables == ()
-    assert registry.usage_for(RunIdentifier("run-1"), ()) == TokenUsage(3, 4)
+    assert registry.usage_for(RunIdentifier("run-1"), ()) == TokenUsage(
+        input_tokens=3, output_tokens=4
+    )
     assert [record.name for record in caplog.records] == [TRACE_LOGGER_NAME]
     assert caplog.records[0].getMessage().startswith("  Model: claude-opus-5-5 via anthropic")
     assert dispatcher.preview("abcdefgh") == "abcd…"
