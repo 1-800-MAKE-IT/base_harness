@@ -9,8 +9,7 @@ This package re-exports, from its modules:
   ``new_run_identifier``, ``new_invocation_identifier``, ``validate_agent_name``,
   ``validate_tool_name``, ``validate_model_identifier`` and the Pydantic field aliases
   ``AgentNameField``, ``ToolNameField`` and ``ModelIdentifierField``.
-- ``usage.py``: ``TokenUsage``, ``TokenUsageDict`` and the reducer
-  ``add_token_usage_dicts``.
+- ``usage.py``: ``TokenUsage`` and ``TokenUsageDict``.
 - ``messages.py``: ``ConversationMessage``, ``ContentBlockParameter`` and the message
   helpers ``user_text_message``, ``tool_result_block``, ``user_tool_results_message``
   and ``text_of_message``.
@@ -54,7 +53,7 @@ from base_harness.types.messages import (
     user_tool_results_message,
 )
 from base_harness.types.tool_calls import ToolCall, tool_calls_in_message
-from base_harness.types.usage import TokenUsage, TokenUsageDict, add_token_usage_dicts
+from base_harness.types.usage import TokenUsage, TokenUsageDict
 
 __all__ = [
     "AgentName",
@@ -77,7 +76,6 @@ __all__ = [
     "ToolName",
     "ToolNameField",
     "TraceVerbosity",
-    "add_token_usage_dicts",
     "new_invocation_identifier",
     "new_run_identifier",
     "new_thread_id",

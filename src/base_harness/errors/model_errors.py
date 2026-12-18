@@ -146,8 +146,8 @@ class ModelBudgetExceededError(ModelError):
 
     error_code = ErrorCode.MODEL_BUDGET_EXCEEDED
     default_hint = (
-        "Raise the run budget (RunSettings.budget or the default run budget), or lower the "
-        "effort and the model call caps."
+        "Raise the run budget (HarnessRuntimeSettings.run_budget), or lower the effort and "
+        "the model call caps."
     )
 
 

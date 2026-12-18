@@ -2,21 +2,26 @@
 
 Contract
 --------
-This top-level package is the public entry point of the library. The library targets
-Anthropic Claude models served by Amazon Bedrock and is organised as a flat set of
-subpackages, each a folder of small single-purpose modules:
+This top-level package is the public entry point of the library. The library runs
+Claude through the Anthropic API or Amazon Bedrock, chosen by the injected
+``ModelProvider``, and is a flat set of subpackages in layers (architecture §1), each a
+folder of small single-purpose modules:
 
-- ``errors``: the central error catalogue (every raised error is a ``HarnessError``).
-- ``types``: shared custom types (identifiers, token usage, message helpers).
-- ``config``: YAML loading, environment interpolation and the frozen settings base.
-- ``observability``, ``runtime``, ``checkpointing``: events, traces, metrics,
-  run-context cascade through ``RunnableConfig``, and LangGraph checkpointers.
-- ``models``, ``prompts``, ``tools``, ``tool_library``: the Bedrock model client,
-  Jinja prompts with versioning, the tool system and the built-in tools.
-- ``skills``, ``structured_output``: Claude-Code-style skills and self-healing output.
+- ``errors``, ``types``: the central error catalogue (every raised error is a
+  ``HarnessError``) and shared custom types (identifiers, token usage, messages).
+- ``config``: the one strict settings pipeline (``load_settings``,
+  ``validate_settings``), ``FrozenMapping``, ``updated_settings`` and the settings bases.
+- ``providers``, ``observability``, ``runtime``, ``checkpointing``: the ``ModelProvider``
+  seam (Anthropic API and Bedrock; the only package that builds SDK clients), events,
+  traces and metrics, the run-context cascade through ``RunnableConfig``, and LangGraph
+  checkpointers.
+- ``models``, ``prompts``, ``tools``, ``tool_library``: the provider-neutral Claude model
+  client, Jinja prompts with versioning (default templates in ``prompt_templates``), the
+  tool system and the built-in tools.
+- ``skills``, ``structured_output``: Claude-Code-style skills and validated output.
 - ``agents``: ``ReactAgent``, ``GatedReactAgent`` and ``SupervisorAgent``.
-- ``composition``: reusable wiring that builds all of the above from YAML.
-- ``testing``: a fake Bedrock server for offline tests (never imported by the core).
+- ``composition``: reusable wiring that builds all of the above from settings.
+- ``testing``: a fake Claude server for offline tests (never imported by the library).
 
 Import from the subpackages directly (for example
 ``from base_harness.agents import ReactAgent``). This module deliberately re-exports

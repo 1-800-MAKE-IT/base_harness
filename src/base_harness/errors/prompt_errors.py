@@ -66,7 +66,4 @@ class PromptManifestError(PromptError):
     """A ``prompt_versions.json`` manifest is invalid."""
 
     error_code = ErrorCode.PROMPT_MANIFEST_INVALID
-    default_hint = (
-        "Fix the manifest JSON, or regenerate it with "
-        "`base-harness-prompts record`."
-    )
+    default_hint = "Fix the manifest JSON, or regenerate it with `base-harness-prompts record`."
