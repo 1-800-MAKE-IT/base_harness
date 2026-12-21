@@ -49,41 +49,65 @@ delete the fields `attempt_number`, `tool_call_count`, `thinking_preview` and
   - `preview(value: str | Mapping[str, object]) -> str` returns a single-line preview,
     truncated to `max_preview_characters`. A mapping is serialised with
     `json.dumps(sort_keys=True, default=str)`.
-- The current `preview_text` and `preview_mapping` logic moves in as private helpers;
-  `text_preview.py` is deleted.
+- The current `preview_text` and `preview_mapping` logic moves in as private helpers,
+  and `text_preview.py` is deleted. This is the only place previews are truncated.
 
 ## Trace logs (LangChain-style)
 
-### `trace_wording.py` (+, target 180 lines)
-- `@dataclass(frozen=True, slots=True) class TraceLine{text: str, outcome: TraceOutcome | None, minimum_verbosity: TraceVerbosity}`.
-- `TraceOutcome = Literal["success", "failure", "warning"]`.
-- `describe_event(event: HarnessEvent) -> tuple[TraceLine, ...]`.
-- The wording is **moved unchanged** from `trace_line.py`, `trace_line_descriptions.py`
-  and `trace_call_lines.py`, for the 10 kept events only. Remove every mention of
-  invocations, retries, fallbacks and delegation events.
+**Previews are truncated once, at emission.** Emitters build every preview field with
+`EventDispatcher.preview`, so the trace never shortens a preview again.
 
-### `trace_formatting.py` (R, target 80 lines)
-`format_trace_lines(event, verbosity: TraceVerbosity) -> tuple[tuple[str, TraceOutcome | None], ...]`
-keeps the lines whose `minimum_verbosity` is within `verbosity`. It indents each line by
-two spaces per entry in `event.scope.agent_path` beyond the first, which is the landed
-layout rule.
+### `trace_wording.py` (+, target 180 lines)
+It merges `trace_line.py`, `trace_line_descriptions.py` and `trace_call_lines.py`,
+**moved unchanged**:
+- the landed `TraceLine` dataclass (`text`, `preview`, `separator`, `closing`,
+  `full_only`, `boundary`);
+- `preview_line`, `outcome_text` and `describe_event(event) -> tuple[TraceLine, ...]`.
+
+Exactly these changes:
+- it words the 10 kept events only, and removes every mention of invocations, retries,
+  fallbacks, delegation events, thinking previews and attempt numbers;
+- the `GateVerdictIssued` line text becomes
+  `f"Gate: {verdict}{_listed('prompts', event.prompt_version_labels)}"`, with the
+  feedback preview attached as before.
+
+### `trace_formatting.py` (~, target 60 lines)
+`format_trace_lines(event, *, verbosity: TraceVerbosity) -> tuple[str, ...]`. It is the
+landed function minus `max_preview_characters`: at `full` verbosity a line's preview is
+appended as is (`text + separator + preview + closing`). The landed rules for
+`silent`, `full_only`, `boundary` and indentation stay unchanged.
 
 ### `trace_sink.py` (~)
-`TRACE_LOGGER_NAME = "base_harness.trace"`, `TRACE_OUTCOME_ATTRIBUTE = "trace_outcome"`.
-`TraceLoggingSink(verbosity: TraceVerbosity)`: `handle(event)` logs each formatted line
-at INFO on the trace logger, with `extra={TRACE_OUTCOME_ATTRIBUTE: outcome}`.
+- `TRACE_LOGGER_NAME`, `TRACE_OUTCOME_ATTRIBUTE`, `TraceOutcome` and the per-event
+  outcome rule stay as landed, minus the deleted events.
+- `TraceLoggingSink(verbosity: TraceVerbosity)` takes no preview length.
+  `handle(event)` logs each line of `format_trace_lines(event, verbosity=...)` at INFO on
+  the trace logger, with `extra={TRACE_OUTCOME_ATTRIBUTE: outcome}` when the event has
+  an outcome.
 
 ## Metrics (process level plus per run; L2)
 
 ### `metrics_snapshot.py` (~)
 Keep `ModelMetrics`, `AgentMetrics`, `ToolMetrics`, `OutputMetrics` and `MetricsSnapshot`
-as landed, with these changes:
-- delete every retry and fallback field and every invocation field;
-- add `estimated_cost: float` to `ModelMetrics`, and `total_estimated_cost: float` to
-  `MetricsSnapshot` (the sum of the known costs);
-- add `MetricsSnapshot.summary_lines() -> tuple[str, ...]`, the CLI summary: one line
-  per model (calls, tokens, cost), then one total line. This is the only formatter;
-  graphs and evals use it.
+as landed, with exactly these changes:
+- **Delete** these fields, which belonged to deleted events:
+  - `ModelMetrics.retry_count`;
+  - `OutputMetrics.missing_count`;
+  - `MetricsSnapshot.refusal_fallback_count`, `delegation_count` and
+    `delegation_failure_count`.
+- **Add** `ModelMetrics.estimated_cost: float | None`: the sum of that model's call
+  costs. It is `None` once any call of the model had no price (`estimated_cost is None`
+  on its `ModelCallCompleted`). It starts at `0.0`. The rule is
+  `None if either is None else total + cost`.
+- **Add** `MetricsSnapshot.total_estimated_cost: float | None`: the sum over the models,
+  `None` if any model's cost is `None`, and `0.0` with no models.
+- **Add** `MetricsSnapshot.summary_lines() -> tuple[str, ...]`, the CLI summary and the
+  only formatter (graphs and evals use it). It returns one line per model, sorted by
+  model id, then one total line:
+  - `f"{model}: {m.call_count} calls, {m.usage.total_input_tokens} input tokens ({m.usage.cache_read_input_tokens} cache reads), {m.usage.output_tokens} output tokens, {cost_text(m.estimated_cost)}"`;
+  - `f"total: {sum of call_count} calls, {total_usage.total_input_tokens} input tokens ({total_usage.cache_read_input_tokens} cache reads), {total_usage.output_tokens} output tokens, {cost_text(total_estimated_cost)}"`.
+  The private `cost_text(cost)` gives `"cost unknown"` for `None`, otherwise
+  `f"cost ${cost:.4f}"`.
 
 ### `metrics_accumulator.py` (~)
 `MetricsAccumulator.record(event)` and `snapshot() -> MetricsSnapshot`, as landed, without
@@ -111,7 +135,7 @@ tracked-run limit and eviction.
 | `jsonl_event_sink.py` (=) | Unchanged: one JSON object per event per line, with `event_name`. |
 | `logging_configuration.py` (~, target 150) | `LoggingSettings(HarnessSettings){level: LogLevelName = "INFO", use_colour: bool = True, log_file_path: Path \| None = None, quiet_loggers: tuple[str, ...] = (<landed default>)}`. **Delete** `trace_level` and `json_format`. `configure_logging(settings)` keeps its landed behaviour, minus JSON. `ConsoleFormatter` moves in from `log_formatters.py` (colour by `TRACE_OUTCOME_ATTRIBUTE` when `use_colour`). |
 | `observability_settings.py` (~, renamed from `trace_settings.py`) | `ObservabilitySettings(HarnessSettings){trace_verbosity: TraceVerbosity = TraceVerbosity.SUMMARY, max_preview_characters: int = Field(default=400, ge=1), jsonl_event_path: Path \| None = None}`. **Delete** `maximum_tracked_runs`. |
-| `__init__.py` (~) | Re-export exactly the public names in this contract. |
+| `__init__.py` (~) | Re-export exactly: `EventScope`, `HarnessEvent`, `event_name`, the 10 event classes, `EventSink`, `EventDispatcher`, `TraceLoggingSink`, `TRACE_LOGGER_NAME`, `TRACE_OUTCOME_ATTRIBUTE`, `TraceOutcome`, `MetricsRegistry`, `MetricsSink`, `MetricsSnapshot`, `ModelMetrics`, `AgentMetrics`, `ToolMetrics`, `OutputMetrics`, `JsonlEventSink`, `LoggingSettings`, `configure_logging` and `ObservabilitySettings`. The trace wording, the formatting and `MetricsAccumulator` stay internal; tests import them from their modules. |
 
 **Delete:** `event_scope.py`, `text_preview.py`, `trace_line.py`,
 `trace_line_descriptions.py`, `trace_call_lines.py`, `dispatcher_factory.py`,
@@ -125,6 +149,6 @@ dispatcher and its sinks itself (agents.md, composition).
 | `test_observability_event_dispatcher.py` | 3: every sink gets each event; a failing sink is logged and the others still run; `preview` truncates text and serialises a mapping. |
 | `test_observability_trace_golden_lines.py` | 1 parametrised test, one golden line per kept event at `full` verbosity, plus 1 test showing `summary` hides the full-only lines and that indentation follows the agent depth. |
 | `test_observability_trace_sink.py` | 1: lines are logged at INFO with their outcome attribute. |
-| `test_observability_metrics.py` | 3: model usage and cost are aggregated; the process totals span two runs; `finish_run` returns and removes the run. |
+| `test_observability_metrics.py` | 4: model usage and cost are aggregated, and an unpriced call makes the model's cost and the total `None`; the process totals span two runs; `finish_run` returns and removes the run; `summary_lines` gives the exact lines for one priced and one unpriced model. |
 | `test_observability_jsonl_event_sink.py` | 1: two events give two JSON lines with their `event_name`. |
 | `test_observability_logging_configuration.py` | 2: it is idempotent; colour applies only when `use_colour` is set. |

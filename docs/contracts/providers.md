@@ -29,17 +29,24 @@ class ModelProvider(Protocol):
   as landed.
 - Add to both provider settings:
   `max_retries: int = Field(default=2, ge=0, le=10, description="Retries the SDK makes for rate limits, overloads and connection errors.")`.
+- Add one method to `TimeoutSettings`:
+  `def sdk_timeout(self) -> anthropic.Timeout`, which returns
+  `Timeout(self.request_timeout_seconds, connect=self.connect_timeout_seconds)`. It is
+  the logic moved from `client_construction_options.py`.
 - Defaults are written as `Field(default=...)` / `Field(default_factory=ImmutableMapping)`
   (core.md).
 
 ### `model_pricing.py` (=)
 `ModelPrice` with `cost_of(usage)`, and `PriceTable` with `price_for` and `cost_of`,
-unchanged. Delete `cost_of_usage_by_model` only if nothing uses it after the cuts.
+unchanged. **Delete** `PriceTable.cost_of_usage_by_model` and its test. Costs now reach
+the metrics per call, through `ModelCallCompleted.estimated_cost`.
 
 ### `anthropic_provider.py` (~, target 70 lines)
 `AnthropicProvider(settings: AnthropicProviderSettings)` builds the client **in
 `__init__`**:
-`AsyncAnthropic(base_url=settings.base_url, timeout=<httpx.Timeout from settings.timeouts>, max_retries=settings.max_retries)`.
+`AsyncAnthropic(base_url=settings.base_url, timeout=settings.timeouts.sdk_timeout(), max_retries=settings.max_retries)`.
+A `base_url` of `None` is passed as is: the SDK then resolves its own endpoint, exactly
+as when the argument is omitted. The same holds for both Bedrock clients.
 - `provider_name` is `"anthropic"`.
 - `native_model_identifier` is the identity.
 - `translate_provider_error` returns `None`.
@@ -92,5 +99,7 @@ Delete every file in `tests/unit/providers/` except the four rewritten here.
   - the native id comes from the prefix, or from an override;
   - the missing-credentials `RuntimeError` translates to `ModelAuthenticationError`.
 - `tests/integration/providers/test_providers_fake_server_round_trip.py`: keep. One
-  `messages.create` round trip per surface against `FakeClaudeServer`, adapted to the
-  new testing API (testing.md).
+  `messages.create` round trip per surface against `FakeClaudeServer`. WP-L5 has already
+  adapted it to the new testing API. WP-L3b changes only its provider assertions:
+  - the client's `max_retries` equals the settings' value;
+  - the provider is used with `async with` and no lifecycle checks.
