@@ -268,7 +268,7 @@ proportionate: one adversarial review plus one verification round per work packa
 | Architecture tests | committed | 8bd162b | `tests/architecture/` (layers, yaml isolation, ≤200 lines, docstrings) |
 | Wave B cross-review | done, fixes committed | 55c6ef4, 5a9362d | `.scratch/wave-b-cross-review.md` |
 | **Lean audit (L)** | done; user corrections applied | | Result: the rigid `docs/blueprint.md` plus rewritten contracts |
-| **Blueprint L1–L5, N1–N7** | **awaiting the user's approval of the blueprint** | | See `docs/blueprint.md` §4 for the order |
+| **Blueprint L1–L5, N1–N7** | **approved 2026-12-21 (the verifier is one structured-output call); wave 1 (L5 ∥ L3a) running** | | See `docs/blueprint.md` §4 for the order |
 
 ## 8. Decision log (append-only)
 

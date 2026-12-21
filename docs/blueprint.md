@@ -164,16 +164,17 @@ Errors:
 
 ## 4. Work packages (order and parallelism)
 
-Each work package (WP) is one author with a verbatim brief (its contract section plus §1
-of this file), then a lean G2. Commits are small, pushed, green and limited to the WP's
-paths.
+Each work package (WP) is one author whose brief names its committed contract file(s) as
+the whole specification, plus §1 of this file. Then a lean G2. Commits are small, pushed,
+green and limited to the WP's paths.
 
 | WP | Scope | Contract | Runs |
 |---|---|---|---|
-| L5 | testing (fake server rewrite) | testing.md | first wave, in parallel |
-| L4 | observability | observability.md | first wave, in parallel |
-| L3 | runtime, checkpointing, providers | runtime.md, providers.md | first wave, in parallel |
-| L2 | prompts rewrite, the hook, prompt_templates | prompts.md (prompts part) | after the first wave, alone |
+| L5 | testing (fake server rewrite), plus the testing-API calls in the provider round-trip test | testing.md | wave 1, in parallel with L3a |
+| L3a | runtime, checkpointing | runtime.md | wave 1, in parallel with L5 |
+| L3b | providers | providers.md | wave 2, in parallel with L4 (needs L5's testing API) |
+| L4 | observability | observability.md | wave 2, in parallel with L3b (needs L3a: the old `run_context.py` builds `EventScope` with `invocation_path`) |
+| L2 | prompts rewrite, the hook, prompt_templates | prompts.md (prompts part) | after wave 2, alone |
 | L1 | errors and config cuts | core.md | after L2, alone |
 | N1 | models | models.md | after L1 |
 | N2 | tools, tool_library | tools.md | after L1, in parallel with N1 |
@@ -188,8 +189,10 @@ Notes on the order:
   first stops using each name that `core.md` deletes: the config helpers, the deleted
   error classes and `updated_settings`. L1 then deletes them with nothing left to break.
   Until then, the landed config pipeline keeps working for everyone.
-- The first wave touches disjoint folders. Each author runs only their own package's
-  tests until they finish, then the full suite.
+- The two WPs of a wave touch disjoint files. Each author runs only their own package's
+  tests until they finish, then the full suite, ruff and mypy. Failures that lie only in
+  the other WP's files are reported, never fixed. The orchestrator runs the full suite
+  after both finish.
 - L2 runs alone, because the pre-commit hook imports `prompts`.
 - After every WP, the full suite, ruff and mypy are green.
 

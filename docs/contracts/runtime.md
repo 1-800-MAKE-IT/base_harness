@@ -58,10 +58,11 @@ class RunBudgetLedger:
   - The error's details are `{"cap": <field name>, "limit": <limit>}`, and its hint is
     `"Raise the run budget in the runtime settings, or simplify the task."`.
   - Otherwise it increments the call count.
-- `record_usage` adds the usage and the cost. When `estimated_cost is None` and
-  `max_estimated_cost` is set, it raises `ConfigurationError("No price for this model, so
+- `record_usage` first checks the price. When `estimated_cost is None` and
+  `max_estimated_cost` is set, it raises before recording anything: `ConfigurationError("No price for this model, so
   the cost cap cannot be enforced.", hint="Add the model's price to the provider
   settings.")`.
+  Otherwise it adds the usage, and the cost when it is not `None`.
 - No lock: one ledger lives in one event loop, and nothing awaits between a check and
   its update. The docstring says so.
 
@@ -107,7 +108,9 @@ def child_runnable_config(config: RunnableConfig, *, agent_name: AgentName,
   new dict and never mutates its input. `thread_id` is never touched.
 
 ### `__init__.py` (~)
-Re-export the names above.
+Re-export exactly: `AgentRuntimeOverrides`, `RunSettings`, `RunBudgetSettings`,
+`RunBudgetLedger`, `RUN_CONTEXT_KEY`, `RunContext`, `read_run_context`,
+`build_root_runnable_config` and `child_runnable_config`.
 
 **Delete:** `runnable_config_builder.py`, `runnable_config_keys.py` and `settings_cascade.py`.
 

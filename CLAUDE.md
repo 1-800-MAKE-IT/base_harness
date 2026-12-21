@@ -28,7 +28,8 @@ Read before changing anything:
 - Model ids are neutral (`claude-opus-5-5`) everywhere outside `providers/`.
 - **The plan is rigid.** `docs/blueprint.md` and `docs/contracts/` specify every file,
   name, behaviour and test. Implement exactly that. Anything missing or unclear: stop and
-  ask, never improvise. Subagent briefs quote their contract verbatim.
+  ask, never improvise. Each subagent brief names its committed contract file as the whole
+  specification.
 - Out-of-the-box first (stdlib, Jinja, LangGraph, langchain_core, SDK retries). Build from
   scratch only where it buys extensibility: the error catalogue, custom types,
   observability and prompt versioning.

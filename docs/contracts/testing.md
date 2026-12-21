@@ -159,22 +159,38 @@ per broken rule:
   `"event: <type>\ndata: <compact json>\n\n"`.
 
 ### `aws_event_stream.py` (=, imports change only)
-It imports `stream_events` from `stream_encoding` and uses
-`json.dumps(..., separators=(",", ":"))` in place of `wire_json`.
+- `message_stream_events(message)` becomes `stream_events(message)`, from
+  `stream_encoding`.
+- Each `encode_wire_json(value)` becomes `json.dumps(value, separators=(",", ":"))`. The
+  existing `.encode(...)` calls stay.
+- It still raises `InvalidSimulationError` from `testing_errors`. Nothing else changes.
 
 ## Server
 
-### `request_handler.py` (+, target 150 lines)
+### `request_handler.py` (+, target 160 lines)
+```python
+class FakeClaudeHttpServer(ThreadingHTTPServer):
+    daemon_threads = True
+    def __init__(self, policy: SimulatedModelPolicy, journal: RequestJournal, *, validate_protocol: bool) -> None
+        # super().__init__(("127.0.0.1", 0), FakeClaudeRequestHandler), then stores the three values
+        # as the public attributes policy, journal and validate_protocol.
+```
 `class FakeClaudeRequestHandler(BaseHTTPRequestHandler)` with
-`protocol_version = "HTTP/1.1"`. It reads `policy`, `journal` and `validate_protocol` from
-its server object. `log_message` is silenced. `do_POST` does these steps in order:
+`protocol_version = "HTTP/1.1"`.
+- It reads `policy`, `journal` and `validate_protocol` through
+  `cast(FakeClaudeHttpServer, self.server)`.
+- `log_message` is silenced.
+
+`do_POST` does these steps in order:
 1. `route_request(self.path)`. `None` gives 404 and a journal failure.
 2. It reads exactly `Content-Length` bytes. Invalid JSON, or a body that is not an
    object, gives 400 `invalid_request_error` and a journal failure.
 3. It builds the `RecordedRequest` and calls `journal.record_request`.
-4. If `validate_protocol` is set and `message_violations + request_violations` is not
-   empty, it gives 400 `invalid_request_error` with the violations joined by `"; "`, and
-   a journal failure.
+4. If `validate_protocol` is set, it computes
+   `message_violations(body) + request_violations({**body, "model": request.model_identifier})`.
+   The bedrock-runtime body carries no `model`, so the path id fills it in; on the other
+   surfaces this changes nothing. If the result is not empty, it gives 400
+   `invalid_request_error` with the violations joined by `"; "`, and a journal failure.
 5. It calls `policy.respond(request)`. An exception gives 500 and a journal failure with
    the exception text.
 6. A `SimulatedError` is answered with its status, its headers and `error_body`. A
@@ -198,11 +214,20 @@ class FakeClaudeServer:
     def port(self) -> int
     def base_url_for(self, surface: ClaudeSurface) -> str
 ```
-`validate_protocol=False` exists only for testing the validators' own failure paths.
+- `__init__` creates the `RequestJournal` and stores the policy and the flag.
+- `__enter__` builds `FakeClaudeHttpServer(policy, journal, validate_protocol=...)`, then
+  starts `serve_forever` on a daemon `threading.Thread`.
+- `__exit__` calls `shutdown()`, then `server_close()`, then joins the thread.
+- `port` is `server_address[1]`, and `base_url_for` delegates to
+  `claude_surfaces.base_url_for`.
+- No other checks: for example, reading `port` before `__enter__` fails with the raw
+  `AttributeError`.
+- `validate_protocol=False` exists only for testing the validators' own failure paths.
 
 ### Unchanged and trimmed
 - `environment.py` is unchanged (`applied_fake_credentials`, the safety net).
-- `testing_errors.py` (~) keeps only the classes still imported by kept modules.
+- `testing_errors.py` (~) keeps exactly `FakeClaudeError` and `InvalidSimulationError`.
+  The policies raise plain `AssertionError`.
 
 ### `__init__.py` (R)
 Re-export: `FakeClaudeServer`, `ClaudeSurface`, `RecordedRequest`, `RequestJournal`,
@@ -231,7 +256,27 @@ Delete every file in `tests/unit/testing/` and `tests/integration/testing/` exce
 - `test_fake_claude_environment.py`;
 - `test_fake_claude_credential_tripwire.py`;
 - `test_fake_claude_safety_net_processes.py`.
-Keep those four, adapting their imports. Then write:
+Also keep `tests/integration/testing/conftest.py` (the `client_for` fixture that builds the
+real SDK client for each surface). Adapt the kept files to the new API, and change nothing
+else in them:
+- In general:
+  - `Surface` becomes `ClaudeSurface`, and string surface literals become enum members;
+  - `SURFACES` becomes `tuple(ClaudeSurface)`;
+  - `async with FakeClaudeServer(...)` becomes `with FakeClaudeServer(...)`;
+  - `text_response` becomes `text_reply`, `tool_use_response` becomes `tool_use_reply`,
+    and `journal.requests()` becomes `journal.requests`.
+- `test_fake_claude_aws_event_stream.py`:
+  - it builds its messages with `tool_use_reply` / `text_reply` and `complete_message`;
+  - it imports `encode_message_as_event_stream_frames` and `encode_event_stream_frame`
+    from `base_harness.testing.aws_event_stream`, and `InvalidSimulationError` from
+    `base_harness.testing.testing_errors`;
+  - an assertion that relied on deterministic response ids compares against the
+    `complete_message` output it built instead.
+- `tests/integration/providers/test_providers_fake_server_round_trip.py` (outside this
+  package; the only other importer): only its testing-API calls change, as listed above.
+  Its provider assertions stay as they are (WP-L3b owns them).
+
+Then write:
 
 | File | Tests |
 |---|---|
