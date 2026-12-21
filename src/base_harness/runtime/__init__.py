@@ -1,70 +1,44 @@
-"""Runtime: run settings, the run budget settings, ``RunContext`` and the RunnableConfig cascade.
+"""Runtime: run settings, the run budget, ``RunContext`` and the RunnableConfig cascade.
 
 Contract
 --------
 This package re-exports, from its modules:
+- ``run_settings.py``: ``AgentRuntimeOverrides`` and ``RunSettings``.
 - ``run_budget_settings.py``: ``RunBudgetSettings``.
-- ``run_settings.py``: ``AgentRuntimeOverrides``, ``RunSettings``,
-  ``OverrideTargetField`` and ``gate_override_target``.
-- ``run_context.py``: ``RunContext`` and ``read_run_context``.
-- ``runnable_config_keys.py``: ``THREAD_IDENTIFIER_KEY``, ``RUN_SETTINGS_KEY``,
-  ``RUN_IDENTIFIER_KEY``, ``AGENT_PATH_KEY`` and ``INVOCATION_PATH_KEY``.
-- ``runnable_config_builder.py``: ``build_root_runnable_config``,
-  ``derive_child_runnable_config`` and ``assert_same_thread``.
-- ``settings_cascade.py``: ``apply_agent_overrides`` and ``effective_max_model_calls``.
+- ``run_budget_ledger.py``: ``RunBudgetLedger``.
+- ``run_context.py``: ``RUN_CONTEXT_KEY``, ``RunContext`` and ``read_run_context``.
+- ``runnable_config.py``: ``build_root_runnable_config`` and ``child_runnable_config``.
 
 Invariants (enforced by these modules):
-- ``thread_id`` is identical for every agent in a run, at any depth.
-- No code mutates a ``RunnableConfig``: children get fresh dicts.
-- Everything placed in ``configurable`` is immutable and holds no secret.
+- One frozen ``RunContext`` per agent, carried in ``RunnableConfig["configurable"]``;
+  children get it through langchain_core's ``patch_config``, so no code mutates a config.
+- ``thread_id`` is identical for every agent of a run, at any depth.
+- One ``RunBudgetLedger`` per run: its caps apply to every agent and subagent of the run.
 
-Layering: layer 2. It imports ``errors``, ``types``, ``config``, ``langchain_core``'s
-``RunnableConfig`` type and, from ``observability``, ``EventScope`` only.
+Layering: layer 2. It imports ``errors``, ``types``, ``config``, ``langchain_core``,
+``pydantic`` and the standard library only. It never imports ``observability`` or ``providers``.
 
-This package does NOT invoke graphs or enforce the run budget (``models`` does).
+This package does NOT invoke graphs or call models (``models`` reserves and records each
+call in the ledger).
 """
 
+from base_harness.runtime.run_budget_ledger import RunBudgetLedger
 from base_harness.runtime.run_budget_settings import RunBudgetSettings
-from base_harness.runtime.run_context import RunContext, read_run_context
-from base_harness.runtime.run_settings import (
-    AgentRuntimeOverrides,
-    OverrideTargetField,
-    RunSettings,
-    gate_override_target,
-)
-from base_harness.runtime.runnable_config_builder import (
-    assert_same_thread,
+from base_harness.runtime.run_context import RUN_CONTEXT_KEY, RunContext, read_run_context
+from base_harness.runtime.run_settings import AgentRuntimeOverrides, RunSettings
+from base_harness.runtime.runnable_config import (
     build_root_runnable_config,
-    derive_child_runnable_config,
-)
-from base_harness.runtime.runnable_config_keys import (
-    AGENT_PATH_KEY,
-    INVOCATION_PATH_KEY,
-    RUN_IDENTIFIER_KEY,
-    RUN_SETTINGS_KEY,
-    THREAD_IDENTIFIER_KEY,
-)
-from base_harness.runtime.settings_cascade import (
-    apply_agent_overrides,
-    effective_max_model_calls,
+    child_runnable_config,
 )
 
 __all__ = [
-    "AGENT_PATH_KEY",
-    "INVOCATION_PATH_KEY",
-    "RUN_IDENTIFIER_KEY",
-    "RUN_SETTINGS_KEY",
-    "THREAD_IDENTIFIER_KEY",
+    "RUN_CONTEXT_KEY",
     "AgentRuntimeOverrides",
-    "OverrideTargetField",
+    "RunBudgetLedger",
     "RunBudgetSettings",
     "RunContext",
     "RunSettings",
-    "apply_agent_overrides",
-    "assert_same_thread",
     "build_root_runnable_config",
-    "derive_child_runnable_config",
-    "effective_max_model_calls",
-    "gate_override_target",
+    "child_runnable_config",
     "read_run_context",
 ]

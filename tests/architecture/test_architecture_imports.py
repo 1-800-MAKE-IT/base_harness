@@ -41,7 +41,7 @@ LIBRARY_LAYERS: dict[str, int] = {
     "agents": 5,
     "composition": 6,
 }
-SAME_LAYER_IMPORTS = {("types", "errors"), ("runtime", "observability"), ("tool_library", "tools")}
+SAME_LAYER_IMPORTS = {("types", "errors"), ("tool_library", "tools")}
 PROVIDER_IMPORTERS = {"models", "composition"}
 SIDE_PACKAGE = "testing"
 DATA_PACKAGE = "prompt_templates"

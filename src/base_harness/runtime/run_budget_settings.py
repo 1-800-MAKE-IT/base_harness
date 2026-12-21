@@ -11,18 +11,18 @@ Public names:
   - ``max_estimated_cost: float | None`` (greater than 0; estimated with the injected
     provider's price table).
 
-Inputs and outputs: it is runtime configuration (``HarnessRuntimeSettings.run_budget``
-in ``composition``), held by ``models.RunBudgetLedger``, which enforces it per run
-identifier. Every model call of the run counts: subagents, gates, retries and refusal
-fallbacks included.
+Inputs and outputs: it is runtime configuration (``RuntimeSettings.run_budget`` in
+``composition``). ``build_root_runnable_config`` gives each run a fresh
+``runtime.RunBudgetLedger`` built from it, which every model call of the run passes
+through: subagents and gate calls included.
 
 Errors: invalid data fails validation through ``base_harness.config`` (a cap below its
 minimum, a wrong type, an unknown key).
 
 Invariants: these fields are the only definition of the budget defaults; the runtime's
-own default budget is set on ``HarnessRuntimeSettings.run_budget``, not here.
+own budget is required on ``RuntimeSettings.run_budget``, not defaulted here.
 
-This module does NOT enforce the budget (``models.RunBudgetLedger`` does) and does NOT
+This module does NOT enforce the budget (``runtime.RunBudgetLedger`` does) and does NOT
 know prices.
 """
 
@@ -37,7 +37,7 @@ class RunBudgetSettings(HarnessSettings):
     max_model_calls: int | None = Field(
         default=None,
         ge=1,
-        description="Most model calls per run (every attempt counts); None means no cap.",
+        description="Most model calls per run; None means no cap.",
     )
     max_input_tokens: int | None = Field(
         default=None,

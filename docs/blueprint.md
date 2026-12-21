@@ -53,7 +53,7 @@ errors/        __init__ ~, base_error =, error_codes ~, error_catalogue ~,
 types/         __init__ =, identifiers =, enumerations =, usage =, messages =,
                tool_calls =, immutable_mapping =                               (core.md)
 config/        __init__ ~, settings_base ~, frozen_mapping ~, settings_loading R (core.md)
-runtime/       __init__ ~, run_settings ~, run_budget_settings =, run_budget_ledger +,
+runtime/       __init__ ~, run_settings ~, run_budget_settings ~, run_budget_ledger +,
                run_context R, runnable_config R                             (runtime.md)
 checkpointing/ __init__ ~, checkpointer_settings ~, checkpointer_factory ~  (runtime.md)
 observability/ __init__ ~, events ~, agent_events ~, call_events ~, event_dispatcher ~,

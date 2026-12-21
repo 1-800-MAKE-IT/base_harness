@@ -30,7 +30,8 @@ The 12 model classes are: `ModelError`, `ModelAuthenticationError`, `ModelNotFou
 `ModelRequestInvalidError`, `ModelRateLimitError`, `ModelOverloadedError`,
 `ModelConnectionError`, `ModelRefusalError`, `ModelOutputTruncatedError` (recoverable),
 `ModelContextWindowExceededError`, `ModelBudgetExceededError` and
-`ModelResponseInvalidError`.
+`ModelResponseInvalidError`. `ModelBudgetExceededError.default_hint` is
+`"Raise the run budget in the runtime settings, or simplify the task."` (set with WP-L3a).
 
 ### Files
 
@@ -108,7 +109,7 @@ The docstring states:
 - Every caller of `updated_settings(model, changes)` uses `model.model_copy(update=changes)`.
   The values always come from already-validated settings.
 - Every `Field(default=ImmutableMapping())` becomes `Field(default_factory=ImmutableMapping)`.
-- Delete the architecture test rule that bans `model_copy(update=`.
+- (The architecture test rule that banned `model_copy(update=` was already deleted with WP-L3a, the first user of `model_copy(update=`.)
 
 ### Tests (`tests/unit/config/`)
 Delete every file except `test_config_frozen_mapping_fields.py`, which you keep and trim

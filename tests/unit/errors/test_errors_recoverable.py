@@ -88,7 +88,6 @@ def test_budget_exceeded_error() -> None:
     assert error.recoverable_by_model is False
     assert error.hint is not None
     assert "budget" in error.hint
-    assert "effort" in error.hint
 
 
 def test_context_window_exceeded_error() -> None:

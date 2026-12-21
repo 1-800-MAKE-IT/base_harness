@@ -1,121 +1,95 @@
-"""Run-scoped overrides: per-agent (and per-gate) model, effort and call-cap overrides.
+"""Run-scoped overrides: a per-agent model, effort and call cap, chosen for one run.
 
 Contract
 --------
 Public names:
-- ``OverrideTargetField = Annotated[str, AfterValidator(...)]``: an override target must
-  fully match ``[a-z][a-z0-9_]{0,63}`` optionally followed by the literal ``.gate``: an
-  agent name, or ``"<agent name>.gate"`` for that agent's gate verifier. Anything else
-  raises ``ValueError`` (rule stated, value never echoed).
-- ``gate_override_target(agent_name: AgentName) -> str``: ``f"{agent_name}.gate"``.
-- ``AgentRuntimeOverrides(HarnessSettings)``: ``model_identifier`` (a neutral id checked
-  by ``ModelIdentifierField``, so ``anthropic.claude-opus-5-5`` fails), ``effort``
-  (``EffortLevel``) and ``max_model_calls`` (at least 1; ignored for gate targets).
-  Each defaults to ``None``, meaning "no override": the agent's configured value applies.
-- ``RunSettings(HarnessSettings)``: ``agent_overrides`` (a ``FrozenMapping`` from override
-  target to ``AgentRuntimeOverrides``, default empty), ``default_overrides`` (applied to
-  every target first; default no overrides), ``run_label`` (``None`` means unlabelled)
-  and ``tags`` (default ``()``). It holds no budget: the run budget is runtime
-  configuration (``RunBudgetSettings``).
-  - ``overrides_for(target: str) -> AgentRuntimeOverrides``: ``default_overrides``
-    combined field by field with the target's entry, whose fields win when not ``None``.
-    A target without an entry gets ``default_overrides`` unchanged.
+- ``AgentRuntimeOverrides(HarnessSettings)``: three optional fields, each ``None`` by
+  default, where ``None`` means "use the agent's configured value":
+  - ``model_identifier`` (a neutral id checked by ``ModelIdentifierField``);
+  - ``effort`` (an ``EffortLevel``);
+  - ``max_model_calls`` (at least 1).
+- ``RunSettings(HarnessSettings)``: the overrides of one run.
+  - ``agent_overrides``: a ``FrozenMapping`` from agent name to
+    ``AgentRuntimeOverrides`` (default empty).
+  - ``default_overrides``: applied to every agent before its own entry (default: no
+    overrides).
+  - ``run_label``: ``None`` means the run is unlabelled.
+  - ``tags``: free-form run tags (default ``()``), shown on the root agent's trace line.
+  - ``overrides_for(agent_name) -> AgentRuntimeOverrides``: ``default_overrides``, with
+    each non-``None`` field of the agent's entry on top (``model_copy(update=...)`` with
+    those fields). A name without an entry gets ``default_overrides`` unchanged.
 
-Invariants: frozen, hashable, deep-copyable and JSON round-trippable (it travels in
-``RunnableConfig["configurable"]``, which LangGraph copies only shallowly).
+Inputs and outputs: a composition root builds or loads one ``RunSettings`` per run and
+passes it to ``build_root_runnable_config``; every agent of the run reads it back from
+its ``RunContext``.
 
-Errors: invalid data fails validation through ``base_harness.config``.
+Errors: invalid data fails Pydantic validation (a model id that is not neutral, a call
+cap below 1, an agent name that breaks the naming rule, an unknown key).
 
-This module does NOT apply overrides to model settings (``settings_cascade.py`` does).
+Invariants: frozen and hashable. ``model_copy`` is safe in ``overrides_for`` because
+every value it copies was already validated on another ``AgentRuntimeOverrides``.
+
+This module does NOT apply overrides to model settings (the agents do) and holds no run
+budget (``RunBudgetSettings`` does). The gate verifier takes no run overrides: it uses
+its own ``GateSettings.model``.
 """
 
-import re
-from typing import Annotated
+from pydantic import Field
 
-from pydantic import AfterValidator, Field
+from base_harness.config import FrozenMapping, HarnessSettings, ImmutableMapping
+from base_harness.types import AgentName, AgentNameField, EffortLevel, ModelIdentifierField
 
-from base_harness.config import (
-    FrozenMapping,
-    HarnessSettings,
-    ImmutableMapping,
-    updated_settings,
-)
-from base_harness.types import AgentName, EffortLevel, ModelIdentifierField
-
-# ---- Override targets ----
-
-_OVERRIDE_TARGET_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,63}(\.gate)?")
-
-
-def _check_override_target(value: str) -> str:
-    """Return ``value`` when it is an agent name or ``<agent name>.gate``."""
-    if _OVERRIDE_TARGET_PATTERN.fullmatch(value) is None:
-        raise ValueError(
-            "Invalid override target: it must be an agent name (a lowercase letter, then "
-            "up to 63 lowercase letters, digits or underscores), optionally followed by "
-            "'.gate' for that agent's gate verifier."
-        )
-
-    return value
-
-
-OverrideTargetField = Annotated[str, AfterValidator(_check_override_target)]
-
-
-def gate_override_target(agent_name: AgentName) -> str:
-    """Return the override target of ``agent_name``'s gate verifier."""
-    return f"{agent_name}.gate"
-
-
-# ---- Overrides ----
+# ---- Overrides of one agent ----
 
 
 class AgentRuntimeOverrides(HarnessSettings):
-    """Run-time overrides for one target; ``None`` on a field means no override."""
+    """Run-time overrides for one agent; ``None`` on a field means no override."""
 
     model_identifier: ModelIdentifierField | None = Field(
         default=None,
-        description="Neutral model id to use instead of the configured one; None: no override.",
+        description="None: the agent's configured model.",
     )
     effort: EffortLevel | None = Field(
         default=None,
-        description="Effort to use instead of the configured one; None means no override.",
+        description="None: the agent's configured effort.",
     )
     max_model_calls: int | None = Field(
         default=None,
         ge=1,
-        description="Model-call cap for the agent's loop (ignored for gates); None: no override.",
+        description="None: the agent's configured cap.",
     )
+
+
+# ---- Overrides of one run ----
 
 
 class RunSettings(HarnessSettings):
-    """Run-scoped overrides, carried in ``RunnableConfig`` to every agent of the run."""
+    """Run-scoped overrides, carried in the ``RunContext`` to every agent of the run."""
 
-    agent_overrides: FrozenMapping[OverrideTargetField, AgentRuntimeOverrides] = Field(
-        default=ImmutableMapping(),
-        description="Overrides per target (agent name or '<agent>.gate'); empty: none.",
+    agent_overrides: FrozenMapping[AgentNameField, AgentRuntimeOverrides] = Field(
+        default_factory=ImmutableMapping,
+        description="Per-agent overrides, by agent name.",
     )
     default_overrides: AgentRuntimeOverrides = Field(
-        default=AgentRuntimeOverrides(),
-        description="Overrides applied to every target before its own entry; default: none.",
+        default_factory=AgentRuntimeOverrides,
+        description="Applied to every agent before its own entry.",
     )
     run_label: str | None = Field(
         default=None,
-        description="A human-readable label for the run; None means unlabelled.",
+        description="None: the run is unlabelled.",
     )
-    tags: tuple[str, ...] = Field(default=(), description="Free-form tags for the run.")
+    tags: tuple[str, ...] = Field(
+        default=(),
+        description="Free-form run tags, shown on the root agent's trace line.",
+    )
 
-    def overrides_for(self, target: str) -> AgentRuntimeOverrides:
-        """Return ``default_overrides`` with the target's non-``None`` fields on top."""
-        target_overrides = self.agent_overrides.get(target)
+    def overrides_for(self, agent_name: AgentName) -> AgentRuntimeOverrides:
+        """Return ``default_overrides`` with the agent's non-``None`` fields on top."""
+        agent_entry = self.agent_overrides.get(agent_name)
 
-        if target_overrides is None:
+        if agent_entry is None:
             return self.default_overrides
 
-        changes = {
-            field_name: getattr(target_overrides, field_name)
-            for field_name in type(target_overrides).model_fields
-            if getattr(target_overrides, field_name) is not None
-        }
+        winning_fields = agent_entry.model_dump(exclude_none=True)
 
-        return updated_settings(self.default_overrides, changes)
+        return self.default_overrides.model_copy(update=winning_fields)

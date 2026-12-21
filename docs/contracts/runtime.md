@@ -1,14 +1,14 @@
 # Contracts: `runtime/`, `checkpointing/` (WP-L3)
 
 Read `docs/blueprint.md` §1 first. Implement exactly this. Nothing else. Both packages are
-layer 2: they import `errors`, `types`, `config`, `langchain_core`, `langgraph` and the
+layer 2: they import `errors`, `types`, `config`, `pydantic`, `langchain_core`, `langgraph` and the
 standard library only. They never import `observability` or `providers`.
 
 ---
 
 ## runtime/
 
-### `run_settings.py` (~, target 90 lines)
+### `run_settings.py` (~, target 95 lines)
 ```python
 class AgentRuntimeOverrides(HarnessSettings):
     model_identifier: ModelIdentifierField | None = Field(default=None, description="None: the agent's configured model.")
@@ -30,9 +30,10 @@ Delete `OverrideTargetField`, `gate_override_target` and the `.gate` target synt
 gate's single verifier call uses its own `GateSettings.model` and takes no run overrides
 (agents.md).
 
-### `run_budget_settings.py` (=)
+### `run_budget_settings.py` (~, docstring only)
 `RunBudgetSettings{max_model_calls, max_input_tokens, max_output_tokens,
-max_estimated_cost}`, each `| None` (None means no cap). Unchanged.
+max_estimated_cost}`, each `| None` (None means no cap). The fields are unchanged; the
+docstring names the new owners (`RuntimeSettings.run_budget`, `runtime.RunBudgetLedger`).
 
 ### `run_budget_ledger.py` (+, target 110 lines)
 ```python
@@ -55,8 +56,9 @@ class RunBudgetLedger:
   4. `estimated_cost >= max_estimated_cost`.
   Total input tokens are `input_tokens + cache_creation_five_minutes_input_tokens +
   cache_creation_one_hour_input_tokens + cache_read_input_tokens`.
-  - The error's details are `{"cap": <field name>, "limit": <limit>}`, and its hint is
-    `"Raise the run budget in the runtime settings, or simplify the task."`.
+  - The error's message is `f"The run budget cap {cap_name} ({limit}) is reached."`,
+    its details are `{"cap": <field name>, "limit": <limit>}`, and its hint is the
+    class default (core.md): `"Raise the run budget in the runtime settings, or simplify the task."`.
   - Otherwise it increments the call count.
 - `record_usage` first checks the price. When `estimated_cost is None` and
   `max_estimated_cost` is set, it raises before recording anything: `ConfigurationError("No price for this model, so
@@ -88,7 +90,7 @@ def read_run_context(config: RunnableConfig) -> RunContext
   `ConfigurationError("thread_id was changed below the root config.", hint="Never change
   thread_id; derive child configs with child_runnable_config.")`.
 
-### `runnable_config.py` (R, target 60 lines)
+### `runnable_config.py` (R, target 75 lines)
 ```python
 def build_root_runnable_config(*, thread_id: ThreadId, run_settings: RunSettings,
                                budget_settings: RunBudgetSettings, recursion_limit: int) -> RunnableConfig
@@ -136,7 +138,7 @@ Re-export exactly: `AgentRuntimeOverrides`, `RunSettings`, `RunBudgetSettings`,
 
 ## checkpointing/
 
-### `checkpointer_settings.py` (~, target 50 lines)
+### `checkpointer_settings.py` (~, target 60 lines)
 ```python
 class CheckpointerKind(StrEnum):
     NONE = "none"

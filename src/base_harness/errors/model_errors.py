@@ -145,10 +145,7 @@ class ModelBudgetExceededError(ModelError):
     """The next model call would exceed the run budget (calls, tokens or estimated cost)."""
 
     error_code = ErrorCode.MODEL_BUDGET_EXCEEDED
-    default_hint = (
-        "Raise the run budget (HarnessRuntimeSettings.run_budget), or lower the effort and "
-        "the model call caps."
-    )
+    default_hint = "Raise the run budget in the runtime settings, or simplify the task."
 
 
 class ModelResponseInvalidError(ModelError):
