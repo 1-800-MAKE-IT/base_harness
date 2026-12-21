@@ -53,6 +53,8 @@ dev = [
 line-length = 100
 target-version = "py313"
 src = ["src", "graphs/src", "evals/src", "tests", "graphs/tests", "evals/tests"]
+# The contracts' code blocks are pseudo-code specifications, never formatted.
+extend-exclude = ["docs"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "N", "UP", "B", "A", "C4", "SIM", "RUF", "D", "PT", "RET", "ARG", "PL"]
