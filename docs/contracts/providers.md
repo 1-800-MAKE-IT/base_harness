@@ -2,8 +2,8 @@
 
 Read `docs/blueprint.md` §1 first. Implement exactly this. Nothing else.
 
-- Layer 2. It imports `errors`, `types`, `config`, `anthropic`, `botocore` and the
-  standard library.
+- Layer 2. It imports `errors`, `types`, `config`, `pydantic`, `anthropic`, `botocore` and
+  the standard library.
 - It is the only package that constructs SDK clients or imports `boto3`/`botocore`.
 - Credentials come only from the SDK and AWS credential chains. No settings field holds
   a credential.
@@ -30,7 +30,7 @@ class ModelProvider(Protocol):
 - Add to both provider settings:
   `max_retries: int = Field(default=2, ge=0, le=10, description="Retries the SDK makes for rate limits, overloads and connection errors.")`.
 - Add one method to `TimeoutSettings`:
-  `def sdk_timeout(self) -> anthropic.Timeout`, which returns
+  `def client_timeout(self) -> anthropic.Timeout`, which returns
   `Timeout(self.request_timeout_seconds, connect=self.connect_timeout_seconds)`. It is
   the logic moved from `client_construction_options.py`.
 - Defaults are written as `Field(default=...)` / `Field(default_factory=ImmutableMapping)`
@@ -44,7 +44,7 @@ the metrics per call, through `ModelCallCompleted.estimated_cost`.
 ### `anthropic_provider.py` (~, target 70 lines)
 `AnthropicProvider(settings: AnthropicProviderSettings)` builds the client **in
 `__init__`**:
-`AsyncAnthropic(base_url=settings.base_url, timeout=settings.timeouts.sdk_timeout(), max_retries=settings.max_retries)`.
+`AsyncAnthropic(base_url=settings.base_url, timeout=settings.timeouts.client_timeout(), max_retries=settings.max_retries)`.
 A `base_url` of `None` is passed as is: the SDK then resolves its own endpoint, exactly
 as when the argument is omitted. The same holds for both Bedrock clients.
 - `provider_name` is `"anthropic"`.
@@ -53,7 +53,7 @@ as when the argument is omitted. The same holds for both Bedrock clients.
 - `__aexit__` awaits `client.close()`.
 - **Delete** `_require_credentials` and every lifecycle check.
 
-### `bedrock_provider.py` (~, target 90 lines)
+### `bedrock_provider.py` (~, target 90 lines; it picks the client class, then makes one constructor call)
 `BedrockProvider(settings: BedrockProviderSettings)` builds the client in `__init__`.
 - For `endpoint == "mantle"`:
   `AsyncAnthropicBedrockMantle(aws_region=..., aws_profile=..., base_url=..., timeout=..., max_retries=...)`.
@@ -61,13 +61,19 @@ as when the argument is omitted. The same holds for both Bedrock clients.
 - `provider_name` is `"bedrock_mantle"` or `"bedrock_runtime"`.
 - `native_model_identifier` is the landed rule:
   `settings.model_identifier_overrides.get(model, settings.model_identifier_prefix + model)`.
-- `translate_provider_error` delegates to `bedrock_errors.translate_bedrock_error`.
+- `translate_provider_error` delegates to
+  `bedrock_errors.translate_bedrock_error(error, provider_name=self.provider_name)`.
 - `__aexit__` closes the client.
 
-### `bedrock_errors.py` (+, replaces `bedrock_credentials.py`, target 60 lines)
-Move these from `bedrock_credentials.py`, unchanged: `BEDROCK_CREDENTIALS_HINT`,
-`MISSING_CREDENTIALS_RUNTIME_MESSAGE` and `translate_bedrock_error(error) ->
-ModelAuthenticationError | None`. **Delete** `preflight_bedrock_credentials`.
+### `bedrock_errors.py` (+, replaces `bedrock_credentials.py`, target 100 lines)
+Move these from `bedrock_credentials.py`, with their behaviour unchanged:
+`BEDROCK_CREDENTIALS_HINT`, `MISSING_CREDENTIALS_RUNTIME_MESSAGE` and
+`translate_bedrock_error`. **Delete** `preflight_bedrock_credentials` and its
+preflight-only branches.
+- The one signature change: it becomes
+  `translate_bedrock_error(error, *, provider_name: str) -> ModelAuthenticationError | None`.
+- The error's details carry the provider's own name (`bedrock_mantle` or
+  `bedrock_runtime`), like every other error from that provider.
 
 ### `provider_factory.py` (~)
 `build_model_provider(settings: ProviderSettings) -> ModelProvider` matches on `kind`.
@@ -101,5 +107,8 @@ Delete every file in `tests/unit/providers/` except the four rewritten here.
 - `tests/integration/providers/test_providers_fake_server_round_trip.py`: keep. One
   `messages.create` round trip per surface against `FakeClaudeServer`. WP-L5 has already
   adapted it to the new testing API. WP-L3b changes only its provider assertions:
-  - the client's `max_retries` equals the settings' value;
+  - the client's `max_retries` equals the settings' value (the test sets 4, not the SDK's
+    default 2, so the check proves the value is passed);
+  - `provider.provider_name` equals the case's surface (the surface names are exactly
+    the provider names);
   - the provider is used with `async with` and no lifecycle checks.

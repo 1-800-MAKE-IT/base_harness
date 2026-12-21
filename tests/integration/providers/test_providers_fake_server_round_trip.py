@@ -1,15 +1,16 @@
-"""Integration: each provider, opened against ``FakeClaudeServer``, creates and streams once.
+"""Integration: each provider, used against ``FakeClaudeServer``, creates and streams once.
 
 Contract under test (``providers``, end to end with the real SDK clients):
-- ``build_model_provider`` turns validated settings into an unopened provider of the
-  right kind, opened with ``async with``;
+- ``build_model_provider`` turns validated settings into a provider of the right kind,
+  used with ``async with`` and no lifecycle checks;
 - on each surface (``anthropic``, ``bedrock_mantle``, ``bedrock_runtime``), one
-  ``provider.messages().create`` and one ``provider.messages().stream`` reach the
+  ``provider.messages.create`` and one ``provider.messages.stream`` reach the
   server; the journal shows the native model id on the wire (identity, the
   ``anthropic.`` prefix, an override) and the expected authorization scheme (Bearer for
   the API key, SigV4 scoped to ``bedrock-mantle`` or ``bedrock``, or a Bedrock bearer
   key, which the provider lets the SDK use instead of SigV4);
-- the open SDK client was built with ``max_retries=0`` and the settings' timeouts.
+- the SDK client was built with the settings' ``max_retries`` (not the SDK default)
+  and timeouts.
 Credentials are the safety net's fake ones; every client targets 127.0.0.1 only.
 """
 
@@ -31,6 +32,8 @@ from base_harness.types import ModelIdentifier
 
 NEUTRAL_MODEL = ModelIdentifier("claude-opus-5-5")
 RUNTIME_OVERRIDE = "us.anthropic.claude-opus-5-5-v1:0"
+# Differs from the SDK's own default (2), so the assertion proves it was passed.
+MAX_RETRIES = 4
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +52,7 @@ def bedrock(base_url: str, **fields: object) -> BedrockProviderSettings:
             "aws_region": "us-east-1",
             "model_identifier_prefix": "anthropic.",
             "base_url": base_url,
+            "max_retries": MAX_RETRIES,
             **fields,
         }
     )
@@ -57,7 +61,9 @@ def bedrock(base_url: str, **fields: object) -> BedrockProviderSettings:
 CASES = [
     SurfaceCase(
         ClaudeSurface.ANTHROPIC,
-        lambda base_url: AnthropicProviderSettings(kind="anthropic", base_url=base_url),
+        lambda base_url: AnthropicProviderSettings(
+            kind="anthropic", base_url=base_url, max_retries=MAX_RETRIES
+        ),
         "claude-opus-5-5",
         "Bearer",
     ),
@@ -104,7 +110,9 @@ async def test_create_and_stream_through_the_provider(
         settings = case.settings_for(server.base_url_for(case.surface))
 
         async with build_model_provider(settings) as provider:
-            messages = provider.messages()
+            # The surface names are exactly the provider names.
+            assert provider.provider_name == case.surface
+            messages = provider.messages
             wire_model = provider.native_model_identifier(NEUTRAL_MODEL)
             question: list[MessageParam] = [{"role": "user", "content": "Hello"}]
 
@@ -115,7 +123,7 @@ async def test_create_and_stream_through_the_provider(
                 streamed = await stream.get_final_message()
 
             # The SDK resource's private ``_client`` is the only handle on the client.
-            assert messages._client.max_retries == 0
+            assert messages._client.max_retries == settings.max_retries
             assert messages._client.timeout == Timeout(600.0, connect=10.0)
 
     assert [created.content[0].type, streamed.content[0].type] == ["text", "text"]

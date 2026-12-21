@@ -1,7 +1,0 @@
-# Provider preset: Claude through the Anthropic API (AsyncAnthropic).
-# Credentials come from the SDK's own chain (ANTHROPIC_API_KEY or an `ant auth login`
-# profile), never from this file. To change the endpoint, the timeouts or add prices,
-# export this preset (export-config --provider anthropic), edit it, and pass it with
-# --provider-config PATH. The keys are documented in docs/contracts/providers.md.
-provider:
-  kind: anthropic

@@ -6,8 +6,7 @@ Contract under test (``providers/model_pricing.py``):
   ``>= 0``;
 - ``PriceTable`` rejects a repeated model id with ``ConfigurationError`` naming it;
 - ``price_for`` finds a price by neutral id and gives ``None`` for an unpriced model;
-- ``cost_of`` and ``cost_of_usage_by_model`` give ``None`` when a model is unpriced,
-  and ``cost_of_usage_by_model`` sums the cost of every model otherwise.
+- ``cost_of`` gives the model's cost, or ``None`` when the model is unpriced.
 """
 
 import pytest
@@ -78,14 +77,3 @@ def test_cost_of_gives_none_for_an_unpriced_model() -> None:
 
     assert table.cost_of(model=OPUS, usage=USAGE) == price(OPUS).cost_of(usage=USAGE)
     assert table.cost_of(model=UNPRICED, usage=USAGE) is None
-
-
-def test_cost_of_usage_by_model_sums_models_and_gives_none_when_any_is_unpriced() -> None:
-    table = PriceTable(prices=[price(OPUS), price(HAIKU, scale=2.0)])
-    expected = price(OPUS).cost_of(usage=USAGE) + price(HAIKU, scale=2.0).cost_of(usage=USAGE)
-
-    priced = table.cost_of_usage_by_model(usage_by_model={OPUS: USAGE, HAIKU: USAGE})
-    unpriced = table.cost_of_usage_by_model(usage_by_model={OPUS: USAGE, UNPRICED: TokenUsage.ZERO})
-
-    assert priced == pytest.approx(expected)
-    assert unpriced is None

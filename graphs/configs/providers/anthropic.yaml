@@ -1,0 +1,7 @@
+# Provider config: Claude through the Anthropic API (AsyncAnthropic).
+# Credentials come from the SDK's own chain (ANTHROPIC_API_KEY or an `ant auth login`
+# profile), never from this file. To change the endpoint, the timeouts or add prices,
+# edit this file. Pass this file with `--provider-config`. The keys are documented in
+# src/base_harness/providers/provider_settings.py.
+provider:
+  kind: anthropic

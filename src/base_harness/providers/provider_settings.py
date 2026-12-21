@@ -4,38 +4,34 @@ Contract
 --------
 Public names (all ``HarnessSettings``: strict, frozen, unknown keys rejected):
 - ``TimeoutSettings``: ``request_timeout_seconds`` and ``connect_timeout_seconds``
-  (both ``> 0``). These fields are the only definition of the SDK client timeouts.
+  (both ``> 0``), the only definition of the SDK client timeouts;
+  ``client_timeout() -> anthropic.Timeout`` turns them into the SDK clients' ``timeout``.
 - ``AnthropicProviderSettings``: ``kind: Literal["anthropic"]`` (required),
-  ``base_url``, ``timeouts`` and ``model_prices``.
+  ``base_url``, ``timeouts``, ``max_retries`` and ``model_prices``.
 - ``BedrockProviderSettings``: ``kind: Literal["bedrock"]``, ``aws_region`` (non-empty)
-  and ``model_identifier_prefix`` (all three required; there is no fallback to the
-  ``AWS_REGION`` variable), plus ``endpoint``, ``aws_profile``, ``base_url``,
-  ``timeouts``, ``model_identifier_overrides`` and ``model_prices``.
+  and ``model_identifier_prefix`` (all three required; no fallback to ``AWS_REGION``),
+  plus ``endpoint``, ``aws_profile``, ``base_url``, ``timeouts``, ``max_retries``
+  (the SDK's own retry count), ``model_identifier_overrides`` and ``model_prices``.
 - ``ProviderSettings``: the union of the two, discriminated by ``kind``.
-- ``ProviderSettingsDocument``: ``{provider: ProviderSettings}``, the YAML document
-  shape (``provider: {kind: ..., ...}``), always loaded through the config loaders.
+- ``ProviderSettingsDocument``: ``{provider: ProviderSettings}``, the YAML document shape.
 
 Rules:
-- Every default is defined once, here, as ``Field(default=..., description=...)``;
-  nothing else restates it. Fields with no universally correct value are required.
-- No settings model has a credential field: credentials are secrets, not configuration,
-  and come only from the SDK and AWS credential chains.
+- Each default is written once, here, as ``Field(default=...)`` or ``default_factory``.
+- No settings model has a credential field: credentials come only from SDK chains.
 - ``model_prices`` ids and ``model_identifier_overrides`` keys are neutral model ids
   (``ModelIdentifierField``); price ids must be unique and override values non-empty.
-- ``base_url``, when set, must be an ``http`` or ``https`` URL with a non-empty host, a
-  valid port if any, no query or fragment, and no whitespace or non-printable
-  characters (checked with ``urllib.parse``), so a malformed address fails here instead
-  of inside the SDK client constructor. ``None`` leaves the endpoint to the SDK's own
-  resolution (its base-URL environment variable first).
+- ``base_url``, when set, must be an ``http`` or ``https`` URL with a host, a valid port
+  if any, no query or fragment and no whitespace or non-printable characters (checked
+  with ``urllib.parse``). ``None`` leaves the endpoint to the SDK's own resolution.
 - Validators raise ``ValueError`` stating the rule, never the value.
 
-This module does NOT build SDK clients (the providers do) or read files (the config
-loaders and ``provider_presets.py`` do).
+This module does NOT build SDK clients (the providers do) or read files.
 """
 
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
+from anthropic import Timeout
 from pydantic import AfterValidator, Field
 
 from base_harness.config import FrozenMapping, HarnessSettings, ImmutableMapping
@@ -96,6 +92,7 @@ _MODEL_PRICES_DESCRIPTION = (
     "Prices in USD per million tokens, copied from the provider's pricing page. Empty "
     "means every model is unpriced."
 )
+_MAX_RETRIES_DESCRIPTION = "Retries the SDK makes for rate limits, overloads and connection errors."
 
 
 # ---- Timeouts ----
@@ -116,6 +113,10 @@ class TimeoutSettings(HarnessSettings):
         default=10.0, gt=0, description="Seconds to wait for a connection to the endpoint."
     )
 
+    def client_timeout(self) -> Timeout:
+        """Return these timeouts as the SDK clients' ``timeout`` argument."""
+        return Timeout(self.request_timeout_seconds, connect=self.connect_timeout_seconds)
+
 
 # ---- Anthropic API ----
 
@@ -135,6 +136,7 @@ class AnthropicProviderSettings(HarnessSettings):
     timeouts: TimeoutSettings = Field(
         default=TimeoutSettings(), description="The default SDK client timeouts."
     )
+    max_retries: int = Field(default=2, ge=0, le=10, description=_MAX_RETRIES_DESCRIPTION)
     model_prices: _UniqueModelPrices = Field(default=(), description=_MODEL_PRICES_DESCRIPTION)
 
 
@@ -172,10 +174,11 @@ class BedrockProviderSettings(HarnessSettings):
     timeouts: TimeoutSettings = Field(
         default=TimeoutSettings(), description="The default SDK client timeouts."
     )
+    max_retries: int = Field(default=2, ge=0, le=10, description=_MAX_RETRIES_DESCRIPTION)
     model_identifier_overrides: FrozenMapping[
         ModelIdentifierField, Annotated[str, Field(min_length=1)]
     ] = Field(
-        default=ImmutableMapping(),
+        default_factory=ImmutableMapping,
         description=(
             "A neutral id mapped to a native id, an inference profile id or an ARN. A model "
             "without an entry uses model_identifier_prefix."

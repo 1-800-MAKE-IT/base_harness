@@ -16,9 +16,7 @@ Public names:
   model id.
   - ``price_for(model) -> ModelPrice | None``: ``None`` when the model is unpriced.
   - ``cost_of(model, usage) -> float | None``: ``None`` when the model is unpriced.
-  - ``cost_of_usage_by_model(usage_by_model) -> float | None``:
-    the summed cost of every model in the mapping; ``None`` when any of them is
-    unpriced (an empty mapping costs ``0.0``).
+    Costs reach the metrics per call, through ``ModelCallCompleted.estimated_cost``.
 
 Errors:
 - ``PriceTable`` raises ``ConfigurationError`` naming the first repeated
@@ -118,18 +116,3 @@ class PriceTable:
             return None
 
         return price.cost_of(usage)
-
-    def cost_of_usage_by_model(
-        self, usage_by_model: Mapping[ModelIdentifier, TokenUsage]
-    ) -> float | None:
-        """Return the summed USD cost, or ``None`` when any model in the mapping is unpriced."""
-        total_cost = 0.0
-
-        for model, usage in usage_by_model.items():
-            cost = self.cost_of(model, usage)
-            if cost is None:
-                return None
-
-            total_cost += cost
-
-        return total_cost
