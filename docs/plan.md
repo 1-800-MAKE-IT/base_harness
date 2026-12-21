@@ -263,7 +263,7 @@ proportionate: one adversarial review plus one verification round per work packa
 | WP6 | committed, G2 done | 8200ad7..a71426b | `observability/`, `runtime/`, `checkpointing/`. **Flagged by the user as bloated**: in the lean audit |
 | Architecture tests | committed | 8bd162b | `tests/architecture/` (layers, yaml isolation, ≤200 lines, docstrings) |
 | Wave B cross-review | done, fixes committed | 55c6ef4, 5a9362d | `.scratch/wave-b-cross-review.md` |
-| **Lean audit (L)** | **next, before wave C** | | Principle 0 applied to the landed code and to every remaining contract; see §5 |
+| **Lean audit (L)** | **audit written; cuts await the user's go** | | Principle 0 applied to the landed code and to every remaining contract; see §5 |
 | WP3 part 2, WP5–WP11 | todo (wave C was stopped by the user, nothing written) | | |
 
 ## 8. Decision log (append-only)
