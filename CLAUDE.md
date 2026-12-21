@@ -26,16 +26,21 @@ Read before changing anything:
   feature-complete (no new protocol rules or features unless a package cannot be tested
   without them); every work package keeps an end-to-end test against the fake server.
 - Model ids are neutral (`claude-opus-5-5`) everywhere outside `providers/`.
-- Every config is a strict, frozen Pydantic model loaded through the one `base_harness.config`
-  pipeline (`load_settings` for a file, `validate_settings` for parsed data). Only
-  `config/yaml_loading.py` imports `yaml`. No environment interpolation, no type conversion,
-  no override files or deep merge: one named file is one model, and `updated_settings`
-  replaces top-level fields only.
-- Fail fast: a missing, unknown or wrongly typed input raises at once with its field path and
-  a hint. A default is defined once, as `Field(default=...)` on its settings-model field,
-  and nothing restates it (no CLI option defaults, no `value or fallback`, no packaged YAML
-  repeating it). Fields with no universally correct value (provider kind, model ids, Bedrock
-  region, prompts, output models, tool names, file paths) are required.
+- **The plan is rigid.** `docs/blueprint.md` and `docs/contracts/` specify every file,
+  name, behaviour and test. Implement exactly that. Anything missing or unclear: stop and
+  ask, never improvise. Subagent briefs quote their contract verbatim.
+- Out-of-the-box first (stdlib, Jinja, LangGraph, langchain_core, SDK retries). Build from
+  scratch only where it buys extensibility: the error catalogue, custom types,
+  observability and prompt versioning.
+- Config is load-and-crash: `yaml.safe_load`, then strict, frozen Pydantic validation
+  through `base_harness.config` (`load_settings`, `load_packaged_settings`,
+  `validate_yaml_text`, `validate_settings`). A wrong config raises the raw error; there is
+  no fault tolerance. Only `config/settings_loading.py` imports `yaml`. No environment
+  interpolation, no type conversion, no override files: one named file is one model.
+- A default is defined once, as `Field(default=...)` on its settings-model field, and
+  nothing restates it (no CLI option defaults, no `value or fallback`, no packaged YAML
+  repeating it). Fields with no universally correct value (model ids, Bedrock region,
+  prompts, checkpointer kind, file paths) are required.
 - CLIs name their config explicitly (a file or a packaged config by name); run-time values
   such as a database path are passed by the composition root as typed values.
 - Flexibility lives in the architecture (dependency injection, protocols, composition),
