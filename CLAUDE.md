@@ -8,6 +8,15 @@ Read before changing anything:
    the source of truth; update them in the same commit as any API change.
 
 ## Hard rules
+- **Lean and deliberate (plan.md principle 0).** Every line of code has a cost. Each
+  module, class, function, setting, event and test must trace to the brief, and must pass
+  the big 3 questions:
+  1. Worth its lines, or fluff nobody asked for?
+  2. Does it fit with the other parts, with one clear owner?
+  3. Is it the most elegant, reusable, simple and readable way?
+  No "good idea fairy": nothing gets added because it might be useful. Don't overcorrect
+  either: the custom observability, the custom types, and prompt templating and
+  versioning stay, each at its leanest.
 - Claude through the Anthropic API or Amazon Bedrock, chosen by the injected `ModelProvider`
   (official `anthropic` SDK clients, built only in `providers/`). Never OpenAI.
 - **No live calls to either provider** without explicit user approval and cost limits. Tests use

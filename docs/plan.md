@@ -12,6 +12,25 @@ in `docs/contracts/`, one file per package.
 
 ## Design principles
 
+0. **Lean and deliberate (user, 2026-12-21; overrides any urge to add).** This is an
+   elegant, simple set of extensible building blocks for agentic systems. Every line of
+   code has a cost and must be justified. Every module, class, function, setting, event,
+   error code and test must trace to a requirement in the brief
+   (`../READ_ME_BEFORE_WORKING.md`, second stage) or to one of these principles. No
+   "good idea fairy": no bell or whistle is added because it might be useful, and
+   nothing grows during implementation or review without a stated justification.
+   Before planning, writing, reviewing or accepting any building block, ask **the big 3
+   questions**:
+   1. **Worth it?** Is this part really worth the lines of code it takes, or is it fluff
+      the user did not ask for?
+   2. **Fit?** How does it fit with the other parts? Is there one clear owner, with no
+      overlap and no duplicated responsibility?
+   3. **Elegant?** Is this the most elegant, reusable, simple and readable way to build
+      it?
+   If any answer is weak, cut it or simplify it. Do not overcorrect, though. The custom
+   observability system, the custom types, and prompt versioning and templating stay,
+   because the brief asks for them. Each of their parts must still be deliberate and as
+   small as it can be.
 1. **Simple, rigid edges that fail fast.** Every configuration boundary (config files,
    frontmatter, tool configurations, eval suites and datasets) is validated by a strict
    Pydantic model with no type conversion. A missing, unknown or wrongly typed input
@@ -200,8 +219,9 @@ proportionate: one adversarial review plus one verification round per work packa
 | Gate | What is verified | How |
 |---|---|---|
 | G0 Adversarial design review | The contracts are consistent, complete and implementable against the real SDK and LangGraph versions. There are no API-protocol violations (tool_result grouping, append-only history, forced tool choice), no layering cycles, and no gaps against the brief. | An adversarial reviewer reads every contract plus the research notes before implementation. Findings are fixed in the contracts first |
+| L Lean audit (once, before wave C; then the big 3 questions inside every G0/G2) | Every landed module and every remaining contract traces to the brief or a principle, and passes the big 3 questions. Bloat is cut deliberately, without overcorrecting: keep custom observability, custom types, prompt templating and versioning, each at its leanest. | A requirements trace: brief requirement → building block → files. Every part with no trace, or with a weak big-3 answer, is cut or simplified. The orchestrator decides each cut, the contract changes first, then the code. Lines of code are reported before and after |
 | G1 Static + unit | Lint, format, strict type checking and the full suite | `uv run ruff check`, `uv run ruff format --check`, `uv run python -m mypy`, `uv run python -m pytest` |
-| G2 Adversarial review (per WP, plus one cross-package review per wave) | The code conforms to `docs/contracts/`. Edges are rigid: bad inputs fail fast with a field path and hint, and no default is defined twice. Tests are lean and not vacuous: deleting a check makes a test fail. Edge cases are covered and there are no band-aids. Docstrings, naming and length follow the rules. | One reviewer subagent reads the diff and the contract, runs probes and **at least 5 mutants on the riskiest logic** on copies, and reports findings; after the fixes, one verification round confirms them before the commit |
+| G2 Adversarial review (per WP, plus one cross-package review per wave) | **The big 3 questions first (principle 0)**: each part is worth its lines, fits with one owner, and is built as simply as possible. Reviewers report bloat and simplifications as findings, and never propose new features. Then the code conforms to `docs/contracts/`. Edges are rigid: bad inputs fail fast with a field path and hint, and no default is defined twice. Tests are lean and not vacuous: deleting a check makes a test fail. Edge cases are covered and there are no band-aids. Docstrings, naming and length follow the rules. | One reviewer subagent reads the diff and the contract, runs probes and **at least 5 mutants on the riskiest logic** on copies, and reports findings; after the fixes, one verification round confirms them before the commit |
 | G3 Live example (offline) | The real `harness-graphs` CLI runs end to end in a subprocess against the fake Claude server, with an explicit `--config` or `--packaged-config`, `--database` and `--provider-config` on the Anthropic API surface, and a smoke run on each Bedrock surface. The trace log is readable, the SQLite checkpoint resumes, the thread id is constant and caching markers are on the wire. `harness-evals run` produces a report. | A validation subagent runs the commands and inspects the logs, the journal and the report |
 | G4 Clean-room install | A fresh clone with `uv sync --locked` passes the suite. The library wheel builds alone, installs into a clean venv, and runs an agent against the fake server without `graphs`/`evals` installed. | A validation subagent works in a temporary directory |
 | G5 Docs | A cold-start agent can find each pattern from the READMEs alone | A reviewer answers a fixed question list using only the docs |
@@ -236,9 +256,15 @@ proportionate: one adversarial review plus one verification round per work packa
 | WP | Status | Commit | Notes |
 |---|---|---|---|
 | WP0 | done | e99e8cc | scaffold, plan, architecture, contracts |
-| WP1 | committed; final G2 review pending | c070ff4, 47ff05c, 9e15c94, a8cff04, 987497f | errors, types, config; G0, provider and rigid-edges deltas landed (one strict loading pipeline; interpolation, scalar conversion and layered merging removed) |
-| WP2 | committed | d89642f..cbfdfe7 | `FakeClaudeServer` (three surfaces, protocol validation, SSE and AWS eventstream), `applied_fake_credentials`, root `conftest.py` safety net; G2 reviewed twice |
-| WP3–WP11 | todo | | contracts updated for G0, the provider redesign v2 (G0-R, G0-R2) and the rigid-edges steer (2026-12-15) |
+| WP1 | committed, G2 done | c070ff4..6a0a36d | errors, types, config: one strict loading pipeline; TokenUsage split by cache TTL and keyword-only |
+| WP2 | committed, G2 done | d89642f..cbfdfe7 | `FakeClaudeServer` (three surfaces), `applied_fake_credentials`, root `conftest.py` safety net |
+| WP3 part 1 | committed, G2 done | 8e1e11f..ab6aa0c | `providers/`: Anthropic and Bedrock providers, credential preflight, prices per cache-write category |
+| WP4 part 1 | committed, G2 done | b8310e8..10aea67 | `prompts/`, `.githooks/`: explicit `record` plus a read-only `check` (no commit-mutating hooks) |
+| WP6 | committed, G2 done | 8200ad7..a71426b | `observability/`, `runtime/`, `checkpointing/`. **Flagged by the user as bloated**: in the lean audit |
+| Architecture tests | committed | 8bd162b | `tests/architecture/` (layers, yaml isolation, ≤200 lines, docstrings) |
+| Wave B cross-review | done, fixes committed | 55c6ef4, 5a9362d | `.scratch/wave-b-cross-review.md` |
+| **Lean audit (L)** | **next, before wave C** | | Principle 0 applied to the landed code and to every remaining contract; see §5 |
+| WP3 part 2, WP5–WP11 | todo (wave C was stopped by the user, nothing written) | | |
 
 ## 8. Decision log (append-only)
 
@@ -286,3 +312,4 @@ proportionate: one adversarial review plus one verification round per work packa
 | 2026-12-15 | S3: lean tests. The fake server is feature-complete (three surfaces, protocol validation, eventstream): no new protocol rules or features unless a later WP cannot be tested without them. One test per behaviour or contract clause; parametrise only where inputs vary; no duplicate unit/integration coverage; every WP keeps an end-to-end test against `FakeClaudeServer` with the real SDK. G2 is one adversarial review plus one verification round, with at least 5 mutants on the riskiest logic | User steer: the testing system was over the top; validation stays paramount |
 | 2026-12-15 | S4: flexibility lives in the architecture (dependency injection, protocols, composition, small modules with rigid contracts), never in lenient inputs | User steer |
 | 2026-12-16 | Prompt versioning: explicit record plus a read-only check; no commit-mutating hooks. `base-harness-prompts record` plans against `HEAD`'s committed manifest only and writes the working tree only (entries never removed); `check` / `check --staged` (the pre-commit hook) are read-only; `prepare-commit-msg` and `Prompt-Version` trailers deleted; a repository test catches stale manifests from commits that skip hooks | G2 prompts review (`.scratch/g2-wp04-prompts-review.md`): hooks that stage manifests or add trailers cannot be made reliable across merge, rebase, cherry-pick, revert, amend and partial commits; user steer: simple, rigid, reliable |
+| 2026-12-21 | Principle 0, lean and deliberate: every part must trace to the brief and pass the big 3 questions (worth its lines? fits with one owner? most elegant, reusable, simple and readable?). A one-off lean audit (gate L) runs before wave C on the landed code and every remaining contract, cutting bloat deliberately without overcorrecting; the big 3 questions then run inside every G0/G2 | User steer: the system had grown well beyond the brief (observability named as an example); lines of code come at a cost |
