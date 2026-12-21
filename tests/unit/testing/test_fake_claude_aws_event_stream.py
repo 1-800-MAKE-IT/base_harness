@@ -28,31 +28,22 @@ from botocore.eventstream import (  # type: ignore[import-untyped]
     EventStreamMessage,
 )
 
-from base_harness.testing import (
-    InvalidSimulationError,
-    SimulatedToolCall,
-    encode_message_as_event_frames,
-    tool_use_response,
-)
+from base_harness.testing import tool_use_reply
 from base_harness.testing.aws_event_stream import (
     encode_event_stream_frame,
     encode_message_as_event_stream_frames,
 )
-from base_harness.testing.simulated_message_completion import (
-    ResponseIdentifierSequence,
-    complete_simulated_message,
+from base_harness.testing.simulated_responses import (
+    complete_message as complete_simulated_message,
 )
+from base_harness.testing.stream_encoding import server_sent_events, stream_events
+from base_harness.testing.testing_errors import InvalidSimulationError
 
 
 def complete_message() -> dict[str, object]:
-    calls = [SimulatedToolCall(name="get_weather", arguments={"city": "Zürich"})]
-    response = tool_use_response(calls, text="Checking.", thinking="One tool.")
+    response = tool_use_reply("get_weather", {"city": "Zürich"}, text="Checking.")
 
-    return dict(
-        complete_simulated_message(
-            response, requested_model="model-a", identifiers=ResponseIdentifierSequence()
-        )
-    )
+    return complete_simulated_message(response, model="model-a")
 
 
 def decode_with_botocore(stream_bytes: bytes, split_size: int) -> list[EventStreamMessage]:
@@ -118,7 +109,7 @@ def test_message_frames_are_chunk_events_carrying_base64_json() -> None:
     frames = encode_message_as_event_stream_frames(message)
     decoded = decode_with_botocore(b"".join(frames), 4096)
 
-    assert len(decoded) == len(frames) == len(encode_message_as_event_frames(message))
+    assert len(decoded) == len(frames) == len(stream_events(message))
     for item in decoded:
         assert item.headers == {
             ":event-type": "chunk",
@@ -135,6 +126,8 @@ def test_the_sdk_decoder_yields_the_same_events_as_the_sse_encoder() -> None:
     decoder = AWSEventStreamDecoder()
 
     decoded = list(decoder.iter_bytes(iter(encode_message_as_event_stream_frames(message))))
-    server_sent = [frame.decode("utf-8") for frame in encode_message_as_event_frames(message)]
+    server_sent = server_sent_events(message).decode("utf-8")
 
-    assert [f"event: {event.event}\ndata: {event.data}\n\n" for event in decoded] == server_sent
+    assert (
+        "".join(f"event: {event.event}\ndata: {event.data}\n\n" for event in decoded) == server_sent
+    )

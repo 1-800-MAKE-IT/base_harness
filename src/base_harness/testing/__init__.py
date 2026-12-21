@@ -1,123 +1,91 @@
-"""Offline test support: a fake Claude service driven by simulated model policies.
+"""Offline test support: a fake Claude service that the real SDK clients talk to.
 
 Contract
 --------
-``base_harness.testing`` lets any project test Claude code without a network or real
-credentials, whichever provider serves Claude. It replaces only the model service, on
-three surfaces at once: the Anthropic API (``AsyncAnthropic``), Bedrock Mantle
-(``AsyncAnthropicBedrockMantle``) and bedrock-runtime (``AsyncAnthropicBedrock``, JSON and
-AWS eventstream). Tests use the real ``anthropic`` SDK clients, real authentication
-with fake credentials, and real HTTP.
+``base_harness.testing`` lets tests run the real ``anthropic`` SDK clients end to end,
+offline, against a local stdlib HTTP server that speaks the three Claude surfaces: the
+Anthropic API, Bedrock Mantle and bedrock-runtime (JSON and AWS eventstream). It
+scripts the model's replies, records what crossed the wire and rejects the protocol
+mistakes an agent loop could make. It is test tooling: the library never imports it.
 
 Typical use::
 
-    policy = ScriptedPolicy([text_response("Hello!")])
-    with applied_fake_credentials():
-        async with FakeClaudeServer(policy) as server:
-            client = AsyncAnthropic(base_url=server.base_url_for("anthropic"))
-            ...
-            assert server.journal.last().model_identifier == "..."
+    policy = ScriptedPolicy([text_reply("Hello!")])
+    with FakeClaudeServer(policy) as server:
+        client = AsyncAnthropic(base_url=server.base_url_for(ClaudeSurface.ANTHROPIC))
+        ...
+    server.journal.assert_no_failures()
 
-Public names (re-exported here; see each module's docstring for details):
-- server: ``FakeClaudeServer``, ``Surface``;
-- journal: ``RequestJournal``, ``RecordedRequest``, ``ParsedAuthorization`` (the
-  credential-free summary of a request's ``Authorization`` header), ``ServerFailure``;
-- policies: ``SimulatedModelPolicy``, ``ScriptedPolicy``, ``RuleBasedPolicy``,
-  ``RoutedPolicy``, ``respond_with`` and the rule helpers ``last_tool_results``,
-  ``available_tool_names``, ``last_user_text``;
-- responses: ``text_response``, ``tool_use_response``, ``refusal_response``,
-  ``truncated_response``, ``SimulatedToolCall``, ``SimulatedUsage``,
-  ``fake_signature`` (message and tool use ids are assigned by the server);
-- errors: ``SimulatedHttpError``, ``standard_http_error``;
-- streams: ``encode_message_as_events``, ``encode_message_as_event_frames`` (SSE);
-- protocol: ``find_protocol_violations`` (the rules the server enforces by default);
-- credentials: ``applied_fake_credentials`` (fake credentials, tripwire base URLs);
-- assertion errors: ``FakeClaudeError``, ``ScriptExhaustedError``,
-  ``UnmatchedRequestError``, ``InvalidSimulationError``, ``EmptyJournalError``,
-  ``ServerNotStartedError``.
+Public names (re-exported here; see each module's docstring):
+- server: ``FakeClaudeServer``, ``ClaudeSurface``;
+- journal: ``RecordedRequest``, ``RequestJournal``;
+- policies: ``SimulatedModelPolicy``, ``SimulatedReply``, ``ScriptedPolicy``,
+  ``RulePolicy``, ``RoutedPolicy``;
+- replies: ``SimulatedResponse``, ``text_reply``, ``tool_use_reply``,
+  ``multi_tool_use_reply``, ``emit_output_reply``, ``refusal_reply``,
+  ``max_tokens_reply``;
+- errors: ``SimulatedError``, ``rate_limited``, ``overloaded``,
+  ``authentication_failed``, ``invalid_request``, ``not_found``;
+- safety net: ``applied_fake_credentials``.
 
 Invariants
 ----------
-- Standard library only; never imported by any other ``base_harness`` package.
+- Standard library only; it never imports another ``base_harness`` package.
 - Never contacts any host other than ``127.0.0.1``.
 """
 
-from base_harness.testing.authorization_parsing import ParsedAuthorization
-from base_harness.testing.claude_surfaces import Surface
+from base_harness.testing.claude_surfaces import ClaudeSurface
 from base_harness.testing.environment import applied_fake_credentials
 from base_harness.testing.fake_claude_server import FakeClaudeServer
-from base_harness.testing.messages_protocol_validation import find_protocol_violations
 from base_harness.testing.recorded_request import RecordedRequest
-from base_harness.testing.request_inspection import (
-    available_tool_names,
-    last_tool_results,
-    last_user_text,
+from base_harness.testing.request_journal import RequestJournal
+from base_harness.testing.simulated_errors import (
+    SimulatedError,
+    authentication_failed,
+    invalid_request,
+    not_found,
+    overloaded,
+    rate_limited,
 )
-from base_harness.testing.request_journal import RequestJournal, ServerFailure
-from base_harness.testing.server_sent_events import (
-    encode_message_as_event_frames,
-    encode_message_as_events,
-)
-from base_harness.testing.simulated_content import (
-    SimulatedToolCall,
-    SimulatedUsage,
-    fake_signature,
-)
-from base_harness.testing.simulated_errors import SimulatedHttpError, standard_http_error
 from base_harness.testing.simulated_policies import (
     RoutedPolicy,
-    RuleBasedPolicy,
+    RulePolicy,
     ScriptedPolicy,
     SimulatedModelPolicy,
-    respond_with,
+    SimulatedReply,
 )
 from base_harness.testing.simulated_responses import (
-    refusal_response,
-    text_response,
-    tool_use_response,
-    truncated_response,
-)
-from base_harness.testing.testing_errors import (
-    EmptyJournalError,
-    FakeClaudeError,
-    InvalidSimulationError,
-    ScriptExhaustedError,
-    ServerNotStartedError,
-    UnmatchedRequestError,
+    SimulatedResponse,
+    emit_output_reply,
+    max_tokens_reply,
+    multi_tool_use_reply,
+    refusal_reply,
+    text_reply,
+    tool_use_reply,
 )
 
 __all__ = [
-    "EmptyJournalError",
-    "FakeClaudeError",
+    "ClaudeSurface",
     "FakeClaudeServer",
-    "InvalidSimulationError",
-    "ParsedAuthorization",
     "RecordedRequest",
     "RequestJournal",
     "RoutedPolicy",
-    "RuleBasedPolicy",
-    "ScriptExhaustedError",
+    "RulePolicy",
     "ScriptedPolicy",
-    "ServerFailure",
-    "ServerNotStartedError",
-    "SimulatedHttpError",
+    "SimulatedError",
     "SimulatedModelPolicy",
-    "SimulatedToolCall",
-    "SimulatedUsage",
-    "Surface",
-    "UnmatchedRequestError",
+    "SimulatedReply",
+    "SimulatedResponse",
     "applied_fake_credentials",
-    "available_tool_names",
-    "encode_message_as_event_frames",
-    "encode_message_as_events",
-    "fake_signature",
-    "find_protocol_violations",
-    "last_tool_results",
-    "last_user_text",
-    "refusal_response",
-    "respond_with",
-    "standard_http_error",
-    "text_response",
-    "tool_use_response",
-    "truncated_response",
+    "authentication_failed",
+    "emit_output_reply",
+    "invalid_request",
+    "max_tokens_reply",
+    "multi_tool_use_reply",
+    "not_found",
+    "overloaded",
+    "rate_limited",
+    "refusal_reply",
+    "text_reply",
+    "tool_use_reply",
 ]

@@ -85,7 +85,9 @@ def refusal_reply(*, usage=None) -> SimulatedResponse          # empty content, 
 def max_tokens_reply(text: str, *, usage=None) -> SimulatedResponse   # stop_reason "max_tokens"
 def complete_message(response: SimulatedResponse, *, model: str) -> dict[str, object]
 ```
-- A `tool_use` id is `"toolu_" + uuid4().hex`.
+- A `tool_use` id is `"toolu_" + uuid4().hex`, fixed when the reply is built. So each
+  reply object is sent once: a script never reuses one reply object (`[reply] * 2`
+  would repeat an id, which rule 5 rejects).
 - The default usage is `{"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}`.
 - `stop_reason` is `"tool_use"` when a `tool_use` block exists, otherwise `"end_turn"`,
   except for the explicit replies above.
@@ -101,7 +103,7 @@ def complete_message(response: SimulatedResponse, *, model: str) -> dict[str, ob
 
   | Builder | `status`, `error_type` |
   |---|---|
-  | `rate_limited()` | 429, `rate_limit_error`, with header `retry-after: 0` |
+  | `rate_limited()` | 429, `rate_limit_error`, with header `retry-after-ms: 1` (the SDK honours it, so a retry is fast; it ignores `retry-after: 0`) |
   | `overloaded()` | 529, `overloaded_error` |
   | `authentication_failed()` | 401, `authentication_error` |
   | `invalid_request(message)` | 400, `invalid_request_error` |
@@ -133,7 +135,10 @@ per broken rule:
    `tool_result` answers a `tool_use` of the message immediately before it.
 5. `tool_use` ids are unique across the conversation.
 
-### `request_validation.py` (+, target 100 lines)
+Each validator reports the first offence per rule. The empty-text rule also covers text
+blocks nested in a `tool_result`.
+
+### `request_validation.py` (+, target 140 lines)
 `request_violations(body) -> tuple[str, ...]`:
 1. `model` is a non-empty string, and `max_tokens` is a positive int.
 2. Every `tool_use` name in the history is declared in `tools`, and every declared name
@@ -141,7 +146,7 @@ per broken rule:
 3. `tool_choice`, if present, has `type` `"auto"` or `"none"` (forced choice is
    rejected).
 4. There are at most 4 `cache_control` markers in total: top-level, system blocks, tools
-   and message blocks.
+   and top-level message content blocks.
 5. `thinking`, if present, equals `{"type": "adaptive"}`. `temperature`, `top_p` and
    `top_k` are absent.
 
@@ -155,6 +160,8 @@ per broken rule:
   - `text_delta` for text;
   - `input_json_delta` with `json.dumps(input)` for tool_use;
   - `thinking_delta` then `signature_delta` for thinking.
+- `message_start` carries `stop_reason: None` and `output_tokens: 0`, the shape the SDK
+  expects. Any other block type raises `InvalidSimulationError`.
 - `server_sent_events(message) -> bytes` gives each event as
   `"event: <type>\ndata: <compact json>\n\n"`.
 
@@ -167,7 +174,7 @@ per broken rule:
 
 ## Server
 
-### `request_handler.py` (+, target 160 lines)
+### `request_handler.py` (+, target 195 lines: one guarded flow, written out step by step)
 ```python
 class FakeClaudeHttpServer(ThreadingHTTPServer):
     daemon_threads = True
@@ -182,25 +189,33 @@ class FakeClaudeHttpServer(ThreadingHTTPServer):
 - `log_message` is silenced.
 
 `do_POST` does these steps in order:
-1. `route_request(self.path)`. `None` gives 404 and a journal failure.
-2. It reads exactly `Content-Length` bytes. Invalid JSON, or a body that is not an
-   object, gives 400 `invalid_request_error` and a journal failure.
-3. It builds the `RecordedRequest` and calls `journal.record_request`.
-4. If `validate_protocol` is set, it computes
-   `message_violations(body) + request_violations({**body, "model": request.model_identifier})`.
-   The bedrock-runtime body carries no `model`, so the path id fills it in; on the other
-   surfaces this changes nothing. If the result is not empty, it gives 400
-   `invalid_request_error` with the violations joined by `"; "`, and a journal failure.
-5. It calls `policy.respond(request)`. An exception gives 500 and a journal failure with
-   the exception text.
-6. A `SimulatedError` is answered with its status, its headers and `error_body`. A
-   `SimulatedResponse` is first turned into a message with
-   `complete_message(reply, model=request.model_identifier)`, then answered:
-   - streaming on ANTHROPIC or MANTLE: `text/event-stream` with `server_sent_events`;
-   - streaming on RUNTIME: `application/vnd.amazon.eventstream` with the event-stream
-     frames;
-   - otherwise: `application/json` with the message.
-   Every response sets `Content-Length` and writes the full body at once.
+1. It reads exactly `Content-Length` bytes first, so the connection stays usable
+   whatever happens next.
+2. `route_request(self.path)`. `None` gives 404 and a journal failure.
+3. Invalid JSON, or a body that is not an object, gives 400 `invalid_request_error` and
+   a journal failure.
+4. It builds the `RecordedRequest` and calls `journal.record_request`.
+5. Everything from here on runs inside one `try`. Any exception, whether in validation,
+   in `policy.respond`, or while building the answer, gives 500 with the header
+   `x-should-retry: false` (the SDK never retries a test bug), and a journal failure
+   with the exception text. Inside the `try`:
+   1. If `validate_protocol` is set, it computes
+      `message_violations(body) + request_violations({**body, "model": request.model_identifier})`.
+      The bedrock-runtime body carries no `model`, so the path id fills it in; on the
+      other surfaces this changes nothing. A non-empty result gives 400
+      `invalid_request_error` with the violations joined by `"; "`, and a journal
+      failure. The policy is not asked.
+   2. It calls `policy.respond(request)`.
+   3. It builds the full answer bytes:
+      - a `SimulatedError` is answered with its status, its headers and `error_body`;
+      - a `SimulatedResponse` is first turned into a message with
+        `complete_message(reply, model=request.model_identifier)`, then encoded:
+        - streaming on ANTHROPIC or MANTLE: `text/event-stream` with `server_sent_events`;
+        - streaming on RUNTIME: `application/vnd.amazon.eventstream` with the
+          event-stream frames;
+        - otherwise: `application/json` with the message.
+6. It writes the answer. Every response sets `Content-Length` and writes the full body
+   at once.
 
 ### `fake_claude_server.py` (R, target 90 lines)
 ```python
@@ -216,10 +231,13 @@ class FakeClaudeServer:
 ```
 - `__init__` creates the `RequestJournal` and stores the policy and the flag.
 - `__enter__` builds `FakeClaudeHttpServer(policy, journal, validate_protocol=...)`, then
-  starts `serve_forever` on a daemon `threading.Thread`.
+  starts `serve_forever(poll_interval=0.05)` on a daemon `threading.Thread`, so each
+  exit takes about 50 ms.
 - `__exit__` calls `shutdown()`, then `server_close()`, then joins the thread.
 - `port` is `server_address[1]`, and `base_url_for` delegates to
   `claude_surfaces.base_url_for`.
+- Handler threads are daemon threads. One may still serve an open keep-alive connection
+  briefly after `__exit__`; joining them could deadlock, so it is documented, not handled.
 - No other checks: for example, reading `port` before `__enter__` fails with the raw
   `AttributeError`.
 - `validate_protocol=False` exists only for testing the validators' own failure paths.
@@ -264,7 +282,12 @@ else in them:
   - `SURFACES` becomes `tuple(ClaudeSurface)`;
   - `async with FakeClaudeServer(...)` becomes `with FakeClaudeServer(...)`;
   - `text_response` becomes `text_reply`, `tool_use_response` becomes `tool_use_reply`,
-    and `journal.requests()` becomes `journal.requests`.
+    `journal.requests()` becomes `journal.requests`, and `record.is_streaming` becomes
+    `record.streaming`;
+  - an authorization check reads `record.headers["authorization"]`: the scheme is
+    `.split(" ", 1)[0]`, and SigV4 starts with `AWS4-HMAC-SHA256`. The parsed-authorization
+    object and the `signed_service` case data are gone; the surface already tells
+    mantle from runtime.
 - `test_fake_claude_aws_event_stream.py`:
   - it builds its messages with `tool_use_reply` / `text_reply` and `complete_message`;
   - it imports `encode_message_as_event_stream_frames` and `encode_event_stream_frame`
@@ -282,7 +305,7 @@ Then write:
 |---|---|
 | `unit/testing/test_fake_claude_message_validation.py` | 1 parametrised test: a valid body, plus one invalid body per rule 1–5. |
 | `unit/testing/test_fake_claude_request_validation.py` | 1 parametrised test: a valid body, plus one invalid body per rule 1–5. |
-| `unit/testing/test_fake_claude_stream_encoding.py` | 1: the event order for a text block plus a tool_use block. |
+| `unit/testing/test_fake_claude_stream_encoding.py` | 1: the event order for a hand-built thinking block, a text block and a tool_use block. |
 | `unit/testing/test_fake_claude_policies.py` | 3: scripted order and exhaustion; rule matching; routing by system marker. |
 | `integration/testing/test_fake_claude_surfaces.py` | 2, each parametrised over the 3 surfaces: the real SDK `messages.create` round trip; the real SDK `messages.stream(...).get_final_message()` equals the reply. |
-| `integration/testing/test_fake_claude_errors.py` | 2: each `SimulatedError` builder raises the matching SDK exception (parametrised); a protocol violation raises `anthropic.BadRequestError` and is in the journal failures. |
+| `integration/testing/test_fake_claude_errors.py` | 2: each `SimulatedError` builder raises the matching SDK exception (parametrised); a protocol violation raises `anthropic.BadRequestError` and is in the journal failures, with `ScriptedPolicy([])` so the policy is provably never asked. |

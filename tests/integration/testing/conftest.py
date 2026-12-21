@@ -23,23 +23,23 @@ from collections.abc import AsyncIterator, Callable
 import pytest
 from anthropic import AsyncAnthropic, AsyncAnthropicBedrock, AsyncAnthropicBedrockMantle
 
-from base_harness.testing import FakeClaudeServer, Surface
+from base_harness.testing import ClaudeSurface, FakeClaudeServer
 
 CLIENT_TIMEOUT_SECONDS = 10.0
 CLIENT_REGION = "us-east-1"
 
 type ClaudeClient = AsyncAnthropic | AsyncAnthropicBedrockMantle | AsyncAnthropicBedrock
-type ClientFactory = Callable[[FakeClaudeServer, Surface], ClaudeClient]
+type ClientFactory = Callable[[FakeClaudeServer, ClaudeSurface], ClaudeClient]
 
 
-def build_client(server: FakeClaudeServer, surface: Surface) -> ClaudeClient:
+def build_client(server: FakeClaudeServer, surface: ClaudeSurface) -> ClaudeClient:
     """The real SDK client of ``surface``, aimed at ``server``."""
     base_url = server.base_url_for(surface)
 
-    if surface == "anthropic":
+    if surface == ClaudeSurface.ANTHROPIC:
         return AsyncAnthropic(base_url=base_url, max_retries=0, timeout=CLIENT_TIMEOUT_SECONDS)
 
-    if surface == "bedrock_mantle":
+    if surface == ClaudeSurface.BEDROCK_MANTLE:
         return AsyncAnthropicBedrockMantle(
             base_url=base_url,
             aws_region=CLIENT_REGION,
@@ -60,7 +60,7 @@ async def client_for() -> AsyncIterator[ClientFactory]:
     """Build real SDK clients aimed at a fake server; close them afterwards."""
     clients: list[ClaudeClient] = []
 
-    def build(server: FakeClaudeServer, surface: Surface) -> ClaudeClient:
+    def build(server: FakeClaudeServer, surface: ClaudeSurface) -> ClaudeClient:
         client = build_client(server, surface)
         clients.append(client)
 

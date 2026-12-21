@@ -26,7 +26,7 @@ from base_harness.providers import (
     ProviderSettings,
     build_model_provider,
 )
-from base_harness.testing import FakeClaudeServer, ScriptedPolicy, Surface, text_response
+from base_harness.testing import ClaudeSurface, FakeClaudeServer, ScriptedPolicy, text_reply
 from base_harness.types import ModelIdentifier
 
 NEUTRAL_MODEL = ModelIdentifier("claude-opus-5-5")
@@ -35,11 +35,10 @@ RUNTIME_OVERRIDE = "us.anthropic.claude-opus-5-5-v1:0"
 
 @dataclass(frozen=True, slots=True)
 class SurfaceCase:
-    surface: Surface
+    surface: ClaudeSurface
     settings_for: Callable[[str], ProviderSettings]
     wire_model: str
     authorization_scheme: str
-    signed_service: str | None
     bearer_variable: str | None = None
 
 
@@ -57,21 +56,19 @@ def bedrock(base_url: str, **fields: object) -> BedrockProviderSettings:
 
 CASES = [
     SurfaceCase(
-        "anthropic",
+        ClaudeSurface.ANTHROPIC,
         lambda base_url: AnthropicProviderSettings(kind="anthropic", base_url=base_url),
         "claude-opus-5-5",
         "Bearer",
-        None,
     ),
     SurfaceCase(
-        "bedrock_mantle",
+        ClaudeSurface.BEDROCK_MANTLE,
         bedrock,
         "anthropic.claude-opus-5-5",
         "AWS4-HMAC-SHA256",
-        "bedrock-mantle",
     ),
     SurfaceCase(
-        "bedrock_runtime",
+        ClaudeSurface.BEDROCK_RUNTIME,
         lambda base_url: bedrock(
             base_url,
             endpoint="runtime",
@@ -79,14 +76,12 @@ CASES = [
         ),
         RUNTIME_OVERRIDE,
         "AWS4-HMAC-SHA256",
-        "bedrock",
     ),
     SurfaceCase(
-        "bedrock_mantle",
+        ClaudeSurface.BEDROCK_MANTLE,
         bedrock,
         "anthropic.claude-opus-5-5",
         "Bearer",
-        None,
         bearer_variable="AWS_BEARER_TOKEN_BEDROCK",
     ),
 ]
@@ -103,9 +98,9 @@ async def test_create_and_stream_through_the_provider(
     if case.bearer_variable is not None:
         monkeypatch.setenv(case.bearer_variable, "fake-bedrock-api-key")
 
-    policy = ScriptedPolicy([text_response("Created."), text_response("Streamed.")])
+    policy = ScriptedPolicy([text_reply("Created."), text_reply("Streamed.")])
 
-    async with FakeClaudeServer(policy) as server:
+    with FakeClaudeServer(policy) as server:
         settings = case.settings_for(server.base_url_for(case.surface))
 
         async with build_model_provider(settings) as provider:
@@ -125,14 +120,12 @@ async def test_create_and_stream_through_the_provider(
 
     assert [created.content[0].type, streamed.content[0].type] == ["text", "text"]
 
-    records = server.journal.requests()
+    records = server.journal.requests
     assert [record.surface for record in records] == [case.surface, case.surface]
     assert [record.model_identifier for record in records] == [case.wire_model] * 2
-    assert [record.is_streaming for record in records] == [False, True]
+    assert [record.streaming for record in records] == [False, True]
 
     for record in records:
-        assert record.authorization is not None
-        assert record.authorization.scheme == case.authorization_scheme
-        assert record.authorization.signed_service == case.signed_service
+        assert record.headers["authorization"].split(" ", 1)[0] == case.authorization_scheme
 
     server.journal.assert_no_failures()

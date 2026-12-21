@@ -1,162 +1,123 @@
-"""An immutable record of one HTTP request that reached the fake Claude server.
+"""An immutable record of one request that reached the fake Claude server.
 
 Contract
 --------
-- ``RecordedRequest``: frozen dataclass with ``method``, ``path`` (no query string),
-  ``header_names`` (lowercased), ``authorization`` (the credential-free
-  ``ParsedAuthorization`` of the first ``Authorization`` header, or ``None``), ``body``
-  (the parsed JSON object, deep-frozen) and ``surface`` (see ``claude_surfaces``).
-  Helpers:
-  - ``authorization_scheme``: ``"AWS4-HMAC-SHA256"``, ``"Bearer"``, ``"x-api-key"``,
-    ``"unrecognised"`` or ``None`` (no credentials);
-  - ``model_identifier``: the body ``model``, or the URL-decoded path segment on
-    ``bedrock_runtime``; ``None`` when absent;
-  - ``is_streaming``: on ``bedrock_runtime``, whether the path ends with
-    ``/invoke-with-response-stream``; elsewhere whether the body has
-    ``"stream": true``;
-  - ``system_text()``: the top-level ``system`` prompt as plain text (text blocks are
-    joined with newlines); ``""`` when absent;
-  - ``tool_names()``: the ``name`` of every tool definition, in request order;
-  - ``messages()``: the ``messages`` list as a tuple of read-only mappings.
-- ``build_recorded_request(...)``: builds a record from raw header pairs, parsing
-  their credentials with ``authorization_parsing.parse_authentication`` (the parser the
-  authentication check also uses).
+``RecordedRequest``: frozen dataclass with
+- ``surface``: the ``ClaudeSurface`` its path routed to;
+- ``path``: the request path, as sent;
+- ``headers``: the request headers, names lower-cased;
+- ``body``: the parsed JSON object;
+- ``streaming``: ``body.get("stream") is True`` on ANTHROPIC and BEDROCK_MANTLE, and the
+  routed ``runtime_streaming`` on BEDROCK_RUNTIME.
+The server (``request_handler``) builds it; tests and policies only read it.
+
+Read-only properties, for writing assertions and policy rules:
+- ``model_identifier``: ``body["model"]``, or the path model id on BEDROCK_RUNTIME
+  (whose body carries no ``model``);
+- ``messages``: the ``messages`` list as a tuple;
+- ``system_text``: the text of a string ``system``, or the text blocks of a block-list
+  ``system`` joined with newlines; ``""`` when absent;
+- ``tool_names``: the ``name`` of every declared tool, in request order;
+- ``last_user_text``: the text of the last user message (a string content, or its text
+  blocks joined with newlines); ``""`` when there is none;
+- ``last_tool_results``: the ``tool_result`` blocks of the last user message.
 
 Invariants
 ----------
-- No header value is stored: of ``Authorization`` only the scheme name and the public
-  SigV4 scope fields are kept, and an ``x-api-key`` only as its scheme, so no credential
-  can leak through the journal.
-- ``body`` is deep-frozen on construction (mappings become ``MappingProxyType``, lists
-  become tuples, see ``frozen_json``) and ``header_names`` are lowercased, whoever
-  builds the record.
+- The properties trust the body's shape: the server validates it before any policy
+  reads it (unless ``validate_protocol`` is off, which only the validators' own tests
+  use).
 
-This module does no HTTP parsing and no validation of the Messages API schema.
+This module does no HTTP and no validation.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import cast
 
-from base_harness.testing.authorization_parsing import (
-    AuthorizationScheme,
-    ParsedAuthorization,
-    parse_authentication,
-)
-from base_harness.testing.claude_surfaces import (
-    RUNTIME_STREAM_OPERATION,
-    Surface,
-    split_runtime_path,
-)
-from base_harness.testing.frozen_json import freeze_json_object
+from base_harness.testing.claude_surfaces import ClaudeSurface, RoutedRequest, route_request
 
-# ---- The record -----------------------------------------------------------------------
+# ---- The record -------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
 class RecordedRequest:
-    """One request as seen by the fake server; never holds credential values."""
+    """One request as the fake server saw it."""
 
-    method: str
+    surface: ClaudeSurface
     path: str
-    header_names: frozenset[str]
-    authorization: ParsedAuthorization | None
+    headers: Mapping[str, str]
     body: Mapping[str, object]
-    surface: Surface
+    streaming: bool
 
-    def __post_init__(self) -> None:
-        lowered_names = frozenset(name.lower() for name in self.header_names)
-        object.__setattr__(self, "header_names", lowered_names)
-        object.__setattr__(self, "body", freeze_json_object(self.body))
+    # ---- Model and conversation ---------------------------------------------------------
 
     @property
-    def authorization_scheme(self) -> AuthorizationScheme | None:
-        """The scheme of the first ``Authorization`` header, or ``None`` when absent."""
-        return self.authorization.scheme if self.authorization is not None else None
+    def model_identifier(self) -> str:
+        """The model id: from the body, or from the path on bedrock-runtime."""
+        if self.surface is ClaudeSurface.BEDROCK_RUNTIME:
+            # A recorded request's path always routes, and a runtime route carries the id.
+            routed_request = cast(RoutedRequest, route_request(self.path))
+            return cast(str, routed_request.path_model_identifier)
+
+        # The request validator checks that ``model`` is a non-empty string.
+        return cast(str, self.body["model"])
 
     @property
-    def model_identifier(self) -> str | None:
-        """The model id from the body, or from the path on bedrock-runtime."""
-        if self.surface == "bedrock_runtime":
-            runtime_path = split_runtime_path(self.path)
-            return runtime_path.model_identifier if runtime_path is not None else None
-
-        model = self.body.get("model")
-        if isinstance(model, str):
-            return model
-
-        return None
+    def messages(self) -> tuple[Mapping[str, object], ...]:
+        """The conversation messages, in order."""
+        return tuple(cast(Sequence[Mapping[str, object]], self.body.get("messages", ())))
 
     @property
-    def is_streaming(self) -> bool:
-        """Whether the client asked for a streamed reply."""
-        if self.surface == "bedrock_runtime":
-            runtime_path = split_runtime_path(self.path)
-            return runtime_path is not None and runtime_path.operation == RUNTIME_STREAM_OPERATION
-
-        return self.body.get("stream") is True
-
     def system_text(self) -> str:
-        """The top-level system prompt as plain text."""
-        system = self.body.get("system")
+        """The system prompt as plain text."""
+        system = self.body.get("system", "")
         if isinstance(system, str):
             return system
 
-        if not isinstance(system, tuple):
-            return ""
+        return _joined_text(cast(Sequence[Mapping[str, object]], system))
 
-        texts = [block.get("text") for block in system if isinstance(block, Mapping)]
-
-        return "\n".join(text for text in texts if isinstance(text, str))
-
+    @property
     def tool_names(self) -> tuple[str, ...]:
-        """The names of the tool definitions sent with the request, in order."""
-        tools = self.body.get("tools")
-        if not isinstance(tools, tuple):
-            return ()
+        """The names of the declared tools, in order."""
+        tools = cast(Sequence[Mapping[str, object]], self.body.get("tools", ()))
 
-        names = [tool.get("name") for tool in tools if isinstance(tool, Mapping)]
+        return tuple(cast(str, tool["name"]) for tool in tools)
 
-        return tuple(name for name in names if isinstance(name, str))
+    # ---- The last user message ----------------------------------------------------------
 
-    def messages(self) -> tuple[Mapping[str, object], ...]:
-        """The conversation messages sent with the request."""
-        messages = self.body.get("messages")
-        if not isinstance(messages, tuple):
-            return ()
+    @property
+    def last_user_text(self) -> str:
+        """The text of the most recent user message."""
+        return _joined_text(self._last_user_blocks())
 
-        return tuple(message for message in messages if isinstance(message, Mapping))
+    @property
+    def last_tool_results(self) -> tuple[Mapping[str, object], ...]:
+        """The ``tool_result`` blocks of the most recent user message."""
+        return tuple(
+            block for block in self._last_user_blocks() if block.get("type") == "tool_result"
+        )
+
+    def _last_user_blocks(self) -> tuple[Mapping[str, object], ...]:
+        """The content blocks of the last user message; a string is one text block."""
+        for message in reversed(self.messages):
+            if message.get("role") != "user":
+                continue
+
+            content = message.get("content")
+            if isinstance(content, str):
+                return ({"type": "text", "text": content},)
+
+            return tuple(cast(Sequence[Mapping[str, object]], content))
+
+        return ()
 
 
-# ---- Construction from raw headers ----------------------------------------------------
+# ---- Text -------------------------------------------------------------------------------
 
 
-def build_recorded_request(
-    *,
-    method: str,
-    path: str,
-    headers: Iterable[tuple[str, str]],
-    body: Mapping[str, object],
-    surface: Surface,
-) -> RecordedRequest:
-    """Build a record from raw header pairs, keeping no credential material.
+def _joined_text(blocks: Sequence[Mapping[str, object]]) -> str:
+    """The ``text`` of every text block, joined with newlines."""
+    texts = [cast(str, block["text"]) for block in blocks if block.get("type") == "text"]
 
-    Args:
-        method: The HTTP method, for example ``"POST"``.
-        path: The request path without the query string.
-        headers: The raw ``(name, value)`` header pairs.
-        body: The parsed JSON request body.
-        surface: Which surface the path belongs to.
-
-    Returns:
-        The immutable record.
-    """
-    header_pairs = tuple(headers)
-
-    return RecordedRequest(
-        method=method,
-        path=path,
-        header_names=frozenset(name for name, _value in header_pairs),
-        authorization=parse_authentication(header_pairs),
-        body=body,
-        surface=surface,
-    )
+    return "\n".join(texts)

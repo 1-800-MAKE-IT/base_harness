@@ -18,8 +18,7 @@ import anthropic
 import pytest
 from anthropic import AsyncAnthropic, AsyncAnthropicBedrock, AsyncAnthropicBedrockMantle
 
-from base_harness.testing import Surface
-from base_harness.testing.claude_surfaces import SURFACES
+from base_harness.testing import ClaudeSurface
 from base_harness.testing.environment import TRIPWIRE_BASE_URL
 
 CONNECT_TIMEOUT_SECONDS = 0.5
@@ -27,11 +26,11 @@ CONNECT_TIMEOUT_SECONDS = 0.5
 type ClaudeClient = AsyncAnthropic | AsyncAnthropicBedrockMantle | AsyncAnthropicBedrock
 
 
-def client_without_base_url(surface: Surface) -> ClaudeClient:
-    if surface == "anthropic":
+def client_without_base_url(surface: ClaudeSurface) -> ClaudeClient:
+    if surface == ClaudeSurface.ANTHROPIC:
         return AsyncAnthropic(max_retries=0, timeout=CONNECT_TIMEOUT_SECONDS)
 
-    if surface == "bedrock_mantle":
+    if surface == ClaudeSurface.BEDROCK_MANTLE:
         return AsyncAnthropicBedrockMantle(max_retries=0, timeout=CONNECT_TIMEOUT_SECONDS)
 
     return AsyncAnthropicBedrock(max_retries=0, timeout=CONNECT_TIMEOUT_SECONDS)
@@ -54,8 +53,8 @@ def test_the_session_runs_inside_the_safety_net() -> None:
     assert "AWS_PROFILE" not in os.environ
 
 
-@pytest.mark.parametrize("surface", SURFACES)
-async def test_a_client_without_base_url_hits_the_tripwire(surface: Surface) -> None:
+@pytest.mark.parametrize("surface", tuple(ClaudeSurface))
+async def test_a_client_without_base_url_hits_the_tripwire(surface: ClaudeSurface) -> None:
     client = client_without_base_url(surface)
 
     try:

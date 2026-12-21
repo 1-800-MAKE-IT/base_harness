@@ -2,98 +2,92 @@
 
 Contract
 --------
-- ``Surface``: ``"anthropic"`` (the Anthropic API, ``AsyncAnthropic``),
-  ``"bedrock_mantle"`` (Bedrock's Messages-compatible endpoint,
-  ``AsyncAnthropicBedrockMantle``) or ``"bedrock_runtime"`` (Bedrock's InvokeModel API,
+- ``ClaudeSurface``: ``ANTHROPIC`` (the Anthropic API, ``AsyncAnthropic``),
+  ``BEDROCK_MANTLE`` (Bedrock's Messages-compatible endpoint,
+  ``AsyncAnthropicBedrockMantle``) or ``BEDROCK_RUNTIME`` (Bedrock's InvokeModel API,
   ``AsyncAnthropicBedrock``).
-- ``SURFACES``: every surface, in that order (for parametrised tests).
-- ``base_path_for(surface) -> str``: the path a client's base URL ends with on that
-  surface: ``""`` for ``anthropic`` and ``bedrock_runtime``, ``"/anthropic"`` for
-  ``bedrock_mantle`` (the real Mantle base URL is
-  ``https://bedrock-mantle.{region}.api.aws/anthropic``).
-- ``split_runtime_path(path) -> RuntimePath | None``: splits
-  ``/model/{model}/{operation}`` into the URL-decoded model id and the operation;
-  ``None`` when the path has another shape.
-
-Errors
-------
-- ``InvalidSimulationError`` from ``base_path_for`` for an unknown surface name.
+- ``RoutedRequest``: frozen dataclass ``{surface, path_model_identifier,
+  runtime_streaming}``. ``path_model_identifier`` is the URL-decoded model id of a
+  bedrock-runtime path (``None`` elsewhere); ``runtime_streaming`` is ``True`` only for
+  ``/model/{id}/invoke-with-response-stream``.
+- ``route_request(path) -> RoutedRequest | None`` (POST paths only):
+  ``/v1/messages`` is ANTHROPIC, ``/anthropic/v1/messages`` is BEDROCK_MANTLE, and
+  ``/model/{id}/invoke`` or ``/model/{id}/invoke-with-response-stream`` is
+  BEDROCK_RUNTIME. Any other path gives ``None``.
+- ``base_url_for(surface, port) -> str``: ``http://127.0.0.1:<port>``, with the suffix
+  ``/anthropic`` on BEDROCK_MANTLE (the real Mantle base URL ends with it).
 
 Invariants
 ----------
-- A request's surface depends on its path only, never on its authentication: the
-  Anthropic API and Mantle share the ``/v1/messages`` suffix and both accept
-  ``Authorization: Bearer``.
+- A request's surface depends on its path only, never on its headers.
+- Only the loopback address ever appears in a base URL.
 
-This module does no routing decisions and no HTTP (see ``request_routing``).
+This module does no HTTP and reads no bodies (see ``request_handler``).
 """
 
 from dataclasses import dataclass
-from types import MappingProxyType
-from typing import Literal
+from enum import StrEnum
 from urllib.parse import unquote
 
-from base_harness.testing.testing_errors import InvalidSimulationError
-
-type Surface = Literal["anthropic", "bedrock_mantle", "bedrock_runtime"]
-
-SURFACES: tuple[Surface, ...] = ("anthropic", "bedrock_mantle", "bedrock_runtime")
-
+LOOPBACK_ORIGIN = "http://127.0.0.1"
 MESSAGES_PATH = "/v1/messages"
-COUNT_TOKENS_PATH = "/v1/messages/count_tokens"
 MANTLE_BASE_PATH = "/anthropic"
 RUNTIME_PATH_PREFIX = "/model/"
 RUNTIME_INVOKE_OPERATION = "invoke"
 RUNTIME_STREAM_OPERATION = "invoke-with-response-stream"
 
-BASE_PATH_BY_SURFACE = MappingProxyType(
-    {
-        "anthropic": "",
-        "bedrock_mantle": MANTLE_BASE_PATH,
-        "bedrock_runtime": "",
-    }
-)
+
+# ---- Values -----------------------------------------------------------------------------
 
 
-# ---- Base paths -------------------------------------------------------------------------
+class ClaudeSurface(StrEnum):
+    """One of the three ways the real SDK reaches Claude."""
 
-
-def base_path_for(surface: Surface) -> str:
-    """The path a client's base URL ends with on ``surface``."""
-    base_path = BASE_PATH_BY_SURFACE.get(surface)
-    if base_path is None:
-        raise InvalidSimulationError(
-            f"Unknown surface {surface!r}; expected one of {', '.join(SURFACES)}."
-        )
-
-    return base_path
-
-
-# ---- bedrock-runtime paths ---------------------------------------------------------------
+    ANTHROPIC = "anthropic"
+    BEDROCK_MANTLE = "bedrock_mantle"
+    BEDROCK_RUNTIME = "bedrock_runtime"
 
 
 @dataclass(frozen=True, slots=True)
-class RuntimePath:
-    """The parts of a ``/model/{model}/{operation}`` path."""
+class RoutedRequest:
+    """What the path of a POST request says about it."""
 
-    model_identifier: str
-    operation: str
+    surface: ClaudeSurface
+    path_model_identifier: str | None
+    runtime_streaming: bool
 
 
-def split_runtime_path(path: str) -> RuntimePath | None:
-    """Split a bedrock-runtime path; ``None`` when ``path`` has another shape.
+# ---- Routing ----------------------------------------------------------------------------
 
-    Args:
-        path: The request path without query string.
 
-    Returns:
-        The URL-decoded model id and the operation, or ``None``.
-    """
+def route_request(path: str) -> RoutedRequest | None:
+    """Route a POST path, as sent, to its surface; ``None`` for any other path."""
+    if path == MESSAGES_PATH:
+        return RoutedRequest(ClaudeSurface.ANTHROPIC, None, runtime_streaming=False)
+
+    if path == MANTLE_BASE_PATH + MESSAGES_PATH:
+        return RoutedRequest(ClaudeSurface.BEDROCK_MANTLE, None, runtime_streaming=False)
+
     if not path.startswith(RUNTIME_PATH_PREFIX):
         return None
 
-    encoded_model, separator, operation = path.removeprefix(RUNTIME_PATH_PREFIX).partition("/")
-    if not encoded_model or not separator:
+    encoded_model, _separator, operation = path.removeprefix(RUNTIME_PATH_PREFIX).partition("/")
+    if operation not in (RUNTIME_INVOKE_OPERATION, RUNTIME_STREAM_OPERATION):
         return None
 
-    return RuntimePath(model_identifier=unquote(encoded_model), operation=operation)
+    return RoutedRequest(
+        ClaudeSurface.BEDROCK_RUNTIME,
+        unquote(encoded_model),
+        runtime_streaming=operation == RUNTIME_STREAM_OPERATION,
+    )
+
+
+# ---- Base URLs --------------------------------------------------------------------------
+
+
+def base_url_for(surface: ClaudeSurface, port: int) -> str:
+    """The base URL to give the SDK client of ``surface`` for a server on ``port``."""
+    if surface is ClaudeSurface.BEDROCK_MANTLE:
+        return f"{LOOPBACK_ORIGIN}:{port}{MANTLE_BASE_PATH}"
+
+    return f"{LOOPBACK_ORIGIN}:{port}"

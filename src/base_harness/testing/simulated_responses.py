@@ -1,156 +1,158 @@
-"""Pure builders for simulated Messages API response dicts.
+"""Scripted model replies, and the complete Messages API message the server sends for one.
 
 Contract
 --------
-Each builder returns a fresh ``dict`` shaped like the JSON a real Messages API call
-returns (``type="message"``, ``role="assistant"``, ``content``, ``stop_reason``,
-``stop_sequence``, ``usage``) but without the server-assigned parts: no message ``id``,
-no ``tool_use`` ids unless a ``SimulatedToolCall`` names one, and no ``model`` unless
-``model`` is given. The fake server completes every response it sends
-(``simulated_message_completion``): ``msg_fake_<n>`` and ``toolu_fake_<n>`` ids from
-one per-server sequence, and the requested model. So the same builder output can be
-sent many times (a model repeating a call) without ever repeating an id.
+- ``SimulatedResponse``: frozen dataclass ``{content, stop_reason, usage}``: what the
+  simulated model answers, without the parts the server assigns.
+- Builders, each returning a fresh ``SimulatedResponse``:
+  - ``text_reply(text)``: one text block;
+  - ``tool_use_reply(tool_name, arguments, *, text=None)``: an optional text block, then
+    one ``tool_use`` block;
+  - ``multi_tool_use_reply(calls)``: one ``tool_use`` block per ``(name, arguments)``;
+  - ``emit_output_reply(arguments)``: ``tool_use_reply("emit_output", arguments)``;
+  - ``refusal_reply()``: no content, stop reason ``"refusal"``;
+  - ``max_tokens_reply(text)``: one text block, stop reason ``"max_tokens"``.
+  Every builder takes ``usage=None``, which means ``DEFAULT_USAGE``.
+- ``complete_message(response, *, model) -> dict``: the Messages API message the server
+  sends: ``{"id": "msg_" + uuid4().hex, "type": "message", "role": "assistant", "model":
+  model, "content": [...], "stop_reason": ..., "stop_sequence": None, "usage": {...}}``.
 
-- ``text_response(text, *, model=None, stop_reason="end_turn", usage=None,
-  thinking=None)``: optional thinking block, then one text block.
-- ``tool_use_response(calls, *, model=None, text=None, thinking=None, usage=None)``:
-  optional thinking and text blocks, then one ``tool_use`` block per call;
-  ``stop_reason="tool_use"``.
-- ``refusal_response(*, model=None, category="cyber", explanation=...)``: no content,
-  ``stop_reason="refusal"`` and ``stop_details={"type": "refusal", ...}``.
-- ``truncated_response(*, model=None, partial_text, usage=None)``: one text block,
-  ``stop_reason="max_tokens"``.
+Invariants
+----------
+- A ``tool_use`` id is ``"toolu_" + uuid4().hex``, fixed when the reply is built. So
+  each reply object is sent once: reusing one (``[reply] * 2``) would repeat its
+  ``tool_use`` id, which rule 5 of ``message_validation`` rejects.
+- The stop reason is ``"tool_use"`` when a ``tool_use`` block exists, otherwise
+  ``"end_turn"``, except for ``refusal_reply`` and ``max_tokens_reply``.
+- ``complete_message`` returns plain, JSON-ready dicts and never mutates its input.
 
-``usage=None`` means ``SimulatedUsage()``.
-
-Errors
-------
-- ``InvalidSimulationError`` when ``tool_use_response`` gets no calls or a call has no
-  name, or when usage counts are negative.
-
-This module does no I/O, assigns no ids and does not encode SSE.
+This module does no I/O and does not encode streams (see ``stream_encoding``).
 """
 
-from collections.abc import Sequence
-from typing import Literal
+import uuid
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from types import MappingProxyType
 
-from base_harness.testing.simulated_content import (
-    SimulatedToolCall,
-    SimulatedUsage,
-    text_block,
-    thinking_block,
-    tool_use_block,
+DEFAULT_USAGE: Mapping[str, int] = MappingProxyType(
+    {
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+    }
 )
-from base_harness.testing.testing_errors import InvalidSimulationError
-
-type StopReason = Literal[
-    "end_turn",
-    "max_tokens",
-    "stop_sequence",
-    "tool_use",
-    "pause_turn",
-    "refusal",
-    "model_context_window_exceeded",
-]
-
-DEFAULT_REFUSAL_EXPLANATION = "The simulated model declined to answer this request."
 
 
-# ---- Public builders ------------------------------------------------------------------
+# ---- The reply value --------------------------------------------------------------------
 
 
-def text_response(
-    text: str,
+@dataclass(frozen=True, slots=True)
+class SimulatedResponse:
+    """What the simulated model answers to one request."""
+
+    content: tuple[Mapping[str, object], ...]
+    stop_reason: str
+    usage: Mapping[str, int]
+
+
+# ---- Builders ---------------------------------------------------------------------------
+
+
+def text_reply(text: str, *, usage: Mapping[str, int] | None = None) -> SimulatedResponse:
+    """A reply holding one text block."""
+    return _response((_text_block(text),), usage)
+
+
+def tool_use_reply(
+    tool_name: str,
+    arguments: Mapping[str, object],
     *,
-    model: str | None = None,
-    stop_reason: StopReason = "end_turn",
-    usage: SimulatedUsage | None = None,
-    thinking: str | None = None,
-) -> dict[str, object]:
-    """A response holding an optional thinking block and one text block."""
-    content = _leading_blocks(thinking=thinking, text=text)
-
-    return _assemble_message(content, model, stop_reason, usage)
-
-
-def tool_use_response(
-    calls: Sequence[SimulatedToolCall],
-    *,
-    model: str | None = None,
     text: str | None = None,
-    thinking: str | None = None,
-    usage: SimulatedUsage | None = None,
-) -> dict[str, object]:
-    """A response that ends with one ``tool_use`` block per call."""
-    if not calls:
-        raise InvalidSimulationError("tool_use_response needs at least one SimulatedToolCall.")
+    usage: Mapping[str, int] | None = None,
+) -> SimulatedResponse:
+    """A reply calling one tool, after an optional text block."""
+    text_blocks = () if text is None else (_text_block(text),)
 
-    content = _leading_blocks(thinking=thinking, text=text)
-
-    for call in calls:
-        content.append(tool_use_block(call))
-
-    return _assemble_message(content, model, "tool_use", usage)
+    return _response((*text_blocks, _tool_use_block(tool_name, arguments)), usage)
 
 
-def refusal_response(
+def multi_tool_use_reply(
+    calls: Sequence[tuple[str, Mapping[str, object]]],
     *,
-    model: str | None = None,
-    category: str | None = "cyber",
-    explanation: str | None = DEFAULT_REFUSAL_EXPLANATION,
-) -> dict[str, object]:
-    """A response where the model refused: empty content and ``stop_details``."""
-    message = _assemble_message([], model, "refusal", None)
-    message["stop_details"] = {
-        "type": "refusal",
-        "category": category,
-        "explanation": explanation,
+    usage: Mapping[str, int] | None = None,
+) -> SimulatedResponse:
+    """A reply calling several tools, one ``tool_use`` block per call, in order."""
+    content = tuple(_tool_use_block(tool_name, arguments) for tool_name, arguments in calls)
+
+    return _response(content, usage)
+
+
+def emit_output_reply(
+    arguments: Mapping[str, object], *, usage: Mapping[str, int] | None = None
+) -> SimulatedResponse:
+    """A reply calling the ``emit_output`` tool with ``arguments``."""
+    return tool_use_reply("emit_output", arguments, usage=usage)
+
+
+def refusal_reply(*, usage: Mapping[str, int] | None = None) -> SimulatedResponse:
+    """A reply where the model refused: no content."""
+    return _response((), usage, stop_reason="refusal")
+
+
+def max_tokens_reply(text: str, *, usage: Mapping[str, int] | None = None) -> SimulatedResponse:
+    """A reply cut off at ``max_tokens`` after ``text``."""
+    return _response((_text_block(text),), usage, stop_reason="max_tokens")
+
+
+# ---- The complete message ---------------------------------------------------------------
+
+
+def complete_message(response: SimulatedResponse, *, model: str) -> dict[str, object]:
+    """A fresh, JSON-ready message for ``response``, with a new id and the requested model."""
+    return {
+        "id": "msg_" + uuid.uuid4().hex,
+        "type": "message",
+        "role": "assistant",
+        "model": model,
+        "content": [dict(block) for block in response.content],
+        "stop_reason": response.stop_reason,
+        "stop_sequence": None,
+        "usage": dict(response.usage),
     }
 
-    return message
+
+# ---- Blocks and assembly ----------------------------------------------------------------
 
 
-def truncated_response(
+def _text_block(text: str) -> Mapping[str, object]:
+    """A ``text`` content block."""
+    return {"type": "text", "text": text}
+
+
+def _tool_use_block(tool_name: str, arguments: Mapping[str, object]) -> Mapping[str, object]:
+    """A ``tool_use`` content block with a fresh id."""
+    return {
+        "type": "tool_use",
+        "id": "toolu_" + uuid.uuid4().hex,
+        "name": tool_name,
+        "input": dict(arguments),
+    }
+
+
+def _response(
+    content: tuple[Mapping[str, object], ...],
+    usage: Mapping[str, int] | None,
     *,
-    model: str | None = None,
-    partial_text: str,
-    usage: SimulatedUsage | None = None,
-) -> dict[str, object]:
-    """A response cut off at ``max_tokens`` after ``partial_text``."""
-    return _assemble_message([text_block(partial_text)], model, "max_tokens", usage)
+    stop_reason: str | None = None,
+) -> SimulatedResponse:
+    """Assemble a reply; ``stop_reason=None`` means the natural one for ``content``."""
+    if stop_reason is None:
+        has_tool_use = any(block["type"] == "tool_use" for block in content)
+        stop_reason = "tool_use" if has_tool_use else "end_turn"
 
-
-# ---- Assembly -------------------------------------------------------------------------
-
-
-def _leading_blocks(*, thinking: str | None, text: str | None) -> list[dict[str, object]]:
-    """The optional thinking block followed by the optional text block."""
-    blocks: list[dict[str, object]] = []
-
-    if thinking is not None:
-        blocks.append(thinking_block(thinking))
-
-    if text is not None:
-        blocks.append(text_block(text))
-
-    return blocks
-
-
-def _assemble_message(
-    content: list[dict[str, object]],
-    model: str | None,
-    stop_reason: StopReason,
-    usage: SimulatedUsage | None,
-) -> dict[str, object]:
-    """Wrap content blocks into a Messages API response dict without server ids."""
-    message: dict[str, object] = {"type": "message", "role": "assistant"}
-
-    if model is not None:
-        message["model"] = model
-
-    message["content"] = content
-    message["stop_reason"] = stop_reason
-    message["stop_sequence"] = None
-    message["usage"] = (usage if usage is not None else SimulatedUsage()).as_wire_dict()
-
-    return message
+    return SimulatedResponse(
+        content=content,
+        stop_reason=stop_reason,
+        usage=usage if usage is not None else DEFAULT_USAGE,
+    )

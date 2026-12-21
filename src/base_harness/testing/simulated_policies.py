@@ -1,175 +1,110 @@
-"""Policies that decide how the fake Claude server answers each request.
+"""Policies that decide how the simulated model answers each request.
 
 Contract
 --------
-- ``SimulatedResult``: a response dict (``Mapping``) or a ``SimulatedHttpError``.
-- ``ResponseFactory``: ``Callable[[RecordedRequest], SimulatedResult]``.
-- ``SimulatedModelPolicy`` (runtime-checkable ``Protocol``):
-  ``respond(request: RecordedRequest) -> SimulatedResult``. The server calls it from
-  handler threads, possibly concurrently.
-- ``PolicyOrFactory``: a policy or a factory; ``respond_with(handler, request)`` calls
-  either kind.
-- ``ScriptedPolicy(responses)``: answers with the scripted items in order. An item is a
-  response dict, a ``SimulatedHttpError``, or a policy or factory that answers the
-  request it is used for (``respond_with``). ``remaining_count`` tells how many items
-  are left. Past the end it raises ``ScriptExhaustedError`` (an ``AssertionError``);
-  the server turns that into HTTP 500 and flags it in the journal.
-- ``RuleBasedPolicy(rules, fallback=None)``: ``rules`` are ``(predicate, handler)``
-  pairs; the first predicate returning true wins, else ``fallback`` answers, else
-  ``UnmatchedRequestError`` is raised.
-- ``RoutedPolicy(routes, *, default=None)``: ``routes`` maps a marker substring to a
-  handler; the first marker (in mapping order) found in ``request.system_text()`` wins,
-  else ``default`` answers, else ``UnmatchedRequestError`` is raised. Empty markers are
-  rejected with ``InvalidSimulationError`` because they would match every request.
+- ``SimulatedReply``: a ``SimulatedResponse`` or a ``SimulatedError``.
+- ``SimulatedModelPolicy`` (``Protocol``): ``respond(request: RecordedRequest) ->
+  SimulatedReply``. The server calls it from its handler threads.
+- ``ScriptedPolicy(replies)``: one reply per request, in order. Once the script is
+  exhausted it raises ``AssertionError("script exhausted")``.
+- ``RulePolicy(rules)``: ``rules`` are ``(predicate, reply_builder)`` pairs; the first
+  rule whose predicate is true answers with ``reply_builder(request)``. No match raises
+  ``AssertionError``.
+- ``RoutedPolicy(routes)``: ``routes`` maps a marker to a policy; the first route (in
+  mapping order) whose marker is a substring of ``request.system_text`` answers. No
+  match raises ``AssertionError``.
+
+Errors
+------
+- Plain ``AssertionError`` as above. The server turns any exception from a policy into
+  HTTP 500 and a journal failure, so the test sees it.
 
 Invariants
 ----------
-- ``ScriptedPolicy`` hands out each item exactly once, also under concurrent requests.
-- Policies never mutate the request or the scripted items.
-
-Predicate helpers for rules live in ``request_inspection``.
+- ``ScriptedPolicy`` hands out each reply exactly once, also to concurrent requests
+  (advancing a tuple iterator is atomic).
+- Policies never mutate the request.
 """
 
-import threading
 from collections.abc import Callable, Mapping, Sequence
-from typing import Protocol, runtime_checkable
+from typing import Protocol
 
 from base_harness.testing.recorded_request import RecordedRequest
-from base_harness.testing.simulated_errors import SimulatedHttpError
-from base_harness.testing.testing_errors import (
-    InvalidSimulationError,
-    ScriptExhaustedError,
-    UnmatchedRequestError,
-)
+from base_harness.testing.simulated_errors import SimulatedError
+from base_harness.testing.simulated_responses import SimulatedResponse
 
-type SimulatedResult = Mapping[str, object] | SimulatedHttpError
-type ResponseFactory = Callable[[RecordedRequest], SimulatedResult]
-type RulePredicate = Callable[[RecordedRequest], bool]
+type SimulatedReply = SimulatedResponse | SimulatedError
 
 
-@runtime_checkable
 class SimulatedModelPolicy(Protocol):
     """Decides the answer to one request that reached the fake server."""
 
-    def respond(self, request: RecordedRequest) -> SimulatedResult:
-        """Return a response dict or a simulated HTTP error for ``request``."""
+    def respond(self, request: RecordedRequest) -> SimulatedReply:
+        """Return the reply, or the HTTP error, for ``request``."""
         ...
 
 
-type PolicyOrFactory = SimulatedModelPolicy | ResponseFactory
-type ScriptedItem = Mapping[str, object] | SimulatedHttpError | PolicyOrFactory
-
-
-def respond_with(handler: PolicyOrFactory, request: RecordedRequest) -> SimulatedResult:
-    """Answer ``request`` with a policy (via ``respond``) or a plain factory."""
-    if isinstance(handler, SimulatedModelPolicy):
-        return handler.respond(request)
-
-    return handler(request)
-
-
-# ---- Scripted -------------------------------------------------------------------------
+# ---- Scripted ---------------------------------------------------------------------------
 
 
 class ScriptedPolicy:
-    """Answers with pre-scripted items, in order, each exactly once."""
+    """Answers with pre-scripted replies, in order, each exactly once."""
 
-    def __init__(self, responses: Sequence[ScriptedItem]) -> None:
-        self._responses = tuple(responses)
-        self._lock = threading.Lock()
-        self._next_position = 0
+    def __init__(self, replies: Sequence[SimulatedReply]) -> None:
+        self._remaining_replies = iter(tuple(replies))
 
-    @property
-    def remaining_count(self) -> int:
-        """How many scripted items have not been used yet."""
-        with self._lock:
-            return len(self._responses) - self._next_position
+    def respond(self, request: RecordedRequest) -> SimulatedReply:  # noqa: ARG002
+        """Return the next scripted reply."""
+        reply = next(self._remaining_replies, None)
+        if reply is None:
+            raise AssertionError("script exhausted")
 
-    def respond(self, request: RecordedRequest) -> SimulatedResult:
-        """Return the next scripted item, asking it first when it is a policy or factory."""
-        with self._lock:
-            position = self._next_position
-            if position >= len(self._responses):
-                raise ScriptExhaustedError(
-                    f"ScriptedPolicy received request number {position + 1} "
-                    f"(model {request.model_identifier!r}, path {request.path!r}) but only "
-                    f"{len(self._responses)} response(s) were scripted. Add a response, or "
-                    "check why the code under test made an extra model call."
-                )
-
-            self._next_position = position + 1
-
-        item = self._responses[position]
-
-        if isinstance(item, SimulatedHttpError | Mapping):
-            return item
-
-        return respond_with(item, request)
+        return reply
 
 
-# ---- Rule based -----------------------------------------------------------------------
+# ---- Rule based -------------------------------------------------------------------------
 
 
-class RuleBasedPolicy:
-    """Answers with the handler of the first rule whose predicate matches."""
+class RulePolicy:
+    """Answers with the reply builder of the first rule whose predicate matches."""
 
     def __init__(
         self,
-        rules: Sequence[tuple[RulePredicate, PolicyOrFactory]],
-        fallback: PolicyOrFactory | None = None,
+        rules: Sequence[
+            tuple[
+                Callable[[RecordedRequest], bool],
+                Callable[[RecordedRequest], SimulatedReply],
+            ]
+        ],
     ) -> None:
         self._rules = tuple(rules)
-        self._fallback = fallback
 
-    def respond(self, request: RecordedRequest) -> SimulatedResult:
-        """Apply the first matching rule, else the fallback."""
-        for predicate, handler in self._rules:
+    def respond(self, request: RecordedRequest) -> SimulatedReply:
+        """Apply the first matching rule."""
+        for predicate, reply_builder in self._rules:
             if predicate(request):
-                return respond_with(handler, request)
+                return reply_builder(request)
 
-        if self._fallback is None:
-            raise UnmatchedRequestError(
-                f"RuleBasedPolicy: none of its {len(self._rules)} rule(s) matched the request "
-                f"to model {request.model_identifier!r}, and no fallback was given."
-            )
-
-        return respond_with(self._fallback, request)
+        raise AssertionError(f"none of the {len(self._rules)} rule(s) matched the request")
 
 
-# ---- Routed by system prompt marker ---------------------------------------------------
+# ---- Routed by system prompt marker -----------------------------------------------------
 
 
 class RoutedPolicy:
-    """Answers with the handler whose marker appears in the system prompt."""
+    """Delegates to the policy whose marker appears in the system prompt."""
 
-    def __init__(
-        self,
-        routes: Mapping[str, PolicyOrFactory],
-        *,
-        default: PolicyOrFactory | None = None,
-    ) -> None:
-        if any(not marker for marker in routes):
-            raise InvalidSimulationError(
-                "RoutedPolicy markers must not be empty: an empty marker matches every "
-                "system prompt. Use default= for the catch-all route."
-            )
-
+    def __init__(self, routes: Mapping[str, SimulatedModelPolicy]) -> None:
         self._routes = tuple(routes.items())
-        self._default = default
 
-    def respond(self, request: RecordedRequest) -> SimulatedResult:
-        """Route by the first marker found in the system prompt, else the default."""
-        system_text = request.system_text()
+    def respond(self, request: RecordedRequest) -> SimulatedReply:
+        """Delegate to the first route whose marker is in the system prompt."""
+        system_text = request.system_text
 
-        for marker, handler in self._routes:
+        for marker, policy in self._routes:
             if marker in system_text:
-                return respond_with(handler, request)
+                return policy.respond(request)
 
-        if self._default is None:
-            markers = [marker for marker, _handler in self._routes]
-            raise UnmatchedRequestError(
-                f"RoutedPolicy: no marker of {markers!r} appears in the system prompt, "
-                "and no default route was given."
-            )
+        markers = [marker for marker, _policy in self._routes]
 
-        return respond_with(self._default, request)
+        raise AssertionError(f"no route marker of {markers!r} is in the system prompt")

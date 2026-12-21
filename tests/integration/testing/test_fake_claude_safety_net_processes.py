@@ -31,15 +31,15 @@ import asyncio
 from anthropic import AsyncAnthropicBedrockMantle
 
 from base_harness.testing import (
-    FakeClaudeServer, ScriptedPolicy, applied_fake_credentials, text_response,
+    ClaudeSurface, FakeClaudeServer, ScriptedPolicy, applied_fake_credentials, text_reply,
 )
 
 
 async def main() -> None:
     with applied_fake_credentials():
-        async with FakeClaudeServer(ScriptedPolicy([text_response("signed")])) as server:
+        with FakeClaudeServer(ScriptedPolicy([text_reply("signed")])) as server:
             client = AsyncAnthropicBedrockMantle(
-                base_url=server.base_url_for("bedrock_mantle"),
+                base_url=server.base_url_for(ClaudeSurface.BEDROCK_MANTLE),
                 aws_region="us-east-1",
                 max_retries=0,
                 timeout=10,
@@ -51,7 +51,7 @@ async def main() -> None:
             )
             await client.close()
 
-    assert server.journal.last().authorization_scheme == "AWS4-HMAC-SHA256"
+    assert server.journal.requests[-1].headers["authorization"].startswith("AWS4-HMAC-SHA256")
     assert message.content[0].text == "signed"
 
 

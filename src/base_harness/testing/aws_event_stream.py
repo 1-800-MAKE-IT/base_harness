@@ -3,7 +3,7 @@
 Contract
 --------
 - ``encode_message_as_event_stream_frames(message) -> tuple[bytes, ...]``: one binary
-  frame per event of ``message_stream_events(message)``, exactly as
+  frame per event of ``stream_events(message)``, exactly as
   ``InvokeModelWithResponseStream`` sends them: an ``event`` message whose
   ``:event-type`` is ``chunk``, whose ``:content-type`` is ``application/json``, and
   whose payload is the JSON object ``{"bytes": "<base64 of the compact event JSON>"}``.
@@ -24,8 +24,7 @@ shape.
 Errors
 ------
 - ``InvalidSimulationError`` when a header name exceeds 255 UTF-8 bytes or a value
-  exceeds 65535, which the format cannot express; and when the message fails
-  ``validate_simulated_message``.
+  exceeds 65535, which the format cannot express.
 
 Invariants
 ----------
@@ -33,13 +32,13 @@ Invariants
 """
 
 import base64
+import json
 import struct
 import zlib
 from collections.abc import Mapping, Sequence
 
-from base_harness.testing.message_stream_events import message_stream_events
+from base_harness.testing.stream_encoding import stream_events
 from base_harness.testing.testing_errors import InvalidSimulationError
-from base_harness.testing.wire_json import encode_wire_json
 
 PRELUDE_FORMAT = "!II"
 CHECKSUM_FORMAT = "!I"
@@ -63,11 +62,13 @@ def encode_message_as_event_stream_frames(message: Mapping[str, object]) -> tupl
     """Encode a complete response dict as eventstream ``chunk`` frames, one per event."""
     frames = []
 
-    for event in message_stream_events(message):
-        event_bytes = encode_wire_json(event).encode("utf-8")
+    for event in stream_events(message):
+        event_bytes = json.dumps(event, separators=(",", ":")).encode("utf-8")
         chunk = {"bytes": base64.b64encode(event_bytes).decode("ascii")}
         frames.append(
-            encode_event_stream_frame(CHUNK_EVENT_HEADERS, encode_wire_json(chunk).encode())
+            encode_event_stream_frame(
+                CHUNK_EVENT_HEADERS, json.dumps(chunk, separators=(",", ":")).encode()
+            )
         )
 
     return tuple(frames)

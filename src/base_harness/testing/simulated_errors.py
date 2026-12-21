@@ -1,133 +1,81 @@
-"""Simulated HTTP error responses for the fake Claude server.
+"""Scripted HTTP errors: what a policy returns to make the server refuse a request.
 
 Contract
 --------
-- ``SimulatedHttpError``: frozen dataclass ``{status, error_type, message,
-  retry_after_seconds=None}``. A policy returns one instead of a response dict to make
-  the server answer with that status and the first-party error body
-  ``{"type": "error", "error": {"type": error_type, "message": message}}``.
-  - ``response_body()`` returns that body as a fresh dict.
-  - ``response_headers()`` returns ``retry-after`` (whole seconds, rounded up) and
-    ``retry-after-ms`` header pairs when ``retry_after_seconds`` is set, else ``()``.
-    The SDK prefers ``retry-after-ms``, so sub-second waits keep tests fast.
-- ``standard_http_error(status, *, message=None, retry_after_seconds=None)`` builds a
-  ``SimulatedHttpError`` with the error ``type`` the Anthropic API uses for that status
-  (for example 429 -> ``rate_limit_error``, 529 -> ``overloaded_error``).
+- ``SimulatedError``: frozen dataclass ``{status, error_type, message, headers}``. The
+  server answers it with ``status``, ``headers`` and ``error_body(error)``.
+- Builders, each returning a fresh ``SimulatedError``:
 
-Errors
-------
-- ``InvalidSimulationError`` when ``status`` is outside 400-599, ``error_type`` is
-  empty, or ``retry_after_seconds`` is negative.
+  | Builder | ``status``, ``error_type`` |
+  |---|---|
+  | ``rate_limited()`` | 429, ``rate_limit_error``, with header ``retry-after-ms: 1`` |
+  | ``overloaded()`` | 529, ``overloaded_error`` |
+  | ``authentication_failed()`` | 401, ``authentication_error`` |
+  | ``invalid_request(message)`` | 400, ``invalid_request_error`` |
+  | ``not_found()`` | 404, ``not_found_error`` |
+
+- ``error_body(error) -> dict``: the first-party error body
+  ``{"type": "error", "error": {"type": error_type, "message": message}}``.
 
 Invariants
 ----------
-- Instances are immutable and hashable, so a script can reuse one error many times.
+- The SDK maps each status to its own exception class (``RateLimitError``,
+  ``OverloadedError``, ``AuthenticationError``, ``BadRequestError``, ``NotFoundError``)
+  and decides any retry itself, from the status and headers.
 
-This module does not decide retry behaviour: the real SDK does, from status and headers.
+This module does no I/O.
 """
 
-import math
+from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 
-from base_harness.testing.testing_errors import InvalidSimulationError
-
-STANDARD_ERROR_TYPES = MappingProxyType(
-    {
-        400: "invalid_request_error",
-        401: "authentication_error",
-        403: "permission_error",
-        404: "not_found_error",
-        413: "request_too_large",
-        429: "rate_limit_error",
-        500: "api_error",
-        529: "overloaded_error",
-    }
-)
-
-LOWEST_ERROR_STATUS = 400
-HIGHEST_ERROR_STATUS = 599
-LOWEST_SERVER_ERROR_STATUS = 500
-
-
-# ---- Simulated error value ---------------------------------------------------------------
+# ---- The error value --------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
-class SimulatedHttpError:
-    """An error status the fake server returns instead of a message."""
+class SimulatedError:
+    """An HTTP error the fake server answers instead of a message."""
 
     status: int
     error_type: str
     message: str
-    retry_after_seconds: float | None = None
-
-    def __post_init__(self) -> None:
-        if not LOWEST_ERROR_STATUS <= self.status <= HIGHEST_ERROR_STATUS:
-            raise InvalidSimulationError(
-                f"SimulatedHttpError status must be between 400 and 599, got {self.status}."
-            )
-
-        if not self.error_type:
-            raise InvalidSimulationError("SimulatedHttpError error_type must not be empty.")
-
-        if self.retry_after_seconds is not None and self.retry_after_seconds < 0:
-            raise InvalidSimulationError(
-                "SimulatedHttpError retry_after_seconds must be zero or positive, "
-                f"got {self.retry_after_seconds}."
-            )
-
-    def response_body(self) -> dict[str, object]:
-        """The first-party error body sent with the status."""
-        return {
-            "type": "error",
-            "error": {"type": self.error_type, "message": self.message},
-        }
-
-    def response_headers(self) -> tuple[tuple[str, str], ...]:
-        """Extra response headers: the retry hints, when set."""
-        if self.retry_after_seconds is None:
-            return ()
-
-        whole_seconds = math.ceil(self.retry_after_seconds)
-        milliseconds = round(self.retry_after_seconds * 1000)
-
-        return (
-            ("retry-after", str(whole_seconds)),
-            ("retry-after-ms", str(milliseconds)),
-        )
+    headers: Mapping[str, str]
 
 
-# ---- Standard errors ---------------------------------------------------------------------
+# ---- Builders ---------------------------------------------------------------------------
 
 
-def standard_http_error(
-    status: int,
-    *,
-    message: str | None = None,
-    retry_after_seconds: float | None = None,
-) -> SimulatedHttpError:
-    """Build an error with the Anthropic API's error type for ``status``.
+def rate_limited() -> SimulatedError:
+    """HTTP 429, with ``retry-after-ms: 1``: the SDK honours it, so a retry is fast.
 
-    Args:
-        status: The HTTP status, 400-599.
-        message: The error message; a generic one naming the status when omitted.
-        retry_after_seconds: Optional retry hint sent as response headers.
-
-    Returns:
-        The simulated error.
+    The SDK ignores ``retry-after: 0`` and would back off 0.5 s, then 1 s.
     """
-    error_type = STANDARD_ERROR_TYPES.get(status)
+    return SimulatedError(429, "rate_limit_error", "Simulated rate limit.", {"retry-after-ms": "1"})
 
-    if error_type is None and status >= LOWEST_SERVER_ERROR_STATUS:
-        error_type = "api_error"
 
-    if error_type is None:
-        error_type = "invalid_request_error"
+def overloaded() -> SimulatedError:
+    """HTTP 529: the service is overloaded."""
+    return SimulatedError(529, "overloaded_error", "Simulated overload.", {})
 
-    return SimulatedHttpError(
-        status=status,
-        error_type=error_type,
-        message=message if message is not None else f"Simulated HTTP {status} ({error_type}).",
-        retry_after_seconds=retry_after_seconds,
-    )
+
+def authentication_failed() -> SimulatedError:
+    """HTTP 401: the credentials were refused."""
+    return SimulatedError(401, "authentication_error", "Simulated authentication failure.", {})
+
+
+def invalid_request(message: str) -> SimulatedError:
+    """HTTP 400 with ``message``."""
+    return SimulatedError(400, "invalid_request_error", message, {})
+
+
+def not_found() -> SimulatedError:
+    """HTTP 404: no such model or resource."""
+    return SimulatedError(404, "not_found_error", "Simulated not found.", {})
+
+
+# ---- The body ---------------------------------------------------------------------------
+
+
+def error_body(error: SimulatedError) -> dict[str, object]:
+    """The first-party error body sent with ``error.status``."""
+    return {"type": "error", "error": {"type": error.error_type, "message": error.message}}
