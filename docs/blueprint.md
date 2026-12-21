@@ -28,7 +28,7 @@ contract docstring, at most 200 lines (the budgets below are targets), and verbo
 | L7 | **Out-of-the-box where it is simpler**: stdlib `http.server` (fake server); Jinja `FileSystemLoader` and `meta.find_referenced_templates`; langchain_core `patch_config`; LangGraph `InMemorySaver` and `AsyncSqliteSaver`; Pydantic `model_json_schema` (tool schemas); the SDK's `messages.stream(...).get_final_message()`; `argparse` and `click`; `sqlite3`. |
 | L8 | **From scratch, for extensibility**: the error catalogue; the custom types (identifiers, `TokenUsage`, `ToolCall`, `ImmutableMapping`, message helpers); the observability events, sinks and metrics; prompt versioning. |
 | L9 | **Explicit composition, no factory**: the composition root constructs each agent in code and injects its subagents, output model and dependencies. Settings are flat: no discriminated agent unions, no import-string model references, no agent-tree validation. |
-| L10 | **Reuse the ReAct agent**: the gate verifier is a `ReactAgent[GateVerdict]` and an eval judge is a `ReactAgent[JudgeVerdict]`. No separate structured-completion loop. |
+| L10 | **The gate verifier is one single model call** (user, 2026-12-21). It is not an agent: no tools, no loop, no retry. It uses the API's structured outputs (`output_config.format` with `GateVerdict`'s JSON schema), available on the Anthropic API and on Bedrock. An eval judge is a `ReactAgent[JudgeVerdict]`. There is no separate structured-completion loop. |
 | L11 | Tool calls run sequentially, in call order. No tool timeouts. |
 | L12 | The run budget is one `RunBudgetLedger` object per run, carried in `RunContext`. No ledger keyed by run id. |
 | L13 | **Prompts**: no frontmatter. The version check reads the working tree only. Pre-commit runs `check` on explicit directories, with no git index reads. |
@@ -151,7 +151,7 @@ Deleted packages and ideas, for the record:
    - `execute_tools` handles tools, delegations, `load_skill` and `emit_output`. A
      delegation is `subagent.run(task, config)`, so the cascade continues to any depth
      with the same `thread_id`.
-   - `gate` runs the verifier agent once.
+   - `gate` makes one structured-output model call for the verdict, once per invocation.
 7. The validated output is returned as an `AgentResult`. The workflow stores
    `output_json`. After the run, the CLI prints `harness.metrics.finish_run(run_id)`.
 

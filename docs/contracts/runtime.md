@@ -26,8 +26,9 @@ class RunSettings(HarnessSettings):
         # (model_copy(update={field: value for non-None fields})). A name without an entry
         # gets default_overrides unchanged.
 ```
-Delete `OverrideTargetField`, `gate_override_target` and the `.gate` target syntax. A gate's
-verifier is an agent with its own name (agents.md), so it is overridden by that name.
+Delete `OverrideTargetField`, `gate_override_target` and the `.gate` target syntax. The
+gate's single verifier call uses its own `GateSettings.model` and takes no run overrides
+(agents.md).
 
 ### `run_budget_settings.py` (=)
 `RunBudgetSettings{max_model_calls, max_input_tokens, max_output_tokens,

@@ -7,7 +7,7 @@ Read `docs/blueprint.md` §1 first. Implement exactly this. Nothing else.
 | Brief | Built as |
 |---|---|
 | ReAct with structured output | `ReactAgent` |
-| Gated ReAct | `GatedReactAgent`: the same loop plus one gate node; the verifier is itself a `ReactAgent[GateVerdict]` (L10) |
+| Gated ReAct | `GatedReactAgent`: the same loop plus one gate node. The verifier is **one single model call** with structured output (L10). |
 | Supervisor with a ReAct subagent | `SupervisorAgent(subagents=[a ReactAgent])` |
 | Supervisor with a gated subagent | `SupervisorAgent(subagents=[a GatedReactAgent])` |
 
@@ -55,8 +55,9 @@ class AgentSettings(HarnessSettings):
     max_model_calls: int = Field(default=20, ge=1, description="Model calls per invocation; bounds self-healing too.")
 
 class GateSettings(HarnessSettings):
-    verifier: AgentSettings = Field(description="The verifier agent; its output model is GateVerdict.")
-    review_prompt: PromptName = Field(description="Template rendering the verifier's task.")
+    model: ModelSettings = Field(description="The model settings of the single verifier call.")
+    system_prompt: PromptName = Field(description="Template of the verifier's system prompt.")
+    review_prompt: PromptName = Field(description="Template of the verifier's one user message.")
     transcript_max_characters: int = Field(default=40000, ge=1000, description="Transcript length shown to the verifier.")
 ```
 
@@ -96,7 +97,10 @@ class Agent(Protocol):
 - `class GateVerdict(HarnessDataModel)`, with fields:
   - `approved: bool = Field(description="True only if the output fully completes the task.")`;
   - `feedback: str = Field(description="Concrete fixes when not approved; may be empty when approved.")`.
-- `@dataclass(frozen=True, slots=True) class Gate{verifier: Agent, settings: GateSettings}`.
+- `@dataclass(frozen=True, slots=True) class Gate{settings: GateSettings, system_prompt: RenderedPrompt}`.
+  - `GatedReactAgent` builds it.
+  - `system_prompt` is rendered once, with the reviewed agent's `agent_name` and
+    `description`.
 
 ### `transcript.py` (+, target 70 lines)
 `render_transcript(messages: Sequence[ConversationMessage], *, max_characters: int) -> str`
@@ -167,16 +171,28 @@ message:
 1. `emit_call` is the single `emit_output` call of the last message; `task` is
    `text_of_message(state["messages"][0])`.
 2. `review = prompts.render(gate.settings.review_prompt, {"task": task, "transcript": render_transcript(state["messages"], max_characters=...), "candidate_output_json": json.dumps(state["candidate_output"], indent=2, sort_keys=True)})`.
-3. `verdict = (await gate.verifier.run(review.text, config)).output`, which is a
-   `GateVerdict`.
-4. Emit `GateVerdictIssued(approved, feedback_preview, review_prompt_label=review.version_label)`
-   (observability.md adds this field).
-5. If approved, return the `ACCEPTED_TEXT` tool result,
-   `"output": state["candidate_output"]`, `"candidate_output": None` and
-   `"gate_has_run": True`.
-6. If rejected, return the tool result
-   `f"A reviewer rejected this output. Feedback: {verdict.feedback}\nRevise your work and call emit_output again."`
-   with `is_error=True`, plus `"candidate_output": None` and `"gate_has_run": True`.
+3. **One single model call**, with no tools and no loop:
+   ```python
+   ModelRequest(scope_of(context), gate.settings.model, gate.system_prompt.text,
+                (user_text_message(review.text),), (), context.budget,
+                output_schema=GateVerdict.model_json_schema())
+   ```
+   sent with `model_client.call`. Run overrides do not apply to the gate.
+4. `verdict = GateVerdict.model_validate_json(text_of_message(response.message), strict=True)`.
+   A `ValidationError` raises `ModelResponseInvalidError("The gate verdict did not match its schema.")`
+   from it. This should not happen: structured outputs constrain the reply to the
+   schema.
+5. Emit `GateVerdictIssued(approved, feedback_preview, prompt_version_labels=(gate.system_prompt.version_label, review.version_label))`.
+6. The update always includes:
+   - `"usage": (TokenUsage.from_dict(state["usage"]) + response.usage).to_dict()`;
+   - `"candidate_output": None`;
+   - `"gate_has_run": True`.
+   The gate call does not count towards `max_model_calls`.
+7. If approved, it adds the `ACCEPTED_TEXT` tool result and
+   `"output": state["candidate_output"]`.
+8. If rejected, it adds the tool result
+   `f"A reviewer rejected this output. Feedback: {verdict.feedback}\nRevise your work and call emit_output again."`,
+   with `is_error=True`.
 
 ### `graph_builder.py` (+, target 70 lines)
 - Node names: `CALL_MODEL = "call_model"`, `EXECUTE_TOOLS = "execute_tools"`,
@@ -232,8 +248,9 @@ The constructor builds everything once:
 Each has `name`, `description` and `run`, and delegates to its `AgentLoop`.
 - `react_agent.py`: `ReactAgent[OutputT](settings: AgentSettings, *, output_model, dependencies)`.
 - `gated_react_agent.py`: `GatedReactAgent[OutputT](settings, gate_settings: GateSettings, *, output_model, dependencies)`.
-  It builds `verifier = ReactAgent(gate_settings.verifier, output_model=GateVerdict, dependencies=dependencies)`
-  and passes `Gate(verifier, gate_settings)` to the loop.
+  It builds
+  `Gate(gate_settings, prompts.render(gate_settings.system_prompt, {"agent_name": settings.name, "description": settings.description}))`
+  and passes it to the loop.
 - `supervisor_agent.py`: `SupervisorAgent[OutputT](settings, *, subagents: Sequence[Agent], output_model, dependencies)`.
   An empty `subagents` raises
   `ConfigurationError("A supervisor needs at least one subagent.")`. It passes
@@ -278,11 +295,11 @@ schema exactly. Never give the final answer as plain text.
 ```
 `gate_verifier_system.md.j2`:
 ```
-You are {{ agent_name }}, a strict reviewer. {{ description }}
+You are a strict reviewer of the work of {{ agent_name }}, whose job is: {{ description }}
 
 Decide whether the candidate output fully and correctly completes the task, judged against
 the transcript. Approve only if it does. Otherwise give short, concrete feedback the author
-can act on. Submit your verdict with emit_output.
+can act on. Reply with the verdict JSON only.
 ```
 `gate_review.md.j2`:
 ```
@@ -303,7 +320,7 @@ can act on. Submit your verdict with emit_output.
 | `unit/agents/test_agents_transcript.py` | 1: the block rendering, plus truncation keeping the tail. |
 | `unit/agents/test_agents_routing.py` | 1, parametrised: the routes after tools and after the gate. |
 | `integration/agents/test_agents_react.py` | 6: emit on the first call; an invalid emit then a valid one (feedback is an `is_error` result in the journal); a text-only reply, then the reminder, then emit; a tool call then emit (one results message); emit alongside a tool (emit-alone error); the call cap raises `AgentIterationLimitError`. |
-| `integration/agents/test_agents_gated.py` | 2: approved on the first review; rejected, then a revised emit goes straight to END (the gate ran once; the verifier is routed by its system-prompt marker). |
+| `integration/agents/test_agents_gated.py` | 2, with the verifier routed by its system-prompt marker and answering `text_reply(<verdict JSON>)`: (1) approved on the first review, where the verifier request has no tools, one user message and `output_config.format` set; (2) rejected, then the revised emit goes straight to END, so the gate ran exactly once. |
 | `integration/agents/test_agents_supervisor.py` | 3: a delegation returns the subagent JSON as a tool result, and the subagent's requests never contain the supervisor's messages; a subagent `AgentIterationLimitError` becomes an error tool result; every event of the run shares one `thread_id`, with agent paths `(supervisor,)` and `(supervisor, subagent)`. |
 | `integration/agents/test_agents_workflow_node.py` | 1: a two-node parent graph with an SQLite checkpointer runs two agents and stores their outputs. |
 | `integration/agents/test_agents_overrides.py` | 1: `RunSettings` overrides change the model id seen on the wire for one agent only. |

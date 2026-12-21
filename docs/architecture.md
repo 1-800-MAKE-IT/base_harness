@@ -42,9 +42,10 @@ START → call_model → execute_tools ─┬─ output set ──────�
     recoverable tool errors become `is_error` tool results with readable feedback.
   - A reply without a tool call gets a reminder to call `emit_output`.
   - The one cap, `max_model_calls`, bounds every retry.
-- **The gate** runs once per invocation. The verifier is a `ReactAgent[GateVerdict]`
-  that gets the task, the transcript and the candidate. A rejection is sent back as
-  feedback, and the next valid emit ends the run.
+- **The gate** runs once per invocation. The verifier is **one single model call**: no
+  tools, no loop. It gets the task, the transcript and the candidate, and answers with a
+  `GateVerdict` through the API's structured outputs (`output_config.format`). A
+  rejection is sent back as feedback, and the next valid emit ends the run.
 - **Supervisors** get one `delegate_to_<name>` tool per subagent. A subagent is a
   separate compiled graph with its own state: only the task goes in, and only its output
   JSON comes back. A recoverable subagent error becomes an error tool result; anything

@@ -134,9 +134,7 @@ No randomness.
     - `tools: [{name: sqlite_query}]`;
     - `skills: [sql-style]`.
   - `reporter_gate`:
-    - `verifier`: name `report_reviewer`, `system_prompt: gate_verifier_system`, model
-      `claude-opus-5-5`;
-    - `review_prompt: gate_review`.
+    `{model: {model_identifier: claude-opus-5-5}, system_prompt: gate_verifier_system, review_prompt: gate_review}`.
   - Only required keys and deliberate non-defaults are written.
 - `prompts/sql_analyst_system.md.j2`: the generic agent text plus
   `{% include "fragments/sales_schema_hint.md.j2" %}`. The fragment names the two tables

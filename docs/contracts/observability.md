@@ -27,7 +27,7 @@ Frozen dataclasses. Every event's first two fields are `scope: EventScope` and
 | `AgentRunFinished` | `outcome: Literal["succeeded", "failed"]`, `model_call_count: int`, `usage: TokenUsage`, `duration_seconds: float`, `error_code: str \| None` |
 | `StructuredOutputRejected` | `feedback_preview: str` |
 | `StructuredOutputAccepted` | `output_model_name: str` |
-| `GateVerdictIssued` | `approved: bool`, `feedback_preview: str`, `review_prompt_label: str` |
+| `GateVerdictIssued` | `approved: bool`, `feedback_preview: str`, `prompt_version_labels: tuple[str, ...]` (the verifier's system and review prompts) |
 | `ModelCallStarted` | `model_identifier: ModelIdentifier`, `provider_name: str`, `message_count: int` |
 | `ModelCallCompleted` | `model_identifier`, `provider_name`, `usage: TokenUsage`, `estimated_cost: float \| None`, `latency_seconds: float`, `stop_reason: str`, `text_preview: str`, `tool_call_names: tuple[ToolName, ...]`, `request_identifier: str \| None` |
 | `ModelCallFailed` | `model_identifier`, `provider_name`, `error_code: str`, `latency_seconds: float` |

@@ -29,6 +29,7 @@ class ModelRequest:
     messages: tuple[ConversationMessage, ...]
     tools: tuple[ToolParam, ...]          # already in final order
     budget: RunBudgetLedger
+    output_schema: Mapping[str, object] | None = None   # None: free-form reply; set: structured output (the gate)
 
 @dataclass(frozen=True, slots=True)
 class ModelResponse:
@@ -49,7 +50,9 @@ is pure. It returns:
   touched;
 - `tools` and `tool_choice: {"type": "auto"}`, only when `request.tools` is not empty;
 - `thinking: {"type": "adaptive"}` when `settings.thinking == "adaptive"`;
-- `output_config: {"effort": settings.effort.value}` when effort is set;
+- `output_config`, holding `"effort": settings.effort.value` when effort is set and
+  `"format": {"type": "json_schema", "schema": dict(request.output_schema)}` when
+  `output_schema` is set. It is omitted when neither is set;
 - `cache_control: {"type": "ephemeral", "ttl": <time_to_live>}` at the top level when
   caching is enabled (automatic caching of the conversation tail).
 
@@ -116,8 +119,8 @@ Re-export the public names above.
 - `tests/unit/models/test_models_request_parameters.py`, 3 tests:
   - caching on gives a system marker and a top-level marker with the TTL;
   - caching off gives no markers;
-  - tools, effort and thinking are placed correctly, and the input messages are
-    unchanged (deep copy).
+  - tools, effort, `output_schema` (as `output_config.format`) and thinking are placed
+    correctly, and the input messages are unchanged (deep copy).
 - `tests/unit/models/test_models_error_translation.py`, 1 test parametrised over rules
   2–8, plus 1 test that a provider translation wins.
 - `tests/integration/models/test_models_client.py`, against `FakeClaudeServer`:
