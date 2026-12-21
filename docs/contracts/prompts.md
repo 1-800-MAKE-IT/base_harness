@@ -29,7 +29,9 @@ def default_prompt_directory() -> Path   # base_harness/prompt_templates (import
 - The constructor builds one environment:
   `jinja2.Environment(loader=FileSystemLoader([str(d) for d in directories]), undefined=StrictUndefined, autoescape=False, keep_trailing_newline=True)`.
   Directories are searched in the order given: the application's first, the library's
-  default directory last. It reads each directory's manifest once with `read_manifest`.
+  default directory last.
+- It reads each directory's manifest once with `read_manifest`, into a dict keyed by
+  `Path(directory).resolve()`.
 - `render` does these steps in order:
   1. Gets the template `f"{name}{TEMPLATE_SUFFIX}"`. `jinja2.TemplateNotFound` becomes
      `PromptNotFoundError` (details: `name`, `directories`).
@@ -38,14 +40,20 @@ def default_prompt_directory() -> Path   # base_harness/prompt_templates (import
      chained.
   3. Computes `template_fingerprint(environment, template_name)`.
   4. Builds the label with `version_label_for(name, entry, fingerprint)`, where `entry`
-     comes from the manifest of the directory holding the template
-     (`Path(template.filename).parent`).
+     comes from the manifest of the directory holding the template, looked up with
+     `Path(template.filename).resolve().parent`. Jinja normalises the filename, so both
+     sides are resolved. `entry` is `None` when that manifest has no entry for `name`.
   5. Returns `RenderedPrompt`.
 
 ### `rendered_prompt.py` (~)
-`@dataclass(frozen=True, slots=True) class RenderedPrompt{name: PromptName, text: str, version_label: str}`
-and `version_label_for(name, entry: PromptVersionEntry | None, fingerprint: str) -> str`,
-unchanged (`name@unversioned#<12>`, `name@v<n>#<12>`, plus `+dirty` on a mismatch).
+- `@dataclass(frozen=True, slots=True) class RenderedPrompt{name: PromptName, text: str, version_label: str}`.
+  Its other landed fields are deleted.
+- `version_label_for(name, entry: PromptVersionEntry | None, fingerprint: str) -> str`.
+  The signature changes so that the dirty rule lives here; the label formats are
+  unchanged:
+  - `entry is None` gives `f"{name}@unversioned#{fingerprint[:12]}"`;
+  - otherwise it gives `f"{name}@v{entry.version}#{fingerprint[:12]}"`, plus `"+dirty"`
+    when `entry.fingerprint != fingerprint`.
 
 ### `fingerprinting.py` (R, target 70 lines)
 `template_fingerprint(environment: jinja2.Environment, template_name: str) -> str`:
@@ -122,9 +130,15 @@ Re-export `PromptLibrary`, `RenderedPrompt`, `TEMPLATE_SUFFIX`, `default_prompt_
 
 ### Tests (delete every other file in `tests/unit/prompts/` and `tests/integration/prompts/`)
 
+Keep both `conftest.py` files, cut down to the fixtures the tests below use:
+- `tests/unit/prompts/conftest.py`: `write_tree`;
+- `tests/integration/prompts/conftest.py`: `git_environment` (autouse), `git_outcome`, `git`,
+  `repository_root`, `write_files` and `commit`.
+Delete their other fixtures and helpers.
+
 | File | Tests |
 |---|---|
-| `unit/prompts/test_prompts_prompt_library.py` | 4: render with a label; app directory wins over default; unknown name raises `PromptNotFoundError`; missing variable raises `PromptRenderError`. |
+| `unit/prompts/test_prompts_prompt_library.py` | 4: render with a label (parametrised: unversioned, versioned, `+dirty`); app directory wins over default; unknown name raises `PromptNotFoundError`; missing variable raises `PromptRenderError`. |
 | `unit/prompts/test_prompts_fingerprinting.py` | 2: changing an included fragment changes the fingerprint; CRLF and LF give the same fingerprint. |
 | `unit/prompts/test_prompts_versioning.py` | 2: `planned_manifest` rules (parametrised: unchanged, changed, new, removed kept); the manifest round-trips through `serialise_manifest`/`parse_manifest_text`. |
 | `integration/prompts/test_prompts_versioning_commands.py` | 3, in a temporary git repository: `record` gives v1 and `check` passes; after a template edit `check` fails, `record` gives v2, and after a commit `check` passes; the CLI exit codes. |
