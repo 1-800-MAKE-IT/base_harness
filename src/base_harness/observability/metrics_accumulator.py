@@ -5,40 +5,35 @@ Contract
 Public names (internal to ``observability``; not re-exported by the package):
 - ``MetricsAccumulator()``: empty counters.
   - ``record(event) -> None`` adds one event:
-    - ``ModelCallCompleted``: its usage to the total, its model and its agent path, plus
-      one call (with latency) to both; ``ModelCallFailed``: one call (with latency) and
-      one failure to both; ``ModelCallRetried``: one retry to its model.
+    - ``ModelCallCompleted``: its usage to the total, its model and its agent path, and
+      its cost to its model (starting at ``0.0``; ``None if either is None else total +
+      cost``), plus one call (with latency) to both; ``ModelCallFailed``: one call
+      (with latency) and one failure to both.
     - ``ToolCallCompleted``: one call, its duration and (on failure) one failure to the
       tool, and one tool call (and failure) to the agent path.
     - ``AgentRunFinished``: one run (and one failed run on failure) to the agent path,
       and **no usage**, which repeats the model calls beneath it.
-    - Output rejections, missing and accepted outputs, gate verdicts, refusal fallbacks
-      and delegations (started; failed on an unsuccessful finish). Other events add
-      nothing. Agent paths are joined with ``/``; an empty path is not counted per agent.
-  - ``snapshot() -> MetricsSnapshot``: an immutable copy of every counter.
+    - Output rejections, accepted outputs and gate verdicts. Other events add nothing.
+      Agent paths are joined with ``/``; an empty path is not counted per agent.
+  - ``snapshot() -> MetricsSnapshot``: an immutable copy of every counter, with
+    ``total_estimated_cost`` summed over the models by the same rule.
 
-Invariants: not thread-safe on its own; ``MetricsRegistry`` calls it under its lock.
-This module does NOT route events to runs or answer ``usage_for`` (the registry does)
-and raises nothing for well-typed events.
+Not thread-safe on its own (``MetricsRegistry`` calls it under its lock); raises nothing.
+This module does NOT route events to runs (``MetricsRegistry`` does).
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field, fields
 
-from pydantic import BaseModel
-
+from base_harness.config import HarnessDataModel
 from base_harness.observability.events import (
     AgentRunFinished,
     GateVerdictIssued,
     HarnessEvent,
     ModelCallCompleted,
     ModelCallFailed,
-    ModelCallRetried,
-    ModelRefusalFallbackUsed,
     StructuredOutputAccepted,
-    StructuredOutputMissing,
     StructuredOutputRejected,
-    SubagentDelegationFinished,
-    SubagentDelegationStarted,
     ToolCallCompleted,
 )
 from base_harness.observability.metrics_snapshot import (
@@ -58,10 +53,10 @@ class _ModelCounters:
     usage: TokenUsage = TokenUsage.ZERO
     call_count: int = 0
     failure_count: int = 0
-    retry_count: int = 0
     latency_count: int = 0
     latency_total_seconds: float = 0.0
     latency_maximum_seconds: float = 0.0
+    estimated_cost: float | None = 0.0
 
 
 @dataclass(slots=True)
@@ -85,7 +80,6 @@ class _ToolCounters:
 @dataclass(slots=True)
 class _OutputCounters:
     rejected_count: int = 0
-    missing_count: int = 0
     accepted_count: int = 0
     gate_approved_count: int = 0
     gate_rejected_count: int = 0
@@ -103,9 +97,6 @@ class MetricsAccumulator:
     agents: dict[str, _AgentCounters] = field(default_factory=dict)
     tools: dict[str, _ToolCounters] = field(default_factory=dict)
     outputs: _OutputCounters = field(default_factory=_OutputCounters)
-    refusal_fallback_count: int = 0
-    delegation_count: int = 0
-    delegation_failure_count: int = 0
 
     def record(self, event: HarnessEvent) -> None:
         """Add one event to the counters (see the module contract for each type)."""
@@ -117,8 +108,6 @@ class MetricsAccumulator:
         match event:
             case ModelCallCompleted() | ModelCallFailed():
                 self._record_model_call(event, agent)
-            case ModelCallRetried():
-                self.models.setdefault(event.model_identifier, _ModelCounters()).retry_count += 1
             case ToolCallCompleted():
                 tool = self.tools.setdefault(event.tool_name, _ToolCounters())
                 failure_count = 0 if event.succeeded else 1
@@ -130,13 +119,19 @@ class MetricsAccumulator:
             case AgentRunFinished():
                 agent.run_count += 1
                 agent.failed_run_count += 0 if event.outcome == "succeeded" else 1
-            case _:
-                self._record_count(event)
+            case StructuredOutputRejected():
+                self.outputs.rejected_count += 1
+            case StructuredOutputAccepted():
+                self.outputs.accepted_count += 1
+            case GateVerdictIssued(approved=True):
+                self.outputs.gate_approved_count += 1
+            case GateVerdictIssued(approved=False):
+                self.outputs.gate_rejected_count += 1
 
     def _record_model_call(
         self, event: ModelCallCompleted | ModelCallFailed, agent: _AgentCounters
     ) -> None:
-        """Count one answered or failed model call; add usage only for answered ones."""
+        """Count one answered or failed model call; add usage and cost only for answered ones."""
         model = self.models.setdefault(event.model_identifier, _ModelCounters())
         model.call_count += 1
         model.latency_count += 1
@@ -151,45 +146,44 @@ class MetricsAccumulator:
 
         self.total_usage += event.usage
         model.usage += event.usage
+        model.estimated_cost = _added_cost(model.estimated_cost, event.estimated_cost)
         agent.usage += event.usage
-
-    def _record_count(self, event: HarnessEvent) -> None:
-        """Count outputs, gate verdicts, refusal fallbacks and delegations."""
-        match event:
-            case StructuredOutputRejected():
-                self.outputs.rejected_count += 1
-            case StructuredOutputMissing():
-                self.outputs.missing_count += 1
-            case StructuredOutputAccepted():
-                self.outputs.accepted_count += 1
-            case GateVerdictIssued(approved=True):
-                self.outputs.gate_approved_count += 1
-            case GateVerdictIssued(approved=False):
-                self.outputs.gate_rejected_count += 1
-            case ModelRefusalFallbackUsed():
-                self.refusal_fallback_count += 1
-            case SubagentDelegationStarted():
-                self.delegation_count += 1
-            case SubagentDelegationFinished(succeeded=False):
-                self.delegation_failure_count += 1
 
     # ---- Snapshot ----
 
     def snapshot(self) -> MetricsSnapshot:
         """Return an immutable copy of every counter."""
+        models = {key: _frozen(ModelMetrics, counters) for key, counters in self.models.items()}
+
         return MetricsSnapshot(
             total_usage=self.total_usage,
-            models={key: _frozen(ModelMetrics, counters) for key, counters in self.models.items()},
+            models=models,
             agents={key: _frozen(AgentMetrics, counters) for key, counters in self.agents.items()},
             tools={key: _frozen(ToolMetrics, counters) for key, counters in self.tools.items()},
             outputs=_frozen(OutputMetrics, self.outputs),
-            refusal_fallback_count=self.refusal_fallback_count,
-            delegation_count=self.delegation_count,
-            delegation_failure_count=self.delegation_failure_count,
+            total_estimated_cost=_total_cost(models.values()),
         )
 
 
-def _frozen[MetricsT: BaseModel](
+# ---- Helpers ----
+
+
+def _added_cost(total: float | None, cost: float | None) -> float | None:
+    """``None`` if either is ``None``, otherwise their sum."""
+    return None if total is None or cost is None else total + cost
+
+
+def _total_cost(models: Iterable[ModelMetrics]) -> float | None:
+    """The models' costs summed with ``_added_cost``, starting at ``0.0``."""
+    total_cost: float | None = 0.0
+
+    for model in models:
+        total_cost = _added_cost(total_cost, model.estimated_cost)
+
+    return total_cost
+
+
+def _frozen[MetricsT: HarnessDataModel](
     metrics_type: type[MetricsT],
     counters: _ModelCounters | _AgentCounters | _ToolCounters | _OutputCounters,
 ) -> MetricsT:

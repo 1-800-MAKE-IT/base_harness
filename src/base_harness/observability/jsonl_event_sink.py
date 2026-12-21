@@ -7,8 +7,8 @@ Public names:
   appending (UTF-8, line-feed line endings on every platform) at construction. It
   satisfies ``EventSink`` structurally.
   - ``handle(event)`` writes one line ``{"event": <event_name>, "scope": {"thread_id",
-    "run_identifier", "agent_path": [...], "invocation_path": [...]}, "occurred_at",
-    ...every other field}``, with ``TokenUsage`` values as dicts of their five counts
+    "run_identifier", "agent_path": [...]}, "occurred_at", ...every other field}``,
+    with ``TokenUsage`` values as dicts of their five counts
     (five-minute and one-hour cache writes apart), tuples as lists, sorted keys and
     non-ASCII text kept; then flushes. Writing and flushing happen under a
     ``threading.Lock``, so concurrent events never interleave.
@@ -22,8 +22,8 @@ Errors:
 
 Invariants: the file is only appended to, never truncated; each line is complete JSON.
 
-This module does NOT rotate files or filter events; the composition root closes the
-sink (``build_event_dispatcher`` returns it among the closeables).
+This module does NOT rotate files or filter events; the composition root, which builds
+the sink, closes it.
 """
 
 import dataclasses

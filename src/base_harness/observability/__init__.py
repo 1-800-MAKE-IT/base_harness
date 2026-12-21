@@ -1,36 +1,34 @@
-"""Observability: event scope, typed events, dispatcher, trace logs, metrics, JSONL and logging.
+"""Observability: typed events, the dispatcher, trace logs, metrics, JSONL and logging.
 
 Contract
 --------
-This package re-exports, from its modules:
-- ``event_scope.py``: ``EventScope`` (thread, run, agent path, invocation path).
-- ``events.py``: the fifteen frozen event types, the ``HarnessEvent`` union and
-  ``event_name`` (the types themselves live in ``agent_events.py`` and
-  ``call_events.py``).
-- ``text_preview.py``: ``preview_text`` and ``preview_mapping``.
+Flow: emitters build frozen events, then ``EventDispatcher.emit`` passes each one to
+every sink: ``TraceLoggingSink``, ``MetricsSink`` (feeding ``MetricsRegistry``) and
+``JsonlEventSink``. The composition root builds the dispatcher and its sinks itself.
+
+This package re-exports exactly, from its modules:
+- ``event_scope.py``: ``EventScope``.
+- ``events.py``: ``HarnessEvent``, ``event_name`` and the ten event types (defined in
+  ``agent_events.py`` and ``call_events.py``).
 - ``event_dispatcher.py``: ``EventSink`` (Protocol) and ``EventDispatcher``.
-- ``trace_formatting.py``: ``format_trace_lines``.
-- ``trace_settings.py``: ``ObservabilitySettings`` and ``TraceVerbosity`` (re-exported
-  from ``base_harness.types``).
-- ``trace_sink.py``: ``TraceLoggingSink``, ``TRACE_LOGGER_NAME``, ``TraceOutcome`` and
-  ``TRACE_OUTCOME_ATTRIBUTE``.
-- ``metrics_registry.py``: ``MetricsRegistry``; ``metrics_snapshot.py``:
-  ``MetricsSnapshot``, ``ModelMetrics``, ``AgentMetrics``, ``ToolMetrics`` and
-  ``OutputMetrics``; ``metrics_sink.py``: ``MetricsSink``.
+- ``trace_sink.py``: ``TraceLoggingSink``, ``TRACE_LOGGER_NAME``,
+  ``TRACE_OUTCOME_ATTRIBUTE`` and ``TraceOutcome``.
+- ``metrics_registry.py``: ``MetricsRegistry``; ``metrics_sink.py``: ``MetricsSink``;
+  ``metrics_snapshot.py``: ``MetricsSnapshot``, ``ModelMetrics``, ``AgentMetrics``,
+  ``ToolMetrics`` and ``OutputMetrics``.
 - ``jsonl_event_sink.py``: ``JsonlEventSink``.
 - ``logging_configuration.py``: ``LoggingSettings`` and ``configure_logging``.
-- ``dispatcher_factory.py``: ``Closeable`` and ``build_event_dispatcher``.
-Internal modules, not re-exported: ``trace_line.py``, ``trace_line_descriptions.py``,
-``trace_call_lines.py``, ``metrics_accumulator.py`` and ``log_formatters.py``.
+- ``observability_settings.py``: ``ObservabilitySettings``.
+Internal, not re-exported: ``trace_wording.py``, ``trace_formatting.py`` and
+``metrics_accumulator.py``.
 
-Layering: layer 2. It imports only ``errors``, ``types`` and ``config`` from the
-library; ``runtime`` imports ``EventScope`` from here, never the reverse.
+Layering: layer 2. It imports only ``errors``, ``types``, ``config`` and the standard
+library (plus ``pydantic``).
 
-This package does NOT know prices (they belong to the provider) and never persists
-metrics: they are in-process only.
+This package does NOT know prices (each ``ModelCallCompleted`` carries its cost) and
+never persists metrics: they are in-process only.
 """
 
-from base_harness.observability.dispatcher_factory import Closeable, build_event_dispatcher
 from base_harness.observability.event_dispatcher import EventDispatcher, EventSink
 from base_harness.observability.event_scope import EventScope
 from base_harness.observability.events import (
@@ -40,14 +38,9 @@ from base_harness.observability.events import (
     HarnessEvent,
     ModelCallCompleted,
     ModelCallFailed,
-    ModelCallRetried,
     ModelCallStarted,
-    ModelRefusalFallbackUsed,
     StructuredOutputAccepted,
-    StructuredOutputMissing,
     StructuredOutputRejected,
-    SubagentDelegationFinished,
-    SubagentDelegationStarted,
     ToolCallCompleted,
     ToolCallStarted,
     event_name,
@@ -63,9 +56,7 @@ from base_harness.observability.metrics_snapshot import (
     OutputMetrics,
     ToolMetrics,
 )
-from base_harness.observability.text_preview import preview_mapping, preview_text
-from base_harness.observability.trace_formatting import format_trace_lines
-from base_harness.observability.trace_settings import ObservabilitySettings, TraceVerbosity
+from base_harness.observability.observability_settings import ObservabilitySettings
 from base_harness.observability.trace_sink import (
     TRACE_LOGGER_NAME,
     TRACE_OUTCOME_ATTRIBUTE,
@@ -79,7 +70,6 @@ __all__ = [
     "AgentMetrics",
     "AgentRunFinished",
     "AgentRunStarted",
-    "Closeable",
     "EventDispatcher",
     "EventScope",
     "EventSink",
@@ -92,27 +82,17 @@ __all__ = [
     "MetricsSnapshot",
     "ModelCallCompleted",
     "ModelCallFailed",
-    "ModelCallRetried",
     "ModelCallStarted",
     "ModelMetrics",
-    "ModelRefusalFallbackUsed",
     "ObservabilitySettings",
     "OutputMetrics",
     "StructuredOutputAccepted",
-    "StructuredOutputMissing",
     "StructuredOutputRejected",
-    "SubagentDelegationFinished",
-    "SubagentDelegationStarted",
     "ToolCallCompleted",
     "ToolCallStarted",
     "ToolMetrics",
     "TraceLoggingSink",
     "TraceOutcome",
-    "TraceVerbosity",
-    "build_event_dispatcher",
     "configure_logging",
     "event_name",
-    "format_trace_lines",
-    "preview_mapping",
-    "preview_text",
 ]

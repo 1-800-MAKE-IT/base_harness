@@ -4,23 +4,23 @@ Contract
 --------
 Public names (frozen, slotted dataclasses; re-exported by ``events.py``, which is the
 module callers import from):
-- Model calls: ``ModelCallStarted``, ``ModelCallCompleted``, ``ModelCallFailed``,
-  ``ModelCallRetried`` and ``ModelRefusalFallbackUsed``. Model identifiers are always the
-  neutral ids that were requested (never ``message.model``), and every model-call event
-  names the ``provider_name`` that served it.
+- Model calls: ``ModelCallStarted``, ``ModelCallCompleted`` and ``ModelCallFailed``.
+  Model identifiers are always the neutral ids that were requested (never
+  ``message.model``), and every model-call event names the ``provider_name`` that
+  served it. ``ModelCallCompleted.estimated_cost`` is the call's cost from the
+  provider's prices, or ``None`` when the model has no price.
 - Tool calls: ``ToolCallStarted`` and ``ToolCallCompleted``.
 
 Every event starts with ``scope: EventScope`` and ``occurred_at: float`` (wall-clock
-seconds, injected by the emitter from ``EventDispatcher.now()``).
+seconds, set by the emitter); ``EventScope`` comes from ``event_scope.py``.
 
 Invariants:
-- Events are immutable values. ``text_preview``, ``thinking_preview``,
-  ``arguments_preview`` and ``output_preview`` were made by the emitting site with
-  ``EventDispatcher.preview`` (which owns the preview limit).
-- ``ModelCallCompleted.usage`` is the only source of token usage for metrics.
+- Events are immutable values. ``text_preview``, ``arguments_preview`` and
+  ``output_preview`` were made by the emitter with ``EventDispatcher.preview``.
+- ``ModelCallCompleted`` is the only source of token usage and cost for metrics.
 
-This module exists so that ``events.py`` stays within the file-length rule; it does NOT
-emit, format or aggregate events, and raises nothing.
+This module exists so that ``events.py`` stays short; it does NOT emit, format or
+aggregate events, and raises nothing.
 """
 
 from dataclasses import dataclass
@@ -40,7 +40,6 @@ class ModelCallStarted:
     model_identifier: ModelIdentifier
     provider_name: str
     message_count: int
-    prompt_version_labels: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,12 +51,11 @@ class ModelCallCompleted:
     model_identifier: ModelIdentifier
     provider_name: str
     usage: TokenUsage
+    estimated_cost: float | None
     latency_seconds: float
     stop_reason: str
     text_preview: str
-    thinking_preview: str
     tool_call_names: tuple[ToolName, ...]
-    prompt_version_labels: tuple[str, ...]
     request_identifier: str | None
 
 
@@ -71,31 +69,6 @@ class ModelCallFailed:
     provider_name: str
     error_code: str
     latency_seconds: float
-
-
-@dataclass(frozen=True, slots=True)
-class ModelCallRetried:
-    """A failed model request will be retried after a delay."""
-
-    scope: EventScope
-    occurred_at: float
-    model_identifier: ModelIdentifier
-    provider_name: str
-    attempt: int
-    error_code: str
-    delay_seconds: float
-
-
-@dataclass(frozen=True, slots=True)
-class ModelRefusalFallbackUsed:
-    """A refused request is being retried once on the fallback model."""
-
-    scope: EventScope
-    occurred_at: float
-    original_model_identifier: ModelIdentifier
-    fallback_model_identifier: ModelIdentifier
-    provider_name: str
-    category: str | None
 
 
 # ---- Tool calls ----

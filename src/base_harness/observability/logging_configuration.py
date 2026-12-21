@@ -1,32 +1,35 @@
-"""Process logging: settings and an idempotent ``configure_logging``.
+"""Process logging: settings, an idempotent ``configure_logging`` and the console formatter.
 
 Contract
 --------
 Public names:
-- ``LoggingSettings(HarnessSettings)``, strict and frozen: ``level`` and ``trace_level``
-  (``"DEBUG"``, ``"INFO"``, ``"WARNING"`` or ``"ERROR"``; both default ``"INFO"``),
-  ``json_format: bool`` (default ``False``), ``use_colour: bool`` (default ``False``;
-  ANSI colours for trace lines on the console only), ``log_file_path: Path | None``
-  (default ``None``, meaning no file handler) and ``quiet_loggers: tuple[str, ...]``
-  (default the HTTP and SDK loggers below; each is set to WARNING). These fields are
-  the only definition of the logging defaults.
+- ``LogLevelName``: ``"DEBUG"``, ``"INFO"``, ``"WARNING"`` or ``"ERROR"``.
+- ``LoggingSettings(HarnessSettings)``, strict and frozen: ``level`` (default
+  ``"INFO"``), ``use_colour: bool`` (default ``True``; ANSI colours for trace lines on
+  the console only), ``log_file_path: Path | None`` (default ``None``, meaning no file
+  handler) and ``quiet_loggers: tuple[str, ...]`` (default the HTTP and SDK loggers
+  below; each is set to WARNING). These fields are the only definition of the logging
+  defaults.
 - ``configure_logging(settings) -> None``:
-  - sets the root logger to ``level``, the trace logger (``base_harness.trace``) to
-    ``trace_level`` and every quiet logger to WARNING;
-  - installs one console handler (stderr) on the root logger with the console
-    formatter of ``log_formatters.py``: bare (and, with ``use_colour``, coloured) trace
-    lines, the text format (or JSON with ``json_format``) for other records;
+  - sets the root logger to ``level`` and every quiet logger to WARNING;
+  - installs one console handler (stderr) on the root logger with ``ConsoleFormatter``:
+    bare (and, with ``use_colour``, coloured) trace lines, the text format
+    ``%(asctime)s %(levelname)s %(name)s: %(message)s`` for other records;
   - installs a file handler for ``log_file_path`` when set (UTF-8, appending, every
-    record including trace lines, text or JSON format, never coloured).
+    record in the text format, trace lines included, never coloured).
   It is idempotent: it first removes and closes only the handlers it installed
   itself, recognised by their names, and never touches other handlers.
+- ``ConsoleFormatter(record_formatter, *, use_colour: bool)``: trace records (logger
+  ``base_harness.trace`` or a child) as their bare message; every other record through
+  ``record_formatter``. With ``use_colour``, a trace record carrying a ``trace_outcome``
+  is wrapped in ANSI colour: green for ``success``, red for ``failure``, yellow for
+  ``warning``.
 
 Errors: ``ConfigurationError`` (with the path in ``details``) when the log file or its
 directory cannot be opened.
 
-This module does NOT emit trace lines (``trace_sink.py`` does), does NOT define the
-formatters (``log_formatters.py`` does) and is called only by composition roots, never
-by library internals.
+This module does NOT emit trace lines (``trace_sink.py`` does) and is called only by
+composition roots, never by library internals.
 """
 
 import logging
@@ -37,29 +40,24 @@ from pydantic import Field
 
 from base_harness.config import HarnessSettings
 from base_harness.errors import ConfigurationError
-from base_harness.observability.log_formatters import ConsoleFormatter, build_record_formatter
-from base_harness.observability.trace_sink import TRACE_LOGGER_NAME
+from base_harness.observability.trace_sink import TRACE_LOGGER_NAME, TRACE_OUTCOME_ATTRIBUTE
 
 type LogLevelName = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
 
 _CONSOLE_HANDLER_NAME = "base_harness.console"
 _FILE_HANDLER_NAME = "base_harness.file"
+_TEXT_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+_RESET = "\x1b[0m"
 
 # ---- Settings ----
 
 
 class LoggingSettings(HarnessSettings):
-    """How the process logs: levels, format, console colour and an optional log file."""
+    """How the process logs: level, console colour, an optional log file and quiet loggers."""
 
     level: LogLevelName = Field(default="INFO", description="Level of the root logger.")
-    trace_level: LogLevelName = Field(
-        default="INFO", description="Level of the base_harness.trace logger."
-    )
-    json_format: bool = Field(
-        default=False, description="Whether non-trace console records and file records are JSON."
-    )
     use_colour: bool = Field(
-        default=False,
+        default=True,
         description="Whether console trace lines carry ANSI colours (green, red, yellow).",
     )
     log_file_path: Path | None = Field(
@@ -88,12 +86,11 @@ def configure_logging(settings: LoggingSettings) -> None:
             handler.close()
 
     root_logger.setLevel(settings.level)
-    logging.getLogger(TRACE_LOGGER_NAME).setLevel(settings.trace_level)
 
     for logger_name in settings.quiet_loggers:
         logging.getLogger(logger_name).setLevel(logging.WARNING)
 
-    record_formatter = build_record_formatter(json_format=settings.json_format)
+    record_formatter = logging.Formatter(_TEXT_FORMAT)
 
     console_handler = logging.StreamHandler()
     console_handler.set_name(_CONSOLE_HANDLER_NAME)
@@ -118,3 +115,45 @@ def _open_file_handler(path: Path) -> logging.FileHandler:
             hint="Point `log_file_path` at a writable file in a writable directory.",
             details={"log_file_path": str(path)},
         ) from error
+
+
+# ---- Console formatter ----
+
+
+class ConsoleFormatter(logging.Formatter):
+    """Bare (optionally coloured) trace records; the record formatter for the rest."""
+
+    def __init__(self, record_formatter: logging.Formatter, *, use_colour: bool) -> None:
+        super().__init__("%(message)s")
+        self._record_formatter = record_formatter
+        self._use_colour = use_colour
+
+    def format(self, record: logging.LogRecord) -> str:
+        """Format one record for the console (see the module contract)."""
+        is_trace = record.name == TRACE_LOGGER_NAME or record.name.startswith(
+            TRACE_LOGGER_NAME + "."
+        )
+
+        if not is_trace:
+            return self._record_formatter.format(record)
+
+        message = super().format(record)
+        colour = _ansi_colour(getattr(record, TRACE_OUTCOME_ATTRIBUTE, None))
+
+        if not self._use_colour or colour is None:
+            return message
+
+        return f"{colour}{message}{_RESET}"
+
+
+def _ansi_colour(trace_outcome: object) -> str | None:
+    """The ANSI colour of a trace outcome, or ``None`` for a neutral line."""
+    match trace_outcome:
+        case "success":
+            return "\x1b[32m"
+        case "failure":
+            return "\x1b[31m"
+        case "warning":
+            return "\x1b[33m"
+        case _:
+            return None

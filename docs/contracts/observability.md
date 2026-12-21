@@ -3,17 +3,21 @@
 Read `docs/blueprint.md` §1 first. Implement exactly this. Nothing else.
 
 This is the custom observability system the user asked to keep (L2, L8), now lean. It is
-layer 2: it imports `errors`, `types`, `config` and the standard library only.
+layer 2: it imports `errors`, `types`, `config`, `pydantic.Field` and the standard library
+only.
 
 Flow: emitters build frozen events, then `EventDispatcher.emit` passes each one to every
 sink: `TraceLoggingSink`, `MetricsSink` (feeding `MetricsRegistry`) and `JsonlEventSink`.
 
 ## Events
 
+### `event_scope.py` (~)
+`@dataclass(frozen=True, slots=True) class EventScope{thread_id: ThreadId, run_identifier: RunIdentifier, agent_path: tuple[AgentName, ...]}`.
+No field is optional. **Delete** `invocation_path`. It stays in its own module because
+the event modules import it, and `events.py` imports the event modules: moving it into
+`events.py` would create an import cycle.
+
 ### `events.py` (~, target 110 lines)
-- `EventScope` moves here from `event_scope.py`:
-  `@dataclass(frozen=True, slots=True) class EventScope{thread_id: ThreadId, run_identifier: RunIdentifier, agent_path: tuple[AgentName, ...]}`.
-  No field is optional. **Delete** `invocation_path`.
 - `HarnessEvent` is the union of the 10 event classes below.
 - `event_name(event) -> str`: the snake_case JSONL name, unchanged rule.
 
@@ -36,8 +40,8 @@ Frozen dataclasses. Every event's first two fields are `scope: EventScope` and
 
 **Delete** these events: `StructuredOutputMissing`, `SubagentDelegationStarted`,
 `SubagentDelegationFinished`, `ModelCallRetried` and `ModelRefusalFallbackUsed`. Also
-delete the fields `attempt_number`, `tool_call_count`, `thinking_preview` and
-`prompt_version_labels` on the model-call events.
+delete every landed field that the table above does not list (for example
+`thinking_preview` and `prompt_version_labels` on the model-call events).
 
 ## Dispatch
 
@@ -48,7 +52,8 @@ delete the fields `attempt_number`, `tool_call_count`, `thinking_preview` and
     `logger.exception` and the next sink still runs. `emit` never raises.
   - `preview(value: str | Mapping[str, object]) -> str` returns a single-line preview,
     truncated to `max_preview_characters`. A mapping is serialised with
-    `json.dumps(sort_keys=True, default=str)`.
+    `json.dumps(dict(value), sort_keys=True, default=str, ensure_ascii=False)`, so non-ASCII
+    text stays readable (`ensure_ascii=False` is the landed choice).
 - The current `preview_text` and `preview_mapping` logic moves in as private helpers,
   and `text_preview.py` is deleted. This is the only place previews are truncated.
 
@@ -90,6 +95,8 @@ appended as is (`text + separator + preview + closing`). The landed rules for
 ### `metrics_snapshot.py` (~)
 Keep `ModelMetrics`, `AgentMetrics`, `ToolMetrics`, `OutputMetrics` and `MetricsSnapshot`
 as landed, with exactly these changes:
+- **Delete** `MetricsSnapshot.usage_by_model()`. Its only user was the deleted
+  `PriceTable.cost_of_usage_by_model`.
 - **Delete** these fields, which belonged to deleted events:
   - `ModelMetrics.retry_count`;
   - `OutputMetrics.missing_count`;
@@ -137,7 +144,7 @@ tracked-run limit and eviction.
 | `observability_settings.py` (~, renamed from `trace_settings.py`) | `ObservabilitySettings(HarnessSettings){trace_verbosity: TraceVerbosity = TraceVerbosity.SUMMARY, max_preview_characters: int = Field(default=400, ge=1), jsonl_event_path: Path \| None = None}`. **Delete** `maximum_tracked_runs`. |
 | `__init__.py` (~) | Re-export exactly: `EventScope`, `HarnessEvent`, `event_name`, the 10 event classes, `EventSink`, `EventDispatcher`, `TraceLoggingSink`, `TRACE_LOGGER_NAME`, `TRACE_OUTCOME_ATTRIBUTE`, `TraceOutcome`, `MetricsRegistry`, `MetricsSink`, `MetricsSnapshot`, `ModelMetrics`, `AgentMetrics`, `ToolMetrics`, `OutputMetrics`, `JsonlEventSink`, `LoggingSettings`, `configure_logging` and `ObservabilitySettings`. The trace wording, the formatting and `MetricsAccumulator` stay internal; tests import them from their modules. |
 
-**Delete:** `event_scope.py`, `text_preview.py`, `trace_line.py`,
+**Delete:** `text_preview.py`, `trace_line.py`,
 `trace_line_descriptions.py`, `trace_call_lines.py`, `dispatcher_factory.py`,
 `log_formatters.py` and `trace_settings.py` (renamed). The composition root builds the
 dispatcher and its sinks itself (agents.md, composition).
@@ -146,8 +153,8 @@ dispatcher and its sinks itself (agents.md, composition).
 
 | File | Tests |
 |---|---|
-| `test_observability_event_dispatcher.py` | 3: every sink gets each event; a failing sink is logged and the others still run; `preview` truncates text and serialises a mapping. |
-| `test_observability_trace_golden_lines.py` | 1 parametrised test, one golden line per kept event at `full` verbosity, plus 1 test showing `summary` hides the full-only lines and that indentation follows the agent depth. |
+| `test_observability_event_dispatcher.py` | 3: every sink gets each event; a failing sink is logged and the others still run; `preview` truncates text and serialises a mapping, keeping non-ASCII text unescaped. |
+| `test_observability_trace_golden_lines.py` | 1 parametrised test, one golden line per kept event at `full` verbosity, plus 1 test showing `summary` hides the full-only lines, `silent` gives no lines, and indentation follows the agent depth. |
 | `test_observability_trace_sink.py` | 1: lines are logged at INFO with their outcome attribute. |
 | `test_observability_metrics.py` | 4: model usage and cost are aggregated, and an unpriced call makes the model's cost and the total `None`; the process totals span two runs; `finish_run` returns and removes the run; `summary_lines` gives the exact lines for one priced and one unpriced model. |
 | `test_observability_jsonl_event_sink.py` | 1: two events give two JSON lines with their `event_name`. |

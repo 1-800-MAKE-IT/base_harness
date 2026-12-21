@@ -7,14 +7,14 @@ Public names:
   inheritance). ``handle(event)`` calls ``registry.record(event)`` and nothing else.
 
 Inputs and outputs: events in; the registry's aggregates change. The registry is
-injected, so the composition root and ``AgentResult.usage`` read the same instance.
+injected, so the composition root reads the same instance the sink feeds.
 
 Errors: whatever ``MetricsRegistry.record`` raises (the dispatcher isolates it).
 
 Invariants: thread-safe, because the registry is; the sink keeps no state of its own.
 
 This module does NOT aggregate (``metrics_registry.py`` does) and is always wired by
-``build_event_dispatcher``: there is no switch to turn metrics off.
+the composition root: there is no switch to turn metrics off.
 """
 
 from base_harness.observability.events import HarnessEvent

@@ -3,22 +3,21 @@
 Contract
 --------
 Public names:
-- ``TRACE_LOGGER_NAME = "base_harness.trace"``: the logger the composition root gives
-  this sink, and the logger ``configure_logging`` gives a bare ``%(message)s`` format.
+- ``TRACE_LOGGER_NAME = "base_harness.trace"``: the logger this sink writes to, and the
+  logger ``configure_logging`` gives a bare ``%(message)s`` console format.
 - ``TraceOutcome = Literal["success", "failure", "warning"]`` and
   ``TRACE_OUTCOME_ATTRIBUTE = "trace_outcome"``: the log-record attribute that carries
   the outcome of a trace line's event.
-- ``TraceLoggingSink(logger, verbosity, max_preview_characters)``: an ``EventSink``
-  (structurally). ``handle(event)`` logs every line of ``format_trace_lines(event,
-  verbosity=..., max_preview_characters=...)`` at INFO on ``logger``, one plain-text
-  record per line, in order.
+- ``TraceLoggingSink(verbosity: TraceVerbosity)``: an ``EventSink`` (structurally).
+  ``handle(event)`` logs every line of ``format_trace_lines(event, verbosity=...)`` at
+  INFO on the trace logger, one plain-text record per line, in order.
   - Records of events with an outcome carry it as the ``trace_outcome`` extra:
-    ``success`` (finished runs, tool results, finished delegations, accepted outputs,
-    gate approvals), ``failure`` (failed runs, tool errors, failed model calls, failed
-    delegations) or ``warning`` (gate rejections). Other records have no such extra.
+    ``success`` (finished runs, tool results, accepted outputs, gate approvals),
+    ``failure`` (failed runs, tool errors, failed model calls) or ``warning`` (gate
+    rejections). Other records have no such extra.
   - The verbosity is fixed at construction.
 
-Errors: those of ``format_trace_lines`` (the dispatcher logs and isolates them).
+Errors: none of its own; the dispatcher logs and isolates anything that raises.
 
 Invariants: messages never contain ANSI codes: colour is a console concern, applied
 only by the console formatter of ``configure_logging``. The sink holds only immutable
@@ -36,7 +35,6 @@ from base_harness.observability.events import (
     HarnessEvent,
     ModelCallFailed,
     StructuredOutputAccepted,
-    SubagentDelegationFinished,
     ToolCallCompleted,
 )
 from base_harness.observability.trace_formatting import format_trace_lines
@@ -51,25 +49,15 @@ type TraceOutcome = Literal["success", "failure", "warning"]
 
 
 class TraceLoggingSink:
-    """Logs readable trace lines for each event at INFO."""
+    """Logs readable trace lines for each event at INFO on the trace logger."""
 
-    def __init__(
-        self,
-        logger: logging.Logger,
-        verbosity: TraceVerbosity,
-        max_preview_characters: int,
-    ) -> None:
-        self._logger = logger
+    def __init__(self, verbosity: TraceVerbosity) -> None:
+        self._logger = logging.getLogger(TRACE_LOGGER_NAME)
         self._verbosity = verbosity
-        self._max_preview_characters = max_preview_characters
 
     def handle(self, event: HarnessEvent) -> None:
         """Log the event's trace lines, one record per line."""
-        lines = format_trace_lines(
-            event,
-            verbosity=self._verbosity,
-            max_preview_characters=self._max_preview_characters,
-        )
+        lines = format_trace_lines(event, verbosity=self._verbosity)
 
         outcome = _outcome_of(event)
         extra = None if outcome is None else {TRACE_OUTCOME_ATTRIBUTE: outcome}
@@ -86,7 +74,7 @@ def _outcome_of(event: HarnessEvent) -> TraceOutcome | None:
     match event:
         case AgentRunFinished():
             return "success" if event.outcome == "succeeded" else "failure"
-        case ToolCallCompleted() | SubagentDelegationFinished():
+        case ToolCallCompleted():
             return "success" if event.succeeded else "failure"
         case GateVerdictIssued():
             return "success" if event.approved else "warning"

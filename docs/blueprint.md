@@ -33,7 +33,7 @@ contract docstring, at most 200 lines (the budgets below are targets), and verbo
 | L12 | The run budget is one `RunBudgetLedger` object per run, carried in `RunContext`. No ledger keyed by run id. |
 | L13 | **Prompts**: no frontmatter. The version check reads the working tree only. Pre-commit runs `check` on explicit directories, with no git index reads. |
 | L14 | The library ships one tool, `sqlite_query`, the brief's config-injection example; graphs reuses it. |
-| L15 | **Providers**: the SDK client is built in the provider's constructor, and `aclose()` closes it. No lifecycle states, no credential preflight. The provider YAMLs are repo examples in `graphs/configs/providers/`, not packaged presets. |
+| L15 | **Providers**: the SDK client is built in the provider's constructor, and `__aexit__` closes it. No lifecycle states, no credential preflight. The provider YAMLs are repo examples in `graphs/configs/providers/`, not packaged presets. |
 | L16 | **Process**: an author's brief quotes its contract verbatim. G2 is one review (the big 3 first, then conformance with this blueprint and correctness) plus one verification. Mutants are used only where a reviewer doubts a test. |
 
 ## 2. Final file map (library: `src/base_harness/`)
@@ -56,7 +56,7 @@ config/        __init__ ~, settings_base ~, frozen_mapping ~, settings_loading R
 runtime/       __init__ ~, run_settings ~, run_budget_settings ~, run_budget_ledger +,
                run_context R, runnable_config R                             (runtime.md)
 checkpointing/ __init__ ~, checkpointer_settings ~, checkpointer_factory ~  (runtime.md)
-observability/ __init__ ~, events ~, agent_events ~, call_events ~, event_dispatcher ~,
+observability/ __init__ ~, event_scope ~, events ~, agent_events ~, call_events ~, event_dispatcher ~,
                trace_wording +, trace_formatting R, trace_sink ~, metrics_accumulator ~,
                metrics_snapshot ~, metrics_registry ~, metrics_sink =, jsonl_event_sink =,
                logging_configuration ~, observability_settings ~      (observability.md)
