@@ -18,7 +18,6 @@ from pydantic import Field, ValidationError
 
 import base_harness.types as types_package
 from base_harness.config import HarnessSettings, validate_settings
-from base_harness.errors import ConfigurationValidationError
 from base_harness.types import EffortLevel, TraceVerbosity
 from base_harness.types import enumerations as enumerations_module
 
@@ -57,7 +56,7 @@ def test_members_are_plain_strings() -> None:
 def test_settings_validate_from_strings_and_dump_as_strings() -> None:
     data = {"effort": "xhigh", "trace_verbosity": "full"}
 
-    settings = validate_settings(data, RoleSettings, source_description="role.yaml")
+    settings = validate_settings(data, RoleSettings)
 
     assert settings.effort is EffortLevel.XHIGH
     assert settings.trace_verbosity is TraceVerbosity.FULL
@@ -74,10 +73,10 @@ def test_unknown_values_are_rejected() -> None:
 def test_yaml_off_is_a_boolean_and_fails_strictly() -> None:
     data = {"effort": "low", "trace_verbosity": False}
 
-    with pytest.raises(ConfigurationValidationError) as caught:
-        validate_settings(data, RoleSettings, source_description="role.yaml")
+    with pytest.raises(ValidationError) as caught:
+        validate_settings(data, RoleSettings)
 
-    assert caught.value.details["field_paths"] == "trace_verbosity"
+    assert caught.value.errors()[0]["loc"] == ("trace_verbosity",)
 
 
 def test_package_reexports_the_single_definition() -> None:

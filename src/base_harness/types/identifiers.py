@@ -18,12 +18,12 @@ Public names:
   ``claude-haiku-4-5-20251001``). Provider-native ids (Bedrock model ids, inference
   profiles, ARNs) are rejected with a hint: they belong in the Bedrock provider's
   ``model_identifier_overrides``, which maps neutral ids to native ones.
-- The ``validate_*`` functions raise ``ConfigurationValidationError`` stating the rule.
+- The ``validate_*`` functions raise ``ConfigurationError`` stating the rule.
 - ``AgentNameField``, ``ToolNameField`` and ``ModelIdentifierField``:
   ``Annotated[str, AfterValidator(...)]`` aliases for settings models. They apply the
   same rules but raise ``ValueError`` (rule and hint in the message) inside Pydantic, so
-  the failure becomes a ``ValidationError`` that keeps its field path (the config
-  loaders then turn it into a ``ConfigurationValidationError``).
+  the failure becomes a ``ValidationError`` that keeps its field path; the
+  ``ValidationError`` propagates raw (L3).
 
 Invariants:
 - Rules are checked with a full match, so a trailing newline is rejected.
@@ -42,7 +42,7 @@ from typing import Annotated, NewType
 
 from pydantic import AfterValidator
 
-from base_harness.errors import ConfigurationValidationError
+from base_harness.errors import ConfigurationError
 
 # ---- Identifier types ----
 
@@ -119,11 +119,11 @@ _MODEL_IDENTIFIER = _IdentifierRule(
 
 
 def _checked(value: str, rule: _IdentifierRule) -> str:
-    """Return ``value`` if it follows ``rule``; raise ``ConfigurationValidationError`` if not."""
+    """Return ``value`` if it follows ``rule``; raise ``ConfigurationError`` if not."""
     problem = rule.problem(value)
 
     if problem is not None:
-        raise ConfigurationValidationError(problem, hint=rule.hint)
+        raise ConfigurationError(problem, hint=rule.hint)
 
     return value
 
@@ -132,7 +132,7 @@ def validate_agent_name(value: str) -> AgentName:
     """Return ``value`` as an ``AgentName`` if it follows the name rule.
 
     Raises:
-        ConfigurationValidationError: The value breaks the name rule.
+        ConfigurationError: The value breaks the name rule.
     """
     return AgentName(_checked(value, _AGENT_NAME))
 
@@ -141,7 +141,7 @@ def validate_tool_name(value: str) -> ToolName:
     """Return ``value`` as a ``ToolName`` if it follows the name rule.
 
     Raises:
-        ConfigurationValidationError: The value breaks the name rule.
+        ConfigurationError: The value breaks the name rule.
     """
     return ToolName(_checked(value, _TOOL_NAME))
 
@@ -150,7 +150,7 @@ def validate_model_identifier(value: str) -> ModelIdentifier:
     """Return ``value`` as a ``ModelIdentifier`` if it is a provider-neutral model id.
 
     Raises:
-        ConfigurationValidationError: The value breaks the model identifier rule.
+        ConfigurationError: The value breaks the model identifier rule.
     """
     return ModelIdentifier(_checked(value, _MODEL_IDENTIFIER))
 

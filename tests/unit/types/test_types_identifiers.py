@@ -5,7 +5,7 @@ Contract under test
 - ``new_thread_id``, ``new_run_identifier`` and ``new_invocation_identifier`` return
   fresh 32-character uuid4 hex strings (all re-exported from ``base_harness.types``).
 - ``validate_agent_name`` and ``validate_tool_name`` accept names that fully match
-  ``[a-z][a-z0-9_]{0,63}`` and raise ``ConfigurationValidationError`` for anything else,
+  ``[a-z][a-z0-9_]{0,63}`` and raise ``ConfigurationError`` for anything else,
   stating the rule but never the value (neither in the message nor in the details).
 - ``AgentNameField`` and ``ToolNameField`` apply the same rule inside Pydantic models and
   fail with a ``ValidationError`` that keeps the field path and does not echo the value.
@@ -20,7 +20,7 @@ from collections.abc import Callable
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from base_harness.errors import ConfigurationValidationError
+from base_harness.errors import ConfigurationError
 from base_harness.types import (
     AgentNameField,
     InvocationIdentifier,
@@ -80,7 +80,7 @@ def test_valid_names_are_returned_unchanged(value: str) -> None:
 
 @pytest.mark.parametrize("value", INVALID_NAMES)
 def test_invalid_agent_names_raise(value: str) -> None:
-    with pytest.raises(ConfigurationValidationError) as caught:
+    with pytest.raises(ConfigurationError) as caught:
         validate_agent_name(value)
 
     assert caught.value.message.startswith("Invalid agent name: ")
@@ -90,7 +90,7 @@ def test_invalid_agent_names_raise(value: str) -> None:
 
 @pytest.mark.parametrize("value", INVALID_NAMES)
 def test_invalid_tool_names_raise(value: str) -> None:
-    with pytest.raises(ConfigurationValidationError) as caught:
+    with pytest.raises(ConfigurationError) as caught:
         validate_tool_name(value)
 
     assert caught.value.message.startswith("Invalid tool name: ")
@@ -101,7 +101,7 @@ def test_invalid_tool_names_raise(value: str) -> None:
 def test_rejected_name_is_never_echoed() -> None:
     secret_like_name = "sk-CANARY-Name-91"
 
-    with pytest.raises(ConfigurationValidationError) as caught:
+    with pytest.raises(ConfigurationError) as caught:
         validate_tool_name(secret_like_name)
 
     assert secret_like_name not in caught.value.render()

@@ -9,8 +9,9 @@ folder of small single-purpose modules:
 
 - ``errors``, ``types``: the central error catalogue (every raised error is a
   ``HarnessError``) and shared custom types (identifiers, token usage, messages).
-- ``config``: the one strict settings pipeline (``load_settings``,
-  ``validate_settings``), ``FrozenMapping``, ``updated_settings`` and the settings bases.
+- ``config``: load-and-crash settings loading (``load_settings``,
+  ``load_packaged_settings``, ``validate_yaml_text``, ``validate_settings``),
+  ``FrozenMapping`` and the settings bases.
 - ``providers``, ``observability``, ``runtime``, ``checkpointing``: the ``ModelProvider``
   seam (Anthropic API and Bedrock; the only package that builds SDK clients), events,
   traces and metrics, the run-context cascade through ``RunnableConfig``, and LangGraph
@@ -18,9 +19,9 @@ folder of small single-purpose modules:
 - ``models``, ``prompts``, ``tools``, ``tool_library``: the provider-neutral Claude model
   client, Jinja prompts with versioning (default templates in ``prompt_templates``), the
   tool system and the built-in tools.
-- ``skills``, ``structured_output``: Claude-Code-style skills and validated output.
+- ``skills``: Claude-Code-style skills.
 - ``agents``: ``ReactAgent``, ``GatedReactAgent`` and ``SupervisorAgent``.
-- ``composition``: reusable wiring that builds all of the above from settings.
+- ``composition``: ``open_harness``, the composition root.
 - ``testing``: a fake Claude server for offline tests (never imported by the library).
 
 Import from the subpackages directly (for example

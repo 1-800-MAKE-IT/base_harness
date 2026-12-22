@@ -14,7 +14,7 @@ Public names (all ``HarnessError`` subclasses; each sets only ``error_code``,
 - ``ModelConnectionError``: network failures, timeouts included
   (``details["timed_out"]``).
 - ``ModelRefusalError``: ``stop_reason == "refusal"``; details carry the category and
-  the explanation. Recoverable by the model.
+  the explanation. Not recoverable by the model: a refusal ends the call.
 - ``ModelOutputTruncatedError``: ``stop_reason == "max_tokens"``. Recoverable by the
   model.
 - ``ModelContextWindowExceededError``: ``stop_reason == "model_context_window_exceeded"``.
@@ -100,7 +100,7 @@ class ModelConnectionError(ModelError):
     )
 
 
-# ---- Stop reasons (recoverable by the model) ----
+# ---- Stop reasons ----
 
 
 class ModelRefusalError(ModelError):
@@ -110,11 +110,7 @@ class ModelRefusalError(ModelError):
     """
 
     error_code = ErrorCode.MODEL_REFUSED
-    default_hint = (
-        "Rephrase the task, or set `refusal_fallback_model_identifier` to retry once on "
-        "another model."
-    )
-    recoverable_by_model = True
+    default_hint = "Rephrase the task; the model declined it."
 
 
 class ModelOutputTruncatedError(ModelError):

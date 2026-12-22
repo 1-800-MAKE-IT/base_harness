@@ -7,7 +7,6 @@ Public names (all ``HarnessError`` subclasses; each sets only ``error_code`` and
 - ``SkillError``: the base of this area (code ``skill.error``).
 - ``SkillNotFoundError``: a requested skill does not exist in any skills directory.
 - ``SkillFormatError``: a ``SKILL.md`` file is malformed (frontmatter or encoding).
-- ``DuplicateSkillError``: two skills share one name.
 
 The raisers live in ``base_harness.skills``; they add the skill name and the directories
 searched to ``details``.
@@ -28,7 +27,7 @@ class SkillError(HarnessError):
     default_hint = "Check the skills directories and the skill name."
 
 
-# ---- Finding, reading and registering skills ----
+# ---- Finding and reading skills ----
 
 
 class SkillNotFoundError(SkillError):
@@ -46,10 +45,3 @@ class SkillFormatError(SkillError):
         "SKILL.md must be UTF-8 text with YAML frontmatter (name, description) "
         "followed by a Markdown body."
     )
-
-
-class DuplicateSkillError(SkillError):
-    """Two skills share one name."""
-
-    error_code = ErrorCode.SKILL_DUPLICATE
-    default_hint = "Give every skill a unique name across all skills directories."

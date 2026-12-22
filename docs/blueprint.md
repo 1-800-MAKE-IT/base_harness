@@ -49,7 +49,7 @@ Files not listed are deleted.
 ```
 errors/        __init__ ~, base_error =, error_codes ~, error_catalogue ~,
                configuration_errors ~, prompt_errors ~, skill_errors ~, tool_errors ~,
-               model_errors =, agent_errors ~                                  (core.md)
+               model_errors ~ (refusal not recoverable), agent_errors ~                                  (core.md)
 types/         __init__ =, identifiers =, enumerations =, usage =, messages =,
                tool_calls =, immutable_mapping =                               (core.md)
 config/        __init__ ~, settings_base ~, frozen_mapping ~, settings_loading R (core.md)

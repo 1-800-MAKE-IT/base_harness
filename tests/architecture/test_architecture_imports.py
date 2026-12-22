@@ -13,11 +13,11 @@ Contract under test
 - Imports are found with ``ast`` anywhere in a file (also inside functions and
   ``TYPE_CHECKING`` blocks). Relative imports are rejected, so the check cannot be
   bypassed; ``from base_harness import x`` counts as importing package ``x``.
-- ``RESTRICTED_IMPORTS``: ``yaml`` only in ``config/yaml_loading.py`` (all trees);
+- ``RESTRICTED_IMPORTS``: ``yaml`` only in ``config/settings_loading.py`` (all trees);
   ``boto3``/``botocore`` only in ``providers/`` (library source); the library never
   imports ``harness_graphs``, ``harness_evals`` or ``base_harness.testing``; nothing
-  outside ``evals/`` imports ``harness_evals``; ``harness_graphs`` imports
-  ``base_harness.testing`` only in ``simulation.py``.
+  outside ``evals/`` imports ``harness_evals``; graphs source never imports
+  ``base_harness.testing``, though graphs tests may.
 """
 
 import ast
@@ -37,7 +37,6 @@ LIBRARY_LAYERS: dict[str, int] = {
     "tools": 3,
     "tool_library": 3,
     "skills": 4,
-    "structured_output": 4,
     "agents": 5,
     "composition": 6,
 }
@@ -52,13 +51,13 @@ EVERY_TREE = ("",)
 
 # (imported module, path prefixes scanned, path prefixes allowed to import it)
 RESTRICTED_IMPORTS = [
-    ("yaml", EVERY_TREE, ("src/base_harness/config/yaml_loading.py",)),
+    ("yaml", EVERY_TREE, ("src/base_harness/config/settings_loading.py",)),
     ("boto3", (LIBRARY_PREFIX,), ("src/base_harness/providers/",)),
     ("botocore", (LIBRARY_PREFIX,), ("src/base_harness/providers/",)),
     ("harness_graphs", (LIBRARY_PREFIX,), ()),
     ("harness_evals", EVERY_TREE, ("evals/",)),
     ("base_harness.testing", (LIBRARY_PREFIX,), ("src/base_harness/testing/",)),
-    ("base_harness.testing", ("graphs/src/",), ("graphs/src/harness_graphs/simulation.py",)),
+    ("base_harness.testing", ("graphs/src/",), ()),
 ]
 
 

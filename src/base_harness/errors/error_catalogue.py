@@ -24,12 +24,10 @@ from types import MappingProxyType
 
 from base_harness.errors import (
     agent_errors,
-    checkpoint_errors,
     configuration_errors,
     model_errors,
     prompt_errors,
     skill_errors,
-    structured_output_errors,
     tool_errors,
 )
 from base_harness.errors.base_error import HarnessError
@@ -41,37 +39,20 @@ ERROR_CATALOGUE: Mapping[ErrorCode, type[HarnessError]] = MappingProxyType(
     {
         # Configuration
         ErrorCode.CONFIGURATION_INVALID: configuration_errors.ConfigurationError,
-        ErrorCode.CONFIGURATION_FILE_NOT_FOUND: configuration_errors.ConfigurationFileNotFoundError,
-        ErrorCode.CONFIGURATION_PARSE_FAILED: configuration_errors.ConfigurationParseError,
-        ErrorCode.CONFIGURATION_VALIDATION_FAILED: (
-            configuration_errors.ConfigurationValidationError
-        ),
         # Prompts
         ErrorCode.PROMPT_ERROR: prompt_errors.PromptError,
         ErrorCode.PROMPT_NOT_FOUND: prompt_errors.PromptNotFoundError,
-        ErrorCode.PROMPT_FORMAT_INVALID: prompt_errors.PromptFormatError,
         ErrorCode.PROMPT_RENDER_FAILED: prompt_errors.PromptRenderError,
         ErrorCode.PROMPT_MANIFEST_INVALID: prompt_errors.PromptManifestError,
         # Skills
         ErrorCode.SKILL_ERROR: skill_errors.SkillError,
         ErrorCode.SKILL_NOT_FOUND: skill_errors.SkillNotFoundError,
         ErrorCode.SKILL_FORMAT_INVALID: skill_errors.SkillFormatError,
-        ErrorCode.SKILL_DUPLICATE: skill_errors.DuplicateSkillError,
         # Tools
         ErrorCode.TOOL_ERROR: tool_errors.ToolError,
         ErrorCode.TOOL_NOT_REGISTERED: tool_errors.ToolNotRegisteredError,
         ErrorCode.TOOL_DUPLICATE: tool_errors.DuplicateToolError,
-        ErrorCode.TOOL_DEFINITION_INVALID: tool_errors.ToolDefinitionError,
-        ErrorCode.TOOL_CONFIGURATION_INVALID: tool_errors.ToolConfigurationError,
         ErrorCode.TOOL_EXECUTION_FAILED: tool_errors.ToolExecutionError,
-        ErrorCode.TOOL_TIMEOUT: tool_errors.ToolTimeoutError,
-        ErrorCode.TOOL_FAILURE_LIMIT_EXCEEDED: tool_errors.ToolFailureLimitExceededError,
-        # Structured output
-        ErrorCode.STRUCTURED_OUTPUT_ERROR: structured_output_errors.StructuredOutputError,
-        ErrorCode.STRUCTURED_OUTPUT_ATTEMPTS_EXHAUSTED: (
-            structured_output_errors.StructuredOutputAttemptsExhaustedError
-        ),
-        ErrorCode.STRUCTURED_OUTPUT_OUTPUT_MODEL_INVALID: structured_output_errors.OutputModelError,
         # Models
         ErrorCode.MODEL_ERROR: model_errors.ModelError,
         ErrorCode.MODEL_AUTHENTICATION_FAILED: model_errors.ModelAuthenticationError,
@@ -88,16 +69,6 @@ ERROR_CATALOGUE: Mapping[ErrorCode, type[HarnessError]] = MappingProxyType(
         # Agents
         ErrorCode.AGENT_ERROR: agent_errors.AgentError,
         ErrorCode.AGENT_ITERATION_LIMIT_EXCEEDED: agent_errors.AgentIterationLimitError,
-        ErrorCode.AGENT_CONFIGURATION_INVALID: agent_errors.AgentConfigurationError,
-        ErrorCode.AGENT_GATE_FAILED: agent_errors.GateError,
-        ErrorCode.AGENT_DELEGATION_FAILED: agent_errors.DelegationError,
-        ErrorCode.AGENT_THREAD_ID_MUTATION: agent_errors.ThreadIdMutationError,
-        ErrorCode.AGENT_RUN_CONTEXT_INVALID: agent_errors.RunContextError,
-        # Checkpointing
-        ErrorCode.CHECKPOINT_ERROR: checkpoint_errors.CheckpointError,
-        ErrorCode.CHECKPOINT_CHECKPOINTER_UNAVAILABLE: (
-            checkpoint_errors.CheckpointerUnavailableError
-        ),
     }
 )
 

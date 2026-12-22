@@ -20,7 +20,7 @@ from enum import StrEnum
 import pytest
 
 from base_harness.errors import (
-    ConfigurationFileNotFoundError,
+    ConfigurationError,
     HarnessError,
     ModelError,
     ToolExecutionError,
@@ -88,12 +88,12 @@ def test_round_trip_keeps_class_message_hint_and_details(
 def test_round_trip_keeps_the_default_hint(
     round_trip: Callable[[HarnessError], HarnessError],
 ) -> None:
-    error = ConfigurationFileNotFoundError("Missing settings.yaml.")
+    error = ConfigurationError("Missing settings.yaml.")
 
     restored = round_trip(error)
 
     assert_same_error(restored, error)
-    assert restored.hint == ConfigurationFileNotFoundError.default_hint
+    assert restored.hint == ConfigurationError.default_hint
 
 
 @pytest.mark.parametrize("round_trip", ROUND_TRIPS)

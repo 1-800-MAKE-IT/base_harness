@@ -6,9 +6,8 @@ Public names (all ``HarnessError`` subclasses; each sets only ``error_code`` and
 ``default_hint``):
 - ``PromptError``: the base of this area (code ``prompt.error``).
 - ``PromptNotFoundError``: no prompt directory holds a template with the requested name.
-- ``PromptFormatError``: a template file is malformed: bad frontmatter, text that is not
-  UTF-8, or an include cycle.
-- ``PromptRenderError``: rendering failed: missing or extra variables, or a Jinja error.
+- ``PromptRenderError``: rendering failed: a missing variable, a dynamic include, or a
+  Jinja error.
 - ``PromptManifestError``: a ``prompt_versions.json`` manifest is invalid.
 
 The raisers live in ``base_harness.prompts``; they add the template name, the searched
@@ -30,7 +29,7 @@ class PromptError(HarnessError):
     default_hint = "Check the prompt directories and the prompt name."
 
 
-# ---- Finding and reading templates ----
+# ---- Finding templates ----
 
 
 class PromptNotFoundError(PromptError):
@@ -42,24 +41,14 @@ class PromptNotFoundError(PromptError):
     )
 
 
-class PromptFormatError(PromptError):
-    """A prompt template file is malformed (frontmatter, encoding or an include cycle)."""
-
-    error_code = ErrorCode.PROMPT_FORMAT_INVALID
-    default_hint = (
-        "Templates must be UTF-8 text with YAML frontmatter (name, description, inputs) "
-        "and must not include each other in a cycle."
-    )
-
-
 # ---- Rendering and versioning ----
 
 
 class PromptRenderError(PromptError):
-    """Rendering a prompt failed (missing or extra variables, or a Jinja error)."""
+    """Rendering a prompt failed (a missing variable, a dynamic include, or a Jinja error)."""
 
     error_code = ErrorCode.PROMPT_RENDER_FAILED
-    default_hint = "Pass exactly the variables declared in the template's `inputs` frontmatter."
+    default_hint = "Pass every variable the template uses, and keep its includes static."
 
 
 class PromptManifestError(PromptError):

@@ -22,7 +22,6 @@ import pytest
 
 from base_harness.errors import (
     ConfigurationError,
-    ConfigurationFileNotFoundError,
     HarnessError,
     ModelError,
     ModelRefusalError,
@@ -42,11 +41,9 @@ class StrEnumForTests(StrEnum):
 
 
 def test_str_shows_code_and_message() -> None:
-    error = ConfigurationFileNotFoundError("Configuration file not found: settings.yaml")
+    error = ConfigurationError("Configuration file not found: settings.yaml")
 
-    assert (
-        str(error) == "[configuration.file_not_found] Configuration file not found: settings.yaml"
-    )
+    assert str(error) == "[configuration.invalid] Configuration file not found: settings.yaml"
 
 
 def test_render_with_hint_and_details_in_insertion_order() -> None:
@@ -135,14 +132,14 @@ def test_missing_details_give_an_empty_mapping() -> None:
 
 
 def test_hint_falls_back_to_default_hint() -> None:
-    error = ConfigurationFileNotFoundError("Missing.")
+    error = ConfigurationError("Missing.")
 
-    assert error.hint == ConfigurationFileNotFoundError.default_hint
+    assert error.hint == ConfigurationError.default_hint
     assert error.hint is not None
 
 
 def test_explicit_hint_overrides_default_hint() -> None:
-    error = ConfigurationFileNotFoundError("Missing.", hint="Use --config.")
+    error = ConfigurationError("Missing.", hint="Use --config.")
 
     assert error.hint == "Use --config."
 

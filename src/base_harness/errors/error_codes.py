@@ -3,12 +3,13 @@
 Contract
 --------
 Public names:
-- ``ErrorCode(StrEnum)``: one member per concrete error class in ``base_harness.errors``.
+- ``ErrorCode(StrEnum)``: one member per concrete error class in ``base_harness.errors``,
+  26 in all.
 
-Value rules (checked by the unit tests):
+Value rules:
 - Every value is dotted and lowercase: ``<area>.<condition>``, for example
-  ``configuration.file_not_found``. The area names the module that defines the class
-  (``configuration_errors.py`` -> ``configuration``).
+  ``prompt.not_found``. The area names the module that defines the class
+  (``prompt_errors.py`` -> ``prompt``).
 - Every member name is its value upper-cased with ``.`` replaced by ``_``.
 - The base class of each area uses ``<area>.error``, except ``ConfigurationError``,
   whose code is ``configuration.invalid``.
@@ -29,14 +30,10 @@ class ErrorCode(StrEnum):
 
     # ---- Configuration ----
     CONFIGURATION_INVALID = "configuration.invalid"
-    CONFIGURATION_FILE_NOT_FOUND = "configuration.file_not_found"
-    CONFIGURATION_PARSE_FAILED = "configuration.parse_failed"
-    CONFIGURATION_VALIDATION_FAILED = "configuration.validation_failed"
 
     # ---- Prompts ----
     PROMPT_ERROR = "prompt.error"
     PROMPT_NOT_FOUND = "prompt.not_found"
-    PROMPT_FORMAT_INVALID = "prompt.format_invalid"
     PROMPT_RENDER_FAILED = "prompt.render_failed"
     PROMPT_MANIFEST_INVALID = "prompt.manifest_invalid"
 
@@ -44,22 +41,12 @@ class ErrorCode(StrEnum):
     SKILL_ERROR = "skill.error"
     SKILL_NOT_FOUND = "skill.not_found"
     SKILL_FORMAT_INVALID = "skill.format_invalid"
-    SKILL_DUPLICATE = "skill.duplicate"
 
     # ---- Tools ----
     TOOL_ERROR = "tool.error"
     TOOL_NOT_REGISTERED = "tool.not_registered"
     TOOL_DUPLICATE = "tool.duplicate"
-    TOOL_DEFINITION_INVALID = "tool.definition_invalid"
-    TOOL_CONFIGURATION_INVALID = "tool.configuration_invalid"
     TOOL_EXECUTION_FAILED = "tool.execution_failed"
-    TOOL_TIMEOUT = "tool.timeout"
-    TOOL_FAILURE_LIMIT_EXCEEDED = "tool.failure_limit_exceeded"
-
-    # ---- Structured output ----
-    STRUCTURED_OUTPUT_ERROR = "structured_output.error"
-    STRUCTURED_OUTPUT_ATTEMPTS_EXHAUSTED = "structured_output.attempts_exhausted"
-    STRUCTURED_OUTPUT_OUTPUT_MODEL_INVALID = "structured_output.output_model_invalid"
 
     # ---- Models ----
     MODEL_ERROR = "model.error"
@@ -78,12 +65,3 @@ class ErrorCode(StrEnum):
     # ---- Agents ----
     AGENT_ERROR = "agent.error"
     AGENT_ITERATION_LIMIT_EXCEEDED = "agent.iteration_limit_exceeded"
-    AGENT_CONFIGURATION_INVALID = "agent.configuration_invalid"
-    AGENT_GATE_FAILED = "agent.gate_failed"
-    AGENT_DELEGATION_FAILED = "agent.delegation_failed"
-    AGENT_THREAD_ID_MUTATION = "agent.thread_id_mutation"
-    AGENT_RUN_CONTEXT_INVALID = "agent.run_context_invalid"
-
-    # ---- Checkpointing ----
-    CHECKPOINT_ERROR = "checkpoint.error"
-    CHECKPOINT_CHECKPOINTER_UNAVAILABLE = "checkpoint.checkpointer_unavailable"

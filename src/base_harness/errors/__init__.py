@@ -8,7 +8,7 @@ This package re-exports, from its modules:
   ``to_record()``.
 - ``ErrorCode`` (``error_codes.py``): one stable dotted code per concrete class.
 - One base class per area with its concrete subclasses: configuration, prompt, skill,
-  tool, structured output, model, agent and checkpoint errors.
+  tool, model and agent errors (26 classes in all).
 - ``ERROR_CATALOGUE``, ``ErrorCatalogueEntry`` and ``describe_error_catalogue``
   (``error_catalogue.py``): the explicit code-to-class map and its description.
 
@@ -22,23 +22,9 @@ This package imports only the standard library. It does NOT translate third-part
 exceptions; ``models`` and ``agents`` do that at their boundaries.
 """
 
-from base_harness.errors.agent_errors import (
-    AgentConfigurationError,
-    AgentError,
-    AgentIterationLimitError,
-    DelegationError,
-    GateError,
-    RunContextError,
-    ThreadIdMutationError,
-)
+from base_harness.errors.agent_errors import AgentError, AgentIterationLimitError
 from base_harness.errors.base_error import ErrorRecord, HarnessError
-from base_harness.errors.checkpoint_errors import CheckpointError, CheckpointerUnavailableError
-from base_harness.errors.configuration_errors import (
-    ConfigurationError,
-    ConfigurationFileNotFoundError,
-    ConfigurationParseError,
-    ConfigurationValidationError,
-)
+from base_harness.errors.configuration_errors import ConfigurationError
 from base_harness.errors.error_catalogue import (
     ERROR_CATALOGUE,
     ErrorCatalogueEntry,
@@ -61,51 +47,27 @@ from base_harness.errors.model_errors import (
 )
 from base_harness.errors.prompt_errors import (
     PromptError,
-    PromptFormatError,
     PromptManifestError,
     PromptNotFoundError,
     PromptRenderError,
 )
-from base_harness.errors.skill_errors import (
-    DuplicateSkillError,
-    SkillError,
-    SkillFormatError,
-    SkillNotFoundError,
-)
-from base_harness.errors.structured_output_errors import (
-    OutputModelError,
-    StructuredOutputAttemptsExhaustedError,
-    StructuredOutputError,
-)
+from base_harness.errors.skill_errors import SkillError, SkillFormatError, SkillNotFoundError
 from base_harness.errors.tool_errors import (
     DuplicateToolError,
-    ToolConfigurationError,
-    ToolDefinitionError,
     ToolError,
     ToolExecutionError,
-    ToolFailureLimitExceededError,
     ToolNotRegisteredError,
-    ToolTimeoutError,
 )
 
 __all__ = [
     "ERROR_CATALOGUE",
-    "AgentConfigurationError",
     "AgentError",
     "AgentIterationLimitError",
-    "CheckpointError",
-    "CheckpointerUnavailableError",
     "ConfigurationError",
-    "ConfigurationFileNotFoundError",
-    "ConfigurationParseError",
-    "ConfigurationValidationError",
-    "DelegationError",
-    "DuplicateSkillError",
     "DuplicateToolError",
     "ErrorCatalogueEntry",
     "ErrorCode",
     "ErrorRecord",
-    "GateError",
     "HarnessError",
     "ModelAuthenticationError",
     "ModelBudgetExceededError",
@@ -119,25 +81,15 @@ __all__ = [
     "ModelRefusalError",
     "ModelRequestInvalidError",
     "ModelResponseInvalidError",
-    "OutputModelError",
     "PromptError",
-    "PromptFormatError",
     "PromptManifestError",
     "PromptNotFoundError",
     "PromptRenderError",
-    "RunContextError",
     "SkillError",
     "SkillFormatError",
     "SkillNotFoundError",
-    "StructuredOutputAttemptsExhaustedError",
-    "StructuredOutputError",
-    "ThreadIdMutationError",
-    "ToolConfigurationError",
-    "ToolDefinitionError",
     "ToolError",
     "ToolExecutionError",
-    "ToolFailureLimitExceededError",
     "ToolNotRegisteredError",
-    "ToolTimeoutError",
     "describe_error_catalogue",
 ]

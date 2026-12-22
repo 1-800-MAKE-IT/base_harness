@@ -22,7 +22,7 @@ Read `docs/blueprint.md` §1 first. Implement exactly this. Nothing else.
 | tool_errors | `ToolNotRegisteredError(ToolError)` | `tool.not_registered` | False |
 | tool_errors | `DuplicateToolError(ToolError)` | `tool.duplicate` | False |
 | tool_errors | `ToolExecutionError(ToolError)` | `tool.execution_failed` | **True** |
-| model_errors | the 12 existing classes, unchanged | unchanged | unchanged |
+| model_errors | the 12 existing classes | unchanged, in their existing order | unchanged, except `ModelRefusalError` (False) |
 | agent_errors | `AgentError(HarnessError)` | `agent.error` | False |
 | agent_errors | `AgentIterationLimitError(AgentError)` | `agent.iteration_limit_exceeded` | **True** |
 
@@ -30,7 +30,10 @@ The 12 model classes are: `ModelError`, `ModelAuthenticationError`, `ModelNotFou
 `ModelRequestInvalidError`, `ModelRateLimitError`, `ModelOverloadedError`,
 `ModelConnectionError`, `ModelRefusalError`, `ModelOutputTruncatedError` (recoverable),
 `ModelContextWindowExceededError`, `ModelBudgetExceededError` and
-`ModelResponseInvalidError`. `ModelBudgetExceededError.default_hint` is
+`ModelResponseInvalidError`. `ModelRefusalError` is no longer recoverable by the model (a
+refusal ends the call; there is no refusal fallback, L6): `recoverable_by_model = False`,
+`default_hint = "Rephrase the task; the model declined it."`.
+`ModelBudgetExceededError.default_hint` is
 `"Raise the run budget in the runtime settings, or simplify the task."` (set with WP-L3a).
 
 ### Files
@@ -71,7 +74,9 @@ Tests (`tests/unit/types/`): keep. Delete any test that exercises a deleted erro
 
 | File | Final contract |
 |---|---|
-| `settings_base.py` | `~` `HarnessSettings(BaseModel)` and `HarnessDataModel(BaseModel)`, both `model_config = ConfigDict(strict=True, frozen=True, extra="forbid")`. **Delete** the `__pydantic_on_complete__` hook and every default check. A default is written once as `Field(default=..., description=...)`; a mapping default is `Field(default_factory=ImmutableMapping, ...)`. |
+| `settings_base.py` | `~` `HarnessSettings(BaseModel)` and `HarnessDataModel(BaseModel)`, both `model_config = ConfigDict(strict=True, frozen=True, extra="forbid", hide_input_in_errors=True)`.
+The last flag keeps the raw `ValidationError` (with its field path) from printing the
+rejected value, which may be a secret pasted into the wrong field. **Delete** the `__pydantic_on_complete__` hook and every default check. A default is written once as `Field(default=..., description=...)`; a mapping default is `Field(default_factory=ImmutableMapping, ...)`. |
 | `frozen_mapping.py` | `~` `FrozenMapping[K, V]` is unchanged in behaviour. Delete the docstring paragraphs about default checking and replace them with: "an empty default is `Field(default_factory=ImmutableMapping)`". |
 | `settings_loading.py` | `R`. The only module that imports `yaml`. Four functions, each generic over `SettingsT: BaseModel` (PEP 695), listed below. **No** try/except anywhere in this module. |
 | `__init__.py` | `~` Re-export `HarnessSettings`, `HarnessDataModel`, `FrozenMapping`, `ImmutableMapping`, `validate_settings`, `validate_yaml_text`, `load_settings` and `load_packaged_settings`. |
@@ -95,10 +100,15 @@ def load_packaged_settings(package: str, resource_name: str,
 ```
 
 The docstring states:
-- the errors raised, unchanged: `FileNotFoundError`, `yaml.YAMLError`, `TypeError` (from
-  `json.dumps`, for example a YAML date) and `pydantic.ValidationError`;
+- that every error propagates raw, for example: read errors (`FileNotFoundError`,
+  `PermissionError`, `UnicodeDecodeError`), package import errors (`ModuleNotFoundError`),
+  `yaml.YAMLError`, `TypeError` (from `json.dumps`, for example a YAML date) and
+  `pydantic.ValidationError`;
 - that strict JSON mode accepts a string for an enum or `Path` and an array for a tuple,
-  and converts nothing else.
+  and rejects any other type mismatch;
+- that `yaml.safe_load` follows YAML 1.1 and is used as is: `yes`/`on`/`off` load as
+  booleans, `010` as octal, `1:30` as sexagesimal, a repeated key keeps its last value,
+  and `json.dumps` turns non-string keys into strings. Quote a value to keep it a string.
 
 **Delete:** `yaml_loading.py`, `yaml_scalar_spellings.py`, `json_compatibility.py`,
 `default_checks.py`, `validation_paths.py`, `validation_reasons.py`,
@@ -140,7 +150,8 @@ to its behaviour tests. Write `test_config_settings_loading.py` with exactly the
 tests:
 1. a valid YAML file loads into a frozen model, with an enum from a string and a tuple
    from a list;
-2. an unknown key raises `pydantic.ValidationError`;
+2. an unknown key raises `pydantic.ValidationError` (parametrised over `HarnessSettings`
+   and `HarnessDataModel` subclasses, which pins both bases' strict, frozen config);
 3. `"3"` for an int field raises `pydantic.ValidationError` (strict);
 4. a missing file raises `FileNotFoundError`;
 5. a packaged resource loads through `load_packaged_settings`.

@@ -9,21 +9,19 @@ Contract under test (``providers/provider_settings.py``):
 - price ids must be unique, on both providers;
 - ``max_retries`` must lie between ``0`` and ``10``: both bounds are accepted and the
   values just outside are rejected, on both providers.
-Data goes through ``config.validate_settings``, the pipeline every YAML file uses.
+Data goes through ``config.validate_settings``, the pipeline every YAML file uses; a
+rejected value raises the raw ``pydantic.ValidationError``.
 """
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from base_harness.config import validate_settings
-from base_harness.errors import ConfigurationValidationError
 from base_harness.providers import (
     AnthropicProviderSettings,
     BedrockProviderSettings,
     ProviderSettingsDocument,
 )
-
-SOURCE = "test-provider.yaml"
 
 BEDROCK_REQUIRED: dict[str, object] = {
     "kind": "bedrock",
@@ -42,18 +40,16 @@ PRICE: dict[str, object] = {
 
 
 def validated_provider(provider: dict[str, object]) -> object:
-    document = validate_settings(
-        {"provider": provider}, ProviderSettingsDocument, source_description=SOURCE
-    )
+    document = validate_settings({"provider": provider}, ProviderSettingsDocument)
 
     return document.provider
 
 
 def rejected_field_paths(provider: dict[str, object]) -> str:
-    with pytest.raises(ConfigurationValidationError) as raised:
+    with pytest.raises(ValidationError) as raised:
         validated_provider(provider)
 
-    return str(raised.value.details["field_paths"])
+    return ".".join(str(part) for part in raised.value.errors()[0]["loc"])
 
 
 # ---- The discriminator ----
@@ -112,11 +108,11 @@ def test_an_http_base_url_with_a_host_is_accepted(
 def test_a_malformed_base_url_is_rejected_without_echoing_it(
     base_url: str, kind_fields: dict[str, object]
 ) -> None:
-    with pytest.raises(ConfigurationValidationError) as raised:
+    with pytest.raises(ValidationError) as raised:
         validated_provider({**kind_fields, "base_url": base_url})
 
-    assert "base_url" in str(raised.value.details["field_paths"])
-    assert "secret" not in raised.value.message
+    assert "base_url" in raised.value.errors()[0]["loc"]
+    assert "secret" not in str(raised.value)
 
 
 # ---- Unique price ids ----

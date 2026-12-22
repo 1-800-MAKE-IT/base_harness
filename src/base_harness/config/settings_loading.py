@@ -1,88 +1,89 @@
-"""The one rigid settings pipeline: read, parse strictly, require JSON data, validate strictly.
+"""Load and crash: YAML text to a strict, frozen settings model, with raw errors (L3).
 
 Contract
 --------
-Public names (generic over a PEP 695 type parameter bound to ``BaseModel``, so there is
-no importable ``SettingsT``):
-- ``load_settings(path, settings_type) -> SettingsT`` performs, in order:
-  1. read ``path`` as UTF-8 (``configuration_files.read_configuration_file``);
-  2. parse it with the strict YAML loader, which also requires a mapping root and
-     JSON-compatible data (``yaml_loading.parse_yaml_mapping``; a leading byte order
-     mark is skipped and CRLF works);
-  3. ``validate_settings``.
-  One file is one model: there are no overrides, layers, environment lookups or other
-  loaders. A packaged document is
-  ``validate_settings(parse_yaml_mapping(read_packaged_configuration(...)), ...)``.
-- ``validate_settings(data, settings_type, *, source_description) -> SettingsT``: the
-  same rule for data that is already parsed (packaged documents, frontmatter, tool
-  configuration, task input).
-  The data must be JSON-compatible (``json_compatibility.py``); it is then validated
-  with ``settings_type.model_validate_json(json.dumps(data), strict=True)``. Strict JSON
-  mode accepts only lossless forms: an array for a tuple, a string for an enum member
-  or a ``Path``, an int for a float. It rejects ``"3"`` for an int, ``"true"`` for a
-  bool, ``3.0`` for an int, ``true`` for a string and a string for a list. Missing
-  values take the defaults declared on the model and nothing else; defaults are not
-  re-validated per input (each was checked once, when its class was created:
-  ``default_checks.py``).
+Public names (each generic over a PEP 695 type parameter ``SettingsT`` bound to
+``BaseModel``, so there is no importable ``SettingsT``):
+- ``validate_settings(data, settings_type) -> SettingsT``: validates already-parsed
+  data with ``settings_type.model_validate_json(json.dumps(data), strict=True)``.
+- ``validate_yaml_text(text, settings_type) -> SettingsT``: ``yaml.safe_load`` on
+  ``text``, then ``validate_settings``.
+- ``load_settings(path, settings_type) -> SettingsT``: reads ``path`` as UTF-8, then
+  ``validate_yaml_text``.
+- ``load_packaged_settings(package, resource_name, settings_type) -> SettingsT``: reads
+  the resource ``resource_name`` of ``package`` as UTF-8 through
+  ``importlib.resources`` (wheel-safe), then ``validate_yaml_text``.
 
-Errors (only ``ConfigurationError`` subclasses; each names the source):
-- ``ConfigurationFileNotFoundError``: there is no file at ``path``
-  (``configuration_files.py``).
-- ``ConfigurationError``: the path exists but cannot be read (for example a directory).
-- ``ConfigurationParseError``: the bytes are not UTF-8, the YAML is invalid or breaks
-  a loader rule, the root is not a mapping, or the data is not JSON-compatible.
-- ``ConfigurationValidationError``: message ``Configuration in <source> is invalid:``
-  then one ``- <field path>: <reason>`` line per failure (``validation_failures.py``).
-  Details: ``source`` and ``field_paths`` (comma-separated).
+Validation:
+- Strict JSON mode accepts a string for an enum member or a ``Path`` and an array for
+  a tuple, and rejects any other type mismatch: ``"3"`` for an int, ``"true"`` for a
+  bool and a string for a list all fail.
+- ``yaml.safe_load`` follows YAML 1.1 and is used as is: ``yes``/``on``/``off`` load as
+  booleans, ``010`` as octal, ``1:30`` as sexagesimal, a repeated key keeps its last
+  value, and ``json.dumps`` turns non-string keys into strings. Quote a value to keep
+  it a string.
+- Missing keys take the defaults declared on the model and nothing else. One file is
+  one model: there are no overrides, layers, environment lookups or other loaders.
 
-Invariant: no message contains an input value (a value may be a secret pasted into the
-wrong field). The ``ValidationError``, whose text includes the inputs, is not chained:
-the error is raised ``from None``, so tracebacks cannot print it.
+Errors: every error propagates raw (nothing here catches, wraps or rewords an
+exception), for example:
+- read errors (``FileNotFoundError``, ``PermissionError``, ``UnicodeDecodeError``);
+- package import errors (``ModuleNotFoundError``);
+- ``yaml.YAMLError``: the text is not valid YAML;
+- ``TypeError`` from ``json.dumps``, for example for a YAML date;
+- ``pydantic.ValidationError``: the data does not match ``settings_type``.
 
-This module does NOT import ``yaml``; parsing lives in ``yaml_loading.py``.
+This is the only module in the codebase that imports ``yaml``. It does NOT define any
+settings models.
 """
 
+import importlib.resources
 import json
-from collections.abc import Mapping
 from pathlib import Path
 
-from pydantic import BaseModel, ValidationError
+import yaml
+from pydantic import BaseModel
 
-from base_harness.config.configuration_files import read_configuration_file
-from base_harness.config.json_compatibility import require_json_compatible
-from base_harness.config.validation_failures import field_problems, validation_failure
-from base_harness.config.yaml_loading import parse_yaml_mapping
-
-# ---- The pipeline ----
-
-
-def load_settings[SettingsT: BaseModel](path: Path, settings_type: type[SettingsT]) -> SettingsT:
-    """Load one YAML file into ``settings_type``: read, parse strictly, validate strictly."""
-    source = str(path)
-    text = read_configuration_file(path)
-    data = parse_yaml_mapping(text, source_description=source)
-
-    return validate_settings(data, settings_type, source_description=source)
+# ---- Validation of parsed data ----
 
 
 def validate_settings[SettingsT: BaseModel](
-    data: Mapping[str, object],
+    data: object,
     settings_type: type[SettingsT],
-    *,
-    source_description: str,
 ) -> SettingsT:
-    """Validate JSON-compatible data in strict JSON mode; list every failure at once."""
-    require_json_compatible(data, source_description=source_description, root_type=settings_type)
+    """Validate parsed data against ``settings_type`` in strict JSON mode."""
+    return settings_type.model_validate_json(json.dumps(data), strict=True)
 
-    # Only non-dict mappings (such as an ImmutableMapping) reach ``default``: the check
-    # above admits no other type that json.dumps cannot write.
-    json_text = json.dumps(data, default=dict, allow_nan=False)
 
-    try:
-        return settings_type.model_validate_json(json_text, strict=True)
-    except ValidationError as error:
-        problems = field_problems(error, settings_type)
+# ---- YAML text ----
 
-    # Raised outside the except block and from None: the ValidationError's own text
-    # includes the input values, so it must not appear in any traceback.
-    raise validation_failure(problems, source_description) from None
+
+def validate_yaml_text[SettingsT: BaseModel](
+    text: str,
+    settings_type: type[SettingsT],
+) -> SettingsT:
+    """Parse ``text`` with ``yaml.safe_load``, then validate it against ``settings_type``."""
+    return validate_settings(yaml.safe_load(text), settings_type)
+
+
+# ---- Files and packaged resources ----
+
+
+def load_settings[SettingsT: BaseModel](
+    path: Path,
+    settings_type: type[SettingsT],
+) -> SettingsT:
+    """Load the YAML file at ``path`` into ``settings_type``."""
+    return validate_yaml_text(path.read_text(encoding="utf-8"), settings_type)
+
+
+def load_packaged_settings[SettingsT: BaseModel](
+    package: str,
+    resource_name: str,
+    settings_type: type[SettingsT],
+) -> SettingsT:
+    """Load the packaged YAML resource ``resource_name`` of ``package`` into ``settings_type``."""
+    resource = importlib.resources.files(package).joinpath(resource_name)
+    text = resource.read_text(encoding="utf-8")
+
+    return validate_yaml_text(text, settings_type)

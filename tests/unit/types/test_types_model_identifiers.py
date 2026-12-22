@@ -5,7 +5,7 @@ Contract under test
 - ``validate_model_identifier`` returns values that fully match
   ``[a-z0-9]+(-[a-z0-9]+)*`` unchanged (``claude-opus-5-5``,
   ``claude-haiku-4-5-20251001``, ``claude-fable-5-2``).
-- Anything else raises ``ConfigurationValidationError``: provider-native ids (Bedrock
+- Anything else raises ``ConfigurationError``: provider-native ids (Bedrock
   ids such as ``anthropic.claude-…``, ``us.``-prefixed inference profiles, ARNs),
   ``@`` versions, upper case, spaces, underscores, leading, trailing or double hyphens,
   the empty string and a trailing newline. The message states the rule; the hint points
@@ -18,7 +18,7 @@ Contract under test
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from base_harness.errors import ConfigurationValidationError
+from base_harness.errors import ConfigurationError
 from base_harness.types import ModelIdentifierField, validate_model_identifier
 
 RULE_TEXT = "groups of lowercase letters and digits joined by single hyphens"
@@ -58,7 +58,7 @@ def test_valid_model_identifiers_are_returned_unchanged(value: str) -> None:
 
 @pytest.mark.parametrize("value", INVALID_MODEL_IDENTIFIERS)
 def test_invalid_model_identifiers_raise_with_rule_and_hint(value: str) -> None:
-    with pytest.raises(ConfigurationValidationError) as caught:
+    with pytest.raises(ConfigurationError) as caught:
         validate_model_identifier(value)
 
     error = caught.value
@@ -72,7 +72,7 @@ def test_invalid_model_identifiers_raise_with_rule_and_hint(value: str) -> None:
 def test_rejected_model_identifier_is_never_echoed() -> None:
     secret_like_identifier = "sk-CANARY-Model-91"
 
-    with pytest.raises(ConfigurationValidationError) as caught:
+    with pytest.raises(ConfigurationError) as caught:
         validate_model_identifier(secret_like_identifier)
 
     assert "CANARY" not in caught.value.render()
