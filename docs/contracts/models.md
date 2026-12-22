@@ -65,11 +65,17 @@ checks in this order:
 2. `anthropic.AuthenticationError` or `PermissionDeniedError` → `ModelAuthenticationError`;
 3. `NotFoundError` → `ModelNotFoundError`;
 4. `RateLimitError` → `ModelRateLimitError`;
-5. `InternalServerError`, which includes `OverloadedError` (status ≥ 500) →
+5. `InternalServerError`, which includes `OverloadedError` (status ≥ 500), or any
+   `APIStatusError` with a status below 400 (an `error` event inside a stream that began
+   with HTTP 200, for example a mid-reply `overloaded_error`: a server-side failure) →
    `ModelOverloadedError`;
-6. `BadRequestError` → `ModelRequestInvalidError`;
-7. `APITimeoutError` or `APIConnectionError` → `ModelConnectionError`;
-8. any other `APIStatusError` → `ModelResponseInvalidError`;
+6. `BadRequestError`, `ContentTooLargeError` (413), `UnprocessableEntityError` (422) or
+   `RequestHeaderFieldsTooLargeError` (431) → `ModelRequestInvalidError` (the request is
+   wrong);
+7. `APIConnectionError` (which includes `APITimeoutError`) or `RequestTimeoutError` (408)
+   → `ModelConnectionError`;
+8. any other `APIStatusError` (for example 402, 409, 412, 499) → the area base
+   `ModelError`: an unclassified API error, not an invalid response;
 9. anything else → `None`, and the caller re-raises the original.
 
 Each message is `f"{provider.provider_name}: {error}"`, and the details are
@@ -99,15 +105,20 @@ Clocks: every event's `occurred_at` is `time.time()`. Latency is measured with
    `TokenUsage(input_tokens=u.input_tokens, output_tokens=u.output_tokens, cache_creation_five_minutes_input_tokens=..., cache_creation_one_hour_input_tokens=..., cache_read_input_tokens=u.cache_read_input_tokens or 0)`.
    The two cache-write fields come from `u.cache_creation.ephemeral_5m_input_tokens` and
    `u.cache_creation.ephemeral_1h_input_tokens`. When `u.cache_creation is None`, all of
-   `u.cache_creation_input_tokens or 0` goes to the 5-minute field.
-6. `cost = provider.price_table.cost_of(settings.model_identifier, usage)`, then
-   `request.budget.record_usage(usage, cost)`.
+   `u.cache_creation_input_tokens or 0` goes to the field of the configured
+   `settings.prompt_caching.time_to_live` (`"5m"` or `"1h"`), so the write is priced at
+   the rate that was requested.
+6. `cost = provider.price_table.cost_of(settings.model_identifier, usage)`.
 7. `content = [block.model_dump(mode="json", exclude_none=True) for block in message.content]`,
    and `assistant_message = {"role": "assistant", "content": content}`.
 8. It emits `ModelCallCompleted`, with:
    - `text_preview=events.preview(text_of_message(assistant_message))`;
    - `tool_call_names`;
    - `request_identifier=stream.request_id`.
+
+   Then `request.budget.record_usage(usage, cost)`. It comes after the event, so a paid
+   call always reaches the trace and the metrics, even when the ledger then raises (for
+   example a cost cap with an unpriced model).
 9. Stop reasons:
    - `"max_tokens"` raises
      `ModelOutputTruncatedError(f"The reply hit max_tokens ({settings.max_tokens}) before it finished.")`;
@@ -118,6 +129,25 @@ Clocks: every event's `occurred_at` is `time.time()`. Latency is measured with
    These are raised after the events and the budget record.
 10. It returns
     `ModelResponse(assistant_message, tool_calls_in_message(assistant_message), usage, message.stop_reason)`.
+
+Typing: `call` passes `**cast(dict[str, Any], parameters)` to `stream` (the parameters
+are a plain dict by contract); the assistant message is `cast(ConversationMessage, ...)`;
+`cast(str, message.stop_reason)` carries the comment "a completed stream's final message
+always has a stop reason". No other casts.
+
+### Errors edit (`~`, in this WP)
+`errors/model_errors.py` must describe what the library does:
+- the module docstring lists the statuses each class covers exactly as the translation
+  rules above say, drops the `details["timed_out"]` and refusal-details promises, and
+  names the raisers as `models/error_translation.py`, `models/model_client.py`, the run
+  budget ledger, the providers and `base_harness.types`;
+- `ModelOutputTruncatedError.default_hint` is
+  `"Raise max_tokens in the model settings, or ask for a shorter answer."`;
+- no hint or class docstring promises details the library never sets (the translated
+  errors carry only `provider_name`). The hints become:
+  - `ModelRequestInvalidError`: `"Read the API's reason in the message and fix the model settings it names."`;
+  - `ModelConnectionError`: `"Check network access to the model provider and its configured endpoint, or raise the timeout in the provider settings."`;
+  - `ModelResponseInvalidError`: `"Check the model identifier and the installed anthropic SDK version."`.
 
 ### `__init__.py` (+)
 Re-export exactly: `PromptCachingSettings`, `ModelSettings`, `ModelRequest`,
@@ -131,11 +161,16 @@ Re-export exactly: `PromptCachingSettings`, `ModelSettings`, `ModelRequest`,
   - tools, effort, `output_schema` (as `output_config.format`) and thinking are placed
     correctly, and the input messages are unchanged (deep copy).
 - `tests/unit/models/test_models_error_translation.py`, 1 test parametrised over rules
-  2–8, plus 1 test that a provider translation wins.
+  2–8 (one case per SDK class named in rules 2–8, plus one unlisted status for rule 8),
+  plus 1 test that a provider translation wins.
 - `tests/integration/models/test_models_client.py`, against `FakeClaudeServer`:
   1. a text reply gives usage, cost (with a price), the ledger record and both events;
   2. a tool_use reply gives `tool_calls`;
-  3. `max_tokens_reply` raises `ModelOutputTruncatedError` and still records usage;
-  4. `rate_limited()` twice, then success, with `max_retries=2`, succeeds (SDK retries);
+  3. `max_tokens_reply` raises `ModelOutputTruncatedError` and still records usage
+     (its usage is flat, with no `cache_creation` split, and the test asserts the cache
+     writes land in the configured TTL's field);
+  4. parametrised: `rate_limited()` twice, then success, with `max_retries=2`, succeeds
+     (SDK retries); `rate_limited()` three times raises `ModelRateLimitError`, chained
+     `from` the SDK error, after a `ModelCallFailed` event;
   5. a reached budget raises before any request reaches the server;
   6. one round trip per surface (parametrised over 3).
