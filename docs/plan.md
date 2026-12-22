@@ -268,7 +268,14 @@ proportionate: one adversarial review plus one verification round per work packa
 | Architecture tests | committed | 8bd162b | `tests/architecture/` (layers, yaml isolation, ≤200 lines, docstrings) |
 | Wave B cross-review | done, fixes committed | 55c6ef4, 5a9362d | `.scratch/wave-b-cross-review.md` |
 | **Lean audit (L)** | done; user corrections applied | | Result: the rigid `docs/blueprint.md` plus rewritten contracts |
-| **Blueprint L1–L5, N1–N7** | **approved 2026-12-21 (the verifier is one structured-output call); wave 1 (L5 ∥ L3a) running** | | See `docs/blueprint.md` §4 for the order |
+| **Blueprint L1–L5, N1–N7** | approved 2026-12-21 (the verifier is one structured-output call) | | See `docs/blueprint.md` §4 for the order |
+| L3a runtime, checkpointing | committed, G2 done | 87e3c9a, 26602b4 | `RunContext`, `RunBudgetLedger`, `patch_config`; LangGraph savers |
+| L5 testing | committed, G2 done | 160fcf4 | stdlib `ThreadingHTTPServer`; 4293 → 1750 lines |
+| L4 observability | committed, G2 done | 25428c9 | 2216 → about 1570 lines |
+| L3b providers | committed, G2 done | 752eca6 | clients built in `__init__`, closed in `__aexit__` |
+| L2 prompts | committed, G2 done | 5dd5d2a | Jinja loaders, git-tied versions, hook over explicit directories; worktree-safe |
+| L1 errors, config | committed, G2 done | 5c2ef45 | 26 codes; load-and-crash; `hide_input_in_errors` |
+| N1 models ∥ N2 tools | authors running | | contracts closed in f27a914 |
 
 ## 8. Decision log (append-only)
 
