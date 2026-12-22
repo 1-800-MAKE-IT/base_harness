@@ -1,38 +1,36 @@
-"""The repository's own prompt manifests are current: the backstop for commits that skip hooks.
+"""This repository's own prompt manifests are current: the backstop for commits that skip hooks.
 
 Contract under test
 -------------------
 Merges, rebases, cherry-picks and reverts never run the pre-commit hook, and a clone may
-not have installed it. So this test checks, against this repository's real ``HEAD``,
-that ``check_working_tree`` finds nothing stale in:
-- the library's packaged ``prompt_templates`` directory (``default_prompt_directory``;
-  the uv workspace installs the library editable, so it lies inside this repository);
-- every prompts directory that ``discover_prompt_directories`` finds in the index.
-A directory without prompts is trivially current, so this passes vacuously until
-templates land, and CI catches a stale manifest from then on.
+not have installed it. So this test reads the directories that ``.githooks/pre-commit``
+passes to ``base-harness-prompts check`` and requires ``stale_prompts`` to be empty for
+every one of them, against this repository's real ``HEAD``. The hook must name at least
+one directory, so the test can never pass vacuously.
 
-Reads this repository through read-only git commands; writes nothing.
+Reads this repository through the read-only ``git show``; writes nothing.
 """
 
+import shlex
 from pathlib import Path
 
-from base_harness.prompts import (
-    check_working_tree,
-    default_prompt_directory,
-    discover_prompt_directories,
-)
-from base_harness.prompts.git_repository import find_repository_root, list_index_paths
+from base_harness.prompts import stale_prompts
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
+CHECK_COMMAND = "base-harness-prompts check"
 
 
-def test_every_prompts_directory_in_this_repository_is_recorded() -> None:
-    root = find_repository_root(Path(__file__).resolve().parent)
-    indexed_directories = discover_prompt_directories(list_index_paths(root))
-    prompts_directories = {default_prompt_directory().resolve()} | {
-        (root / directory).resolve() for directory in indexed_directories
-    }
+def hook_directories() -> list[str]:
+    hook_text = (REPOSITORY_ROOT / ".githooks" / "pre-commit").read_text(encoding="utf-8")
+    command_line = next(line for line in hook_text.splitlines() if CHECK_COMMAND in line)
+    tokens = shlex.split(command_line)
+    return tokens[tokens.index("check") + 1 :]
 
-    stale = {
-        str(directory): check_working_tree(directory) for directory in sorted(prompts_directories)
-    }
 
-    assert all(names == () for names in stale.values()), stale
+def test_every_prompts_directory_named_in_the_pre_commit_hook_is_current() -> None:
+    directories = hook_directories()
+
+    stale = {directory: stale_prompts(REPOSITORY_ROOT / directory) for directory in directories}
+
+    assert directories
+    assert stale == dict.fromkeys(directories, ())

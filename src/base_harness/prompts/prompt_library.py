@@ -1,58 +1,44 @@
-"""``PromptLibrary``: find, describe and render prompt templates with their version identity.
+"""``PromptLibrary``: render prompt templates from ordered directories, with version labels.
 
 Contract
 --------
 Public names:
-- ``PromptLibrary(search_directories)``: fails fast with ``PromptNotFoundError`` for an
-  empty sequence or a path that is not a directory. The first directory holding
-  ``<name>.md.j2`` wins, so applications put their own directory before
-  ``default_prompt_directory()``. Each directory is a ``PromptDirectory``: includes
-  resolve inside the root template's own directory only, and each manifest is read
-  lazily, once per library.
-  - ``metadata(name) -> PromptMetadata``: ``PromptNotFoundError`` (listing the available
-    names and the searched directories) when no directory holds the prompt.
-  - ``list_prompts() -> tuple[PromptMetadata, ...]``: every root prompt, sorted by name,
-    first directory winning.
-  - ``render(name, variables, *, optional_variables=frozenset()) -> RenderedPrompt``:
-    1. takes **one snapshot** of the template tree from the root's directory
-       (``collect_template_sources``): cycles, dynamic or invalid include names, syntax
-       errors and bad frontmatter raise ``PromptFormatError``, missing includes
-       ``PromptNotFoundError``;
-    2. reads the root's frontmatter from that snapshot and checks the variables:
-       ``PromptRenderError`` when a declared input is missing or a supplied variable is
-       neither declared nor in ``optional_variables``;
-    3. renders that snapshot (``render_template_sources``; Jinja errors, such as an
-       undefined variable under ``StrictUndefined``, become ``PromptRenderError``) and
-       fingerprints that same snapshot, so the text and the label always describe the
-       same bytes, whatever happens to the files meanwhile;
-    4. attaches the entry of the directory's manifest (``RenderedPrompt.create``).
-  Errors raised for a known directory name it (``root_prompts.in_prompt_directory``).
-- ``default_prompt_directory() -> Path``: ``base_harness/prompt_templates`` through
-  ``importlib.resources.files``; ``PromptNotFoundError`` if the package is not on the
-  file system (for example imported from a zip archive).
+- ``TEMPLATE_SUFFIX: Final = ".md.j2"``: a root template is ``<name>.md.j2`` directly in
+  a prompts directory; fragments live in ``<directory>/fragments/``.
+- ``PromptLibrary(directories)``: builds one Jinja environment,
+  ``Environment(loader=FileSystemLoader([...]), undefined=StrictUndefined,
+  autoescape=False, keep_trailing_newline=True)``. Directories are searched in the order
+  given: the application's first, the library's default directory last. Each
+  directory's manifest is read once, keyed by its resolved path.
+  - ``render(name, variables) -> RenderedPrompt``:
+    1. gets ``<name>.md.j2``; ``jinja2.TemplateNotFound`` becomes
+       ``PromptNotFoundError`` (details ``name`` and ``directories``);
+    2. renders it with ``**variables``; any ``jinja2.TemplateError`` (an
+       ``UndefinedError`` under ``StrictUndefined`` included) becomes
+       ``PromptRenderError`` (details ``name``), with the cause chained;
+    3. computes ``template_fingerprint`` with the same environment;
+    4. labels it with ``version_label_for``, using the entry for ``name`` in the
+       manifest of the directory holding the template (``None`` without one).
+- ``default_prompt_directory() -> Path``: the packaged ``base_harness/prompt_templates``
+  directory, through ``importlib.resources.files``.
 
-This module does NOT write manifests or touch git (``versioning_operations`` does).
+This module does NOT write manifests or run git (``versioning`` does).
 """
 
-from collections.abc import Mapping, Sequence, Set
+from collections.abc import Mapping, Sequence
 from importlib import resources
 from pathlib import Path
+from typing import Final, cast
+
+import jinja2
 
 from base_harness.errors import PromptNotFoundError, PromptRenderError
-from base_harness.prompts.fingerprinting import (
-    collect_template_sources,
-    fingerprint_template_sources,
-)
-from base_harness.prompts.prompt_directory import PromptDirectory
-from base_harness.prompts.prompt_metadata import PromptMetadata, is_valid_prompt_name
-from base_harness.prompts.rendered_prompt import RenderedPrompt
-from base_harness.prompts.root_prompts import (
-    in_prompt_directory,
-    read_root_prompt_metadata,
-    root_template_name,
-)
-from base_harness.prompts.template_loader import render_template_sources
+from base_harness.prompts.fingerprinting import template_fingerprint
+from base_harness.prompts.rendered_prompt import RenderedPrompt, version_label_for
+from base_harness.prompts.version_manifest import PromptVersionManifest, read_manifest
 from base_harness.types import PromptName
+
+TEMPLATE_SUFFIX: Final = ".md.j2"
 
 _DEFAULT_TEMPLATES_PACKAGE = "base_harness.prompt_templates"
 
@@ -61,105 +47,69 @@ _DEFAULT_TEMPLATES_PACKAGE = "base_harness.prompt_templates"
 
 
 class PromptLibrary:
-    """Renders prompt templates from ordered directories, with version labels."""
+    """Renders prompt templates from ordered directories, each with its version label."""
 
-    def __init__(self, search_directories: Sequence[Path]) -> None:
-        if not search_directories:
+    def __init__(self, directories: Sequence[Path]) -> None:
+        self._directories = tuple(directories)
+
+        self._environment = jinja2.Environment(
+            loader=jinja2.FileSystemLoader([str(directory) for directory in directories]),
+            undefined=jinja2.StrictUndefined,
+            autoescape=False,
+            keep_trailing_newline=True,
+        )
+
+        self._manifests: dict[Path, PromptVersionManifest] = {
+            Path(directory).resolve(): read_manifest(directory) for directory in directories
+        }
+
+    def render(self, name: PromptName, variables: Mapping[str, object]) -> RenderedPrompt:
+        """Render the root template ``name`` and label it with its version.
+
+        Raises:
+            PromptNotFoundError: No directory holds ``<name>.md.j2``.
+            PromptRenderError: Rendering failed, or the template has a dynamic include.
+        """
+        template_name = f"{name}{TEMPLATE_SUFFIX}"
+
+        # ---- 1. Find the template ----
+
+        try:
+            template = self._environment.get_template(template_name)
+        except jinja2.TemplateNotFound as error:
             raise PromptNotFoundError(
-                "A prompt library needs at least one search directory.",
-                hint="Pass the application's prompt directories, then default_prompt_directory().",
-            )
+                f"No prompt directory holds the template {template_name}.",
+                details={
+                    "name": name,
+                    "directories": ", ".join(str(directory) for directory in self._directories),
+                },
+            ) from error
 
-        self._directories = tuple(PromptDirectory(directory) for directory in search_directories)
+        # ---- 2. Render it ----
 
-    def metadata(self, name: str) -> PromptMetadata:
-        """Return the frontmatter of the prompt ``name`` from the first directory holding it."""
-        prompt_directory = self._directory_of(name)
+        try:
+            text = template.render(**variables)
+        except jinja2.TemplateError as error:
+            # UndefinedError (a missing variable) is a TemplateError too.
+            raise PromptRenderError(
+                f"Rendering the prompt {name} failed: {error}",
+                details={"name": name},
+            ) from error
 
-        with in_prompt_directory(str(prompt_directory.directory)):
-            return read_root_prompt_metadata(PromptName(name), prompt_directory.read_source)
+        # ---- 3. Fingerprint it ----
 
-    def list_prompts(self) -> tuple[PromptMetadata, ...]:
-        """Return the metadata of every root prompt, sorted by name, first directory winning."""
-        return tuple(self.metadata(name) for name in self._available_names())
+        fingerprint = template_fingerprint(self._environment, template_name)
 
-    def render(
-        self,
-        name: str,
-        variables: Mapping[str, object],
-        *,
-        optional_variables: Set[str] = frozenset(),
-    ) -> RenderedPrompt:
-        """Render the prompt ``name`` with exactly its declared inputs (plus optional ones)."""
-        prompt_directory = self._directory_of(name)
-        prompt_name = PromptName(name)
-        template_name = root_template_name(prompt_name)
+        # ---- 4. Label it from the manifest of the directory holding it ----
 
-        with in_prompt_directory(str(prompt_directory.directory)):
-            sources = collect_template_sources(template_name, prompt_directory.read_source)
+        # FileSystemLoader always sets the filename and normalises it, so resolve both sides.
+        template_directory = Path(cast(str, template.filename)).resolve().parent
+        entry = self._manifests[template_directory].prompts.get(name)
 
-            metadata = read_root_prompt_metadata(prompt_name, sources.get)
-            _check_variables(metadata, variables, optional_variables)
-
-            text = render_template_sources(sources, template_name, variables)
-
-        return RenderedPrompt.create(
-            prompt_name,
-            text,
-            fingerprint=fingerprint_template_sources(sources),
-            recorded_entry=prompt_directory.manifest.prompts.get(prompt_name),
-        )
-
-    # ---- Lookup ----
-
-    def _directory_of(self, name: str) -> PromptDirectory:
-        """Return the first directory holding the root prompt ``name``."""
-        if is_valid_prompt_name(name):
-            for prompt_directory in self._directories:
-                if prompt_directory.holds_root(PromptName(name)):
-                    return prompt_directory
-
-        searched = ", ".join(str(entry.directory) for entry in self._directories)
-        available = ", ".join(self._available_names()) or "(none)"
-
-        raise PromptNotFoundError(
-            f"No prompt named {name!r}. Available prompts: {available}.",
-            details={"prompt": name, "searched_directories": searched},
-        )
-
-    def _available_names(self) -> tuple[PromptName, ...]:
-        """Return the root prompt names of every directory, sorted and unique."""
-        names = {name for entry in self._directories for name in entry.root_names()}
-
-        return tuple(sorted(names))
-
-
-# ---- Variable rules ----
-
-
-def _check_variables(
-    metadata: PromptMetadata,
-    variables: Mapping[str, object],
-    optional_variables: Set[str],
-) -> None:
-    """Require every declared input; reject variables neither declared nor optional."""
-    declared = frozenset(metadata.inputs)
-    supplied = frozenset(variables)
-    declared_description = ", ".join(metadata.inputs) or "(none)"
-
-    missing = sorted(declared - supplied)
-    if missing:
-        raise PromptRenderError(
-            f"Prompt {metadata.name} is missing declared inputs: {', '.join(missing)}.",
-            details={"prompt": metadata.name, "declared_inputs": declared_description},
-        )
-
-    undeclared = sorted(supplied - declared - optional_variables)
-    if undeclared:
-        raise PromptRenderError(
-            f"Prompt {metadata.name} received undeclared variables: {', '.join(undeclared)}.",
-            hint="Declare them in the template's `inputs`, or pass them as optional_variables.",
-            details={"prompt": metadata.name, "declared_inputs": declared_description},
+        return RenderedPrompt(
+            name=name,
+            text=text,
+            version_label=version_label_for(name, entry, fingerprint),
         )
 
 
@@ -167,13 +117,6 @@ def _check_variables(
 
 
 def default_prompt_directory() -> Path:
-    """Return the library's packaged prompt template directory."""
-    package_directory = resources.files(_DEFAULT_TEMPLATES_PACKAGE)
-
-    if not isinstance(package_directory, Path):
-        raise PromptNotFoundError(
-            f"The package {_DEFAULT_TEMPLATES_PACKAGE} is not on the file system.",
-            hint="Install base-harness as an unpacked wheel (pip and uv do by default).",
-        )
-
-    return package_directory
+    """Return the library's packaged prompt directory, ``base_harness/prompt_templates``."""
+    # A regular package on the file system: files() returns a pathlib.Path.
+    return cast(Path, resources.files(_DEFAULT_TEMPLATES_PACKAGE))

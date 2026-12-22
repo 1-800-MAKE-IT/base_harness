@@ -3,8 +3,7 @@
 Contract
 --------
 This package holds data only and defines no Python names:
-- root prompt templates ``<name>.md.j2`` directly in this directory, each with
-  frontmatter (``name`` equal to the file stem, ``description``, ``inputs``);
+- root prompt templates ``<name>.md.j2`` directly in this directory;
 - fragments in ``fragments/``, pulled in by root templates with ``{% include %}``;
 - ``prompt_versions.json``, the version manifest, written only by
   ``base-harness-prompts record``, never by hand (the pre-commit hook and a repository

@@ -65,7 +65,7 @@ providers/     __init__ ~, model_provider ~, provider_settings ~, model_pricing 
                provider_factory ~                                         (providers.md)
 prompts/       __init__ R, prompt_library R, rendered_prompt ~, fingerprinting R,
                version_manifest ~, versioning R, versioning_cli R            (prompts.md)
-prompt_templates/  __init__ =, react_agent_system.md.j2 +, gate_review.md.j2 +,
+prompt_templates/  __init__ ~ (docstring: no frontmatter), react_agent_system.md.j2 +, gate_review.md.j2 +,
                gate_verifier_system.md.j2 +, prompt_versions.json +          (prompts.md)
 testing/       __init__ R, fake_claude_server R, request_handler +, claude_surfaces ~,
                recorded_request ~, request_journal ~, simulated_policies ~,

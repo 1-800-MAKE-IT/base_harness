@@ -63,8 +63,7 @@ def default_prompt_directory() -> Path   # base_harness/prompt_templates (import
    a visited set.
 2. A `None` reference (a dynamic include) raises `PromptRenderError("Dynamic includes
    cannot be versioned.")`.
-3. Line endings are normalised to `\n`.
-4. The result is the sha256 hex digest over the sorted names, each added as
+3. The result is the sha256 hex digest over the sorted names, each added as
    `name + "\0" + source + "\0"`.
 
 ### `version_manifest.py` (~, target 90 lines)
@@ -81,7 +80,7 @@ def default_prompt_directory() -> Path   # base_harness/prompt_templates (import
 
 ### `versioning.py` (R, replaces planning, operations and git; target 120 lines)
 ```python
-def root_template_names(directory: Path) -> tuple[PromptName, ...]   # *.md.j2 directly in directory, sorted, suffix removed
+def root_template_names(directory: Path) -> tuple[PromptName, ...]   # *.md.j2 directly in directory (directory.iterdir(), so a missing directory raises FileNotFoundError), sorted, suffix removed
 def current_fingerprints(directory: Path) -> dict[PromptName, str]   # Environment(FileSystemLoader(directory)) + template_fingerprint
 def committed_manifest(directory: Path) -> PromptVersionManifest     # see below
 def planned_manifest(committed: PromptVersionManifest, fingerprints: Mapping[PromptName, str]) -> PromptVersionManifest
@@ -89,7 +88,9 @@ def record(directory: Path) -> tuple[PromptName, ...]                # writes th
 def stale_prompts(directory: Path) -> tuple[PromptName, ...]         # names whose working-tree entry differs from the plan
 ```
 - `committed_manifest` runs
-  `subprocess.run(["git", "-C", str(directory), "show", f"HEAD:./{MANIFEST_FILE_NAME}"], capture_output=True, check=False)`.
+  `subprocess.run(["git", "-C", str(directory), "show", f"HEAD:./{MANIFEST_FILE_NAME}"], capture_output=True, check=False, env=<os.environ without GIT_DIR and GIT_WORK_TREE>)`.
+  Git sets `GIT_DIR` for hooks. In a linked worktree, an inherited `GIT_DIR` makes `-C`
+  resolve `./` against the wrong root, so both variables are removed for this call.
   On a non-zero return code (no commit yet, file not committed, or not a repository) it
   returns an empty manifest; otherwise it parses the output.
 - `planned_manifest` is pure:
@@ -104,6 +105,8 @@ def stale_prompts(directory: Path) -> tuple[PromptName, ...]         # names who
 
 ### `versioning_cli.py` (R, target 70 lines)
 `main(argv: Sequence[str] | None = None) -> int` uses `argparse`, with two subcommands.
+The directory arguments stay the strings given (printed as given, so the `Run:` line
+pastes into a shell on any platform). They become `Path` only for the library calls.
 - `record DIRECTORY...` prints `"<directory>: recorded <names>"` or
   `"<directory>: unchanged"` for each directory, and returns 0.
 - `check DIRECTORY...` prints `"<directory>: stale: <names>"` for each stale directory,
@@ -116,8 +119,8 @@ def stale_prompts(directory: Path) -> tuple[PromptName, ...]         # names who
 WP-N6 and WP-N7 append their own prompts directories to this line.
 
 ### `prompt_templates/` (~)
-Keep `__init__.py`. Add `prompt_versions.json` containing `{"prompts": {}}` plus a
-trailing newline. WP-N4 adds the library's templates and records them.
+Keep `__init__.py`. Add `prompt_versions.json` holding exactly
+`serialise_manifest(PromptVersionManifest())`, so the first `record` changes nothing. WP-N4 adds the library's templates and records them.
 
 ### `__init__.py` (R)
 Re-export `PromptLibrary`, `RenderedPrompt`, `TEMPLATE_SUFFIX`, `default_prompt_directory`,
@@ -138,10 +141,10 @@ Delete their other fixtures and helpers.
 
 | File | Tests |
 |---|---|
-| `unit/prompts/test_prompts_prompt_library.py` | 4: render with a label (parametrised: unversioned, versioned, `+dirty`); app directory wins over default; unknown name raises `PromptNotFoundError`; missing variable raises `PromptRenderError`. |
-| `unit/prompts/test_prompts_fingerprinting.py` | 2: changing an included fragment changes the fingerprint; CRLF and LF give the same fingerprint. |
+| `unit/prompts/test_prompts_prompt_library.py` | 4: render with a label (parametrised: unversioned, versioned, `+dirty`); app directory wins over default, and a template found only in the default directory takes its label from the default directory's manifest; unknown name raises `PromptNotFoundError`; missing variable raises `PromptRenderError`. |
+| `unit/prompts/test_prompts_fingerprinting.py` | 2: changing a fragment included through another fragment (two levels deep) changes the fingerprint; CRLF and LF give the same fingerprint (the text-mode `FileSystemLoader` already normalises line endings, so this pins that behaviour and needs no code of ours). |
 | `unit/prompts/test_prompts_versioning.py` | 2: `planned_manifest` rules (parametrised: unchanged, changed, new, removed kept); the manifest round-trips through `serialise_manifest`/`parse_manifest_text`. |
-| `integration/prompts/test_prompts_versioning_commands.py` | 3, in a temporary git repository: `record` gives v1 and `check` passes; after a template edit `check` fails, `record` gives v2, and after a commit `check` passes; the CLI exit codes. |
+| `integration/prompts/test_prompts_versioning_commands.py` | 3, in a temporary git repository: `record` gives v1 and `check` passes; after a template edit `check` fails, `record` gives v2, a second edit and `record` before committing still give v2 (planned against HEAD), and after a commit `check` passes; the CLI exit codes. |
 | `integration/prompts/test_prompts_repository_manifests.py` | 1: `stale_prompts` is empty for every directory named in `.githooks/pre-commit`. |
 
 ---

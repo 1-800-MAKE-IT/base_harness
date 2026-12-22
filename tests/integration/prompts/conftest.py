@@ -3,14 +3,11 @@
 Contract
 --------
 - ``git_environment`` (autouse): isolates every git call from the developer's machine
-  and from a git hook that might be running this test session:
-  - removes git's repository variables (``GIT_DIR``, ``GIT_INDEX_FILE``,
-    ``GIT_WORK_TREE`` and similar) and points ``GIT_CONFIG_GLOBAL`` at an empty file with
-    ``GIT_CONFIG_NOSYSTEM=1``, so no user or system configuration (signing, hooks paths,
-    line-ending conversion) applies;
-  - makes the hooks' ``uv run --no-sync base-harness-prompts`` resolve to this virtual
-    environment (``VIRTUAL_ENV`` and its scripts folder first on ``PATH``) with
-    ``UV_OFFLINE=1``, so no hook can reach the network.
+  and from a git hook that might be running this test session. It removes git's
+  repository variables (``GIT_DIR``, ``GIT_INDEX_FILE``, ``GIT_WORK_TREE`` and similar)
+  and points ``GIT_CONFIG_GLOBAL`` at an empty file with ``GIT_CONFIG_NOSYSTEM=1``, so
+  no user or system configuration (signing, hooks paths, line-ending conversion)
+  applies.
 - ``repository_root``: a fresh repository (``git init``, branch ``main``) at
   ``tmp_path / "repo"``.
 - ``git_outcome``: ``(*arguments) -> tuple[int, str]`` runs ``git -C <repository_root>
@@ -19,31 +16,16 @@ Contract
 - ``write_files``: ``(files) -> None`` writes ``{"/"-separated path: text}`` under the
   repository root as UTF-8 bytes (exact line endings on every platform).
 - ``commit``: ``(message) -> str`` runs ``git -c user.name=t -c
-  user.email=t@example.invalid commit -m <message>`` (as the contract describes) and
-  returns git's output, hook output included.
-- ``greeting_prompts_directory``: writes the prompts directory ``app/prompts`` (root
-  prompt ``greeting`` with one declared input ``user_name``, including
-  ``fragments/sign_off.md.j2``) into the repository, unstaged, and returns its path.
-- ``real_hooks_directory``: the repository's own ``.githooks`` folder.
+  user.email=t@example.invalid commit -m <message>`` and returns git's output.
 
 Test modules declare the callable types locally (conftest names cannot be imported).
 """
 
-import os
 import subprocess
-import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import pytest
-
-GREETING_FILES: Mapping[str, str] = {
-    "app/prompts/greeting.md.j2": (
-        "---\nname: greeting\ndescription: Greets.\ninputs: [user_name]\n---\n"
-        'Hello {{ user_name }}.\n{% include "fragments/sign_off.md.j2" %}'
-    ),
-    "app/prompts/fragments/sign_off.md.j2": "Goodbye.\n",
-}
 
 _GIT_REPOSITORY_VARIABLES = (
     "GIT_DIR",
@@ -68,16 +50,6 @@ def git_environment(
     empty_configuration.write_bytes(b"")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty_configuration))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
-
-    scripts_directory = Path(sys.executable).parent
-    monkeypatch.setenv("VIRTUAL_ENV", sys.prefix)
-    monkeypatch.setenv("PATH", f"{scripts_directory}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("UV_OFFLINE", "1")
-
-
-@pytest.fixture
-def real_hooks_directory() -> Path:
-    return Path(__file__).resolve().parents[3] / ".githooks"
 
 
 @pytest.fixture
@@ -124,14 +96,6 @@ def write_files(repository_root: Path) -> Callable[[Mapping[str, str]], None]:
             file_path.write_bytes(text.encode("utf-8"))
 
     return write
-
-
-@pytest.fixture
-def greeting_prompts_directory(
-    repository_root: Path, write_files: Callable[[Mapping[str, str]], None]
-) -> Path:
-    write_files(GREETING_FILES)
-    return repository_root / "app" / "prompts"
 
 
 @pytest.fixture

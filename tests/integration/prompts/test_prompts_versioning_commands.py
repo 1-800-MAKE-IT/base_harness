@@ -1,56 +1,81 @@
-"""Integration tests for the ``base-harness-prompts`` commands, run in process in a real repository.
+"""Integration tests for ``record``, ``stale_prompts`` and the ``base-harness-prompts`` CLI.
 
 Contract under test
 -------------------
-- ``check <prompts_directory>`` exits 1, listing the stale names on stdout and the
-  ``record`` hint on stderr, until ``record`` (exit 0, one line per change against
-  ``HEAD``) has written the manifest; then it exits 0.
-- ``check --staged`` (run from inside the repository) exits 1 with the staging hint while
-  a staged template lacks its staged manifest, and 0 once both are staged.
+In a temporary git repository, with ``HEAD``'s committed manifest as the only reference:
+- before any commit, ``record`` gives the new template v1, and ``check``
+  (``stale_prompts``) then passes;
+- after a template edit ``check`` fails, ``record`` gives v2 (committed + 1), a second
+  edit and ``record`` before committing still give v2 (planned against ``HEAD``), and
+  after committing it ``check`` still passes: the committed v2 is kept, not bumped again;
+- the CLI exits 1 from ``check`` while a manifest is stale, 0 from ``record``, and 0
+  from ``check`` once the manifest is current.
 
-The same ``check --staged`` runs as a real subprocess through the hook in the hooks test.
-Real repositories under ``tmp_path``.
+Real repositories under ``tmp_path``; the CLI runs in process.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
-import pytest
-
+from base_harness.prompts import read_manifest, record, stale_prompts
 from base_harness.prompts.versioning_cli import main
+from base_harness.types import PromptName
 
 type GitCommand = Callable[..., str]
+type FileWriter = Callable[[Mapping[str, str]], None]
+type Committer = Callable[[str], str]
+
+GREETING = PromptName("greeting")
+SIGN_OFF = "app/prompts/fragments/sign_off.md.j2"
+GREETING_FILES = {
+    "app/prompts/greeting.md.j2": "Hello.\n{% include 'fragments/sign_off.md.j2' %}",
+    SIGN_OFF: "Goodbye.\n",
+}
 
 
-def test_check_fails_until_record_writes_the_manifest(
-    greeting_prompts_directory: Path, capsys: pytest.CaptureFixture[str]
+def greeting_version(prompts_directory: Path) -> int:
+    return read_manifest(prompts_directory).prompts[GREETING].version
+
+
+def test_record_gives_version_one_and_check_passes(
+    repository_root: Path, write_files: FileWriter
 ) -> None:
-    directory_argument = str(greeting_prompts_directory)
+    write_files(GREETING_FILES)
+    prompts_directory = repository_root / "app" / "prompts"
+
+    assert record(prompts_directory) == (GREETING,)
+    assert greeting_version(prompts_directory) == 1
+    assert stale_prompts(prompts_directory) == ()
+
+
+def test_an_edit_is_stale_until_recorded_and_stays_current_after_its_commit(
+    repository_root: Path, write_files: FileWriter, git: GitCommand, commit: Committer
+) -> None:
+    write_files(GREETING_FILES)
+    prompts_directory = repository_root / "app" / "prompts"
+    record(prompts_directory)
+    git("add", "--all")
+    commit("Add greeting")
+
+    write_files({SIGN_OFF: "Farewell.\n"})
+    assert stale_prompts(prompts_directory) == (GREETING,)
+
+    record(prompts_directory)
+    assert greeting_version(prompts_directory) == 2
+
+    write_files({SIGN_OFF: "See you.\n"})
+    record(prompts_directory)
+    assert greeting_version(prompts_directory) == 2
+
+    git("add", "--all")
+    commit("Edit greeting")
+    assert stale_prompts(prompts_directory) == ()
+
+
+def test_the_cli_exit_codes(repository_root: Path, write_files: FileWriter) -> None:
+    write_files(GREETING_FILES)
+    directory_argument = str(repository_root / "app" / "prompts")
 
     assert main(["check", directory_argument]) == 1
-    stale_output = capsys.readouterr()
-    assert f"{directory_argument}: stale prompt versions: greeting" in stale_output.out
-    assert "base-harness-prompts record" in stale_output.err
-
     assert main(["record", directory_argument]) == 0
-    assert f"{directory_argument}: greeting new at v1" in capsys.readouterr().out
-
     assert main(["check", directory_argument]) == 0
-
-
-def test_check_staged_requires_the_manifest_to_be_staged_with_its_templates(
-    greeting_prompts_directory: Path,
-    git: GitCommand,
-    capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    main(["record", str(greeting_prompts_directory)])
-    git("add", "app/prompts/greeting.md.j2", "app/prompts/fragments/sign_off.md.j2")
-    monkeypatch.chdir(greeting_prompts_directory)
-    capsys.readouterr()
-
-    assert main(["check", "--staged"]) == 1
-    assert "together with its prompt_versions.json" in capsys.readouterr().err
-
-    git("add", "app/prompts/prompt_versions.json")
-    assert main(["check", "--staged"]) == 0
