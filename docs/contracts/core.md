@@ -41,7 +41,7 @@ The 12 model classes are: `ModelError`, `ModelAuthenticationError`, `ModelNotFou
 | `error_codes.py` | `~` `ErrorCode` holds exactly the 26 codes above, in table order. Delete every other member. |
 | `error_catalogue.py` | `~` `ERROR_CATALOGUE` maps exactly the 26 codes above, in `ErrorCode` order. `describe_error_catalogue` is unchanged. |
 | `configuration_errors.py` | `~` Only `ConfigurationError`. Delete `ConfigurationFileNotFoundError`, `ConfigurationParseError` and `ConfigurationValidationError`. Its default hint: `"Fix the configuration named in the message."` |
-| `prompt_errors.py` | `~` Delete `PromptFormatError`. `PromptManifestError` hint: `"Fix the manifest JSON, or regenerate it with \`base-harness-prompts record\`."` |
+| `prompt_errors.py` | `~` Delete `PromptFormatError`. `PromptRenderError` hint: `"Pass every variable the template uses, and keep its includes static."` (no frontmatter). The module docstring drops every frontmatter mention. `PromptManifestError` hint: `"Fix the manifest JSON, or regenerate it with \`base-harness-prompts record\`."` |
 | `skill_errors.py` | `~` Delete `DuplicateSkillError`. |
 | `tool_errors.py` | `~` Delete `ToolDefinitionError`, `ToolConfigurationError`, `ToolTimeoutError` and `ToolFailureLimitExceededError`. |
 | `agent_errors.py` | `~` Delete `AgentConfigurationError`, `GateError`, `DelegationError`, `ThreadIdMutationError` and `RunContextError`. |
@@ -110,6 +110,29 @@ The docstring states:
   The values always come from already-validated settings.
 - Every `Field(default=ImmutableMapping())` becomes `Field(default_factory=ImmutableMapping)`.
 - (The architecture test rule that banned `model_copy(update=` was already deleted with WP-L3a, the first user of `model_copy(update=`.)
+- `types/identifiers.py`: the `validate_*` functions raise `ConfigurationError` in place of
+  `ConfigurationValidationError`. Its docstring sentence about "the config loaders then
+  turn it into a `ConfigurationValidationError`" becomes "the `ValidationError`
+  propagates raw (L3)".
+- Callers of the old `validate_settings(data, type, source_description=...)` drop
+  `source_description`. A test that expected `ConfigurationValidationError` from settings
+  validation expects `pydantic.ValidationError` and reads the field from
+  `error.errors()[0]["loc"]`: `tests/unit/providers/test_providers_settings.py` and
+  `tests/unit/types/test_types_enumerations.py`. A test of a `validate_*` function in
+  `tests/unit/types/` expects `ConfigurationError`.
+- The root `src/base_harness/__init__.py` docstring:
+  - the `config` line reads "``config``: load-and-crash settings loading
+    (``load_settings``, ``load_packaged_settings``, ``validate_yaml_text``,
+    ``validate_settings``), ``FrozenMapping`` and the settings bases";
+  - the `skills, structured_output` line reads "``skills``: Claude-Code-style skills";
+  - the `composition` line reads "``composition``: ``open_harness``, the composition root".
+- `tests/architecture/test_architecture_imports.py`, the import layer table (blueprint §2):
+  - delete the `"structured_output": 4` entry;
+  - the `yaml` restriction allows only `src/base_harness/config/settings_loading.py`;
+  - the `harness_graphs` rule becomes
+    `("base_harness.testing", ("graphs/src/",), ())`: graphs source never imports the
+    fake server, though graphs tests may;
+  - update the docstring sentences for these three rules. Change nothing else.
 
 ### Tests (`tests/unit/config/`)
 Delete every file except `test_config_frozen_mapping_fields.py`, which you keep and trim
