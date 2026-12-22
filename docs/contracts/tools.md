@@ -34,9 +34,9 @@ def tool_parameter_for(name: ToolName, description: str, arguments_model: type[B
 
 ### `tool_registry.py` (+, target 60 lines)
 `ToolRegistry(definitions: Iterable[ToolDefinition])` is immutable after construction.
-- A repeated name raises `DuplicateToolError`.
-- `get(name: str) -> ToolDefinition` raises `ToolNotRegisteredError`, whose details list
-  the registered names.
+- A repeated name raises `DuplicateToolError(f"Tool '{name}' is registered twice.")`.
+- `get(name: str) -> ToolDefinition` raises
+  `ToolNotRegisteredError(f"Tool '{name}' is not registered.", details={"registered_tool_names": ", ".join(names)})`.
 - `names -> tuple[ToolName, ...]`, sorted.
 
 ### `agent_tool.py` (+, target 110 lines)
@@ -55,6 +55,8 @@ class AgentTool(Protocol):
 
 class BoundTool:            # implements AgentTool for a registered pure function
     def __init__(self, definition: ToolDefinition, configuration: BaseModel) -> None
+    # name: definition.name
+    # tool_parameter: tool_parameter_for(definition.name, definition.description, definition.arguments_model), built once in __init__
 
 def outcome_for_recoverable_error(error: HarnessError) -> ToolOutcome
     # ToolOutcome(error.message + (f" Hint: {error.hint}" if error.hint else ""), is_error=True)
@@ -64,8 +66,8 @@ def outcome_for_recoverable_error(error: HarnessError) -> ToolOutcome
 `BoundTool.invoke` does these steps in order:
 1. `validate_tool_arguments(arguments, definition.arguments_model)`. A string means
    invalid arguments: return `ToolOutcome(<that feedback>, is_error=True)`.
-2. Run the function: a coroutine function is awaited, anything else goes through
-   `asyncio.to_thread`.
+2. Run the function: when `inspect.iscoroutinefunction(definition.function)` it is
+   awaited, anything else goes through `asyncio.to_thread`.
 3. A `HarnessError` with `recoverable_by_model` gives
    `outcome_for_recoverable_error(error)`.
 4. Every other exception propagates.
@@ -97,13 +99,14 @@ For each binding, in order:
 - If `binding.name` is in `provided_configurations`, the YAML `configuration` must be
   `None`; otherwise it raises `ConfigurationError("Tool <name> is configured twice.")`.
   The provided object must be an instance of `definition.configuration_model`; otherwise
-  it raises `ConfigurationError`. That object is used.
+  it raises `ConfigurationError(f"The configuration provided for tool '{name}' is not a {definition.configuration_model.__name__}.")`.
+  That object is used.
 - Otherwise, when the configuration is `None`, use
   `validate_settings({}, definition.configuration_model)`, which works for
   `NoConfiguration` and for all-default models.
 - Otherwise, use `validate_settings(binding.configuration, definition.configuration_model)`
   (L3: its errors propagate raw).
-- A repeated tool name raises `DuplicateToolError`.
+- A repeated tool name raises `DuplicateToolError(f"Tool '{name}' is bound twice.")`.
 
 ### `tool_executor.py` (+, target 120 lines)
 ```python
@@ -111,18 +114,31 @@ async def execute_tool_calls(calls: Sequence[ToolCall], tools: Mapping[ToolName,
                              config: RunnableConfig, events: EventDispatcher,
                              scope: EventScope) -> list[ContentBlockParameter]
 ```
-It runs the calls sequentially, in order (L11). For each call:
-1. It emits `ToolCallStarted`, with `arguments_preview=events.preview(arguments)`.
+It runs the calls sequentially, in order (L11). Every `occurred_at` is `time.time()`;
+`duration_seconds` is measured with `time.perf_counter()` around step 2. For each call:
+1. It emits `ToolCallStarted`, with `arguments_preview=events.preview(call.arguments)`.
 2. An unknown name gives `ToolOutcome(f"Unknown tool '{name}'. Available tools: {sorted names}.", True)`.
    Otherwise it awaits `tool.invoke(call.arguments, config)`.
-3. It emits `ToolCallCompleted`, where `succeeded = not outcome.is_error`.
+3. It emits `ToolCallCompleted`, with `succeeded = not outcome.is_error` and
+   `output_preview=events.preview(outcome.content)`.
 4. It appends `tool_result_block(call.tool_call_identifier, outcome.content, is_error=outcome.is_error)`.
 
 It returns the blocks in call order. The caller puts all of them into **one** user
 message.
 
 ### `__init__.py` (+)
-Re-export the public names above.
+Re-export exactly: `NoConfiguration`, `ToolDefinition`, `tool_parameter_for`,
+`ToolRegistry`, `ToolOutcome`, `AgentTool`, `BoundTool`, `outcome_for_recoverable_error`,
+`validate_tool_arguments`, `ToolBindingSettings`, `bind_tools` and `execute_tool_calls`.
+
+### Observability edit (`~`, in this WP)
+`ToolOutcome` carries no error code, so `ToolCallCompleted.error_code` would always be
+`None`. Delete the field:
+- remove it from `observability/call_events.py`;
+- `observability/trace_wording.py` drops the `error_code` suffix from the tool-completed
+  line (`Tool error` already marks the failure);
+- update `tests/unit/observability/test_observability_trace_golden_lines.py` and the
+  `ToolCallCompleted` row in `docs/contracts/observability.md`. Change nothing else.
 
 ---
 
@@ -148,13 +164,15 @@ SQLITE_QUERY_TOOL: Final = ToolDefinition(
 )
 ```
 `run_sqlite_query`:
-- opens `sqlite3.connect(f"file:{path}?mode=ro", uri=True)` and closes it in `finally`;
-- fetches at most `max_rows + 1` rows;
-- returns `json.dumps({"columns": [...], "rows": [...max_rows], "truncated": bool}, default=str)`;
+- opens `sqlite3.connect(configuration.database_path.resolve().as_uri() + "?mode=ro", uri=True)`
+  (a `file:///` URI, correct on Windows and with spaces) and closes it in `finally`;
+- runs `cursor.execute(arguments.sql)` and `cursor.fetchmany(max_rows + 1)`;
+- returns `json.dumps({"columns": [column[0] for column in cursor.description or ()], "rows": [list(row) for row in rows[:max_rows]], "truncated": len(rows) > max_rows}, default=str)`;
 - turns `sqlite3.Error` into `ToolExecutionError(f"SQL error: {error}")`.
 
 ### `__init__.py` (+)
-`LIBRARY_TOOLS: Final = (SQLITE_QUERY_TOOL,)`, plus the re-exports.
+`LIBRARY_TOOLS: Final = (SQLITE_QUERY_TOOL,)`. Re-export exactly: `SqliteQueryArguments`,
+`SqliteQueryConfiguration`, `run_sqlite_query`, `SQLITE_QUERY_TOOL` and `LIBRARY_TOOLS`.
 
 ### Tests
 - `unit/tools/test_tools_registry_and_binding.py`, 5 tests:

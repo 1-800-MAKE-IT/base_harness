@@ -83,14 +83,18 @@ class ClaudeModelClient:
     def provider(self) -> ModelProvider
     async def call(self, request: ModelRequest) -> ModelResponse
 ```
+Clocks: every event's `occurred_at` is `time.time()`. Latency is measured with
+`time.perf_counter()` around step 4.
+
 `call` does these steps in order:
 1. `request.budget.reserve_model_call()` (it may raise `ModelBudgetExceededError`).
-2. It emits `ModelCallStarted`.
+2. It emits `ModelCallStarted` (`message_count=len(request.messages)`).
 3. `parameters = build_request_parameters(request, native_model_identifier=provider.native_model_identifier(settings.model_identifier))`.
 4. `async with provider.messages.stream(**parameters) as stream: message = await stream.get_final_message()`
    (always streaming, one code path). On an exception it translates the error; if the
-   result is `None` it re-raises. Otherwise it emits `ModelCallFailed` and raises the
-   translated error `from` the original.
+   result is `None` it re-raises, with no event. Otherwise it emits `ModelCallFailed`
+   (`error_code=translated.error_code`) and raises the translated error `from` the
+   original.
 5. It builds the usage:
    `TokenUsage(input_tokens=u.input_tokens, output_tokens=u.output_tokens, cache_creation_five_minutes_input_tokens=..., cache_creation_one_hour_input_tokens=..., cache_read_input_tokens=u.cache_read_input_tokens or 0)`.
    The two cache-write fields come from `u.cache_creation.ephemeral_5m_input_tokens` and
@@ -101,19 +105,24 @@ class ClaudeModelClient:
 7. `content = [block.model_dump(mode="json", exclude_none=True) for block in message.content]`,
    and `assistant_message = {"role": "assistant", "content": content}`.
 8. It emits `ModelCallCompleted`, with:
-   - `text_preview` from the text blocks, through `events.preview`;
+   - `text_preview=events.preview(text_of_message(assistant_message))`;
    - `tool_call_names`;
    - `request_identifier=stream.request_id`.
 9. Stop reasons:
-   - `"max_tokens"` raises `ModelOutputTruncatedError`;
-   - `"refusal"` raises `ModelRefusalError`;
-   - `"model_context_window_exceeded"` raises `ModelContextWindowExceededError`.
+   - `"max_tokens"` raises
+     `ModelOutputTruncatedError(f"The reply hit max_tokens ({settings.max_tokens}) before it finished.")`;
+   - `"refusal"` raises `ModelRefusalError("The model declined the request.")`;
+   - `"model_context_window_exceeded"` raises
+     `ModelContextWindowExceededError("The conversation exceeds the model's context window.")`.
+   Each uses its class's default hint and no details.
    These are raised after the events and the budget record.
 10. It returns
     `ModelResponse(assistant_message, tool_calls_in_message(assistant_message), usage, message.stop_reason)`.
 
 ### `__init__.py` (+)
-Re-export the public names above.
+Re-export exactly: `PromptCachingSettings`, `ModelSettings`, `ModelRequest`,
+`ModelResponse`, `build_request_parameters`, `translate_model_error` and
+`ClaudeModelClient`.
 
 ### Tests
 - `tests/unit/models/test_models_request_parameters.py`, 3 tests:
