@@ -78,8 +78,10 @@ The other implementations of `AgentTool` are `LoadSkillTool` (skills) and
 
 ### `validation_feedback.py` (+, target 60 lines)
 - `validate_tool_arguments[ModelT: BaseModel](arguments: Mapping[str, object], model: type[ModelT]) -> ModelT | str`
-  calls `model.model_validate_json(json.dumps(arguments), strict=True)`. On
-  `ValidationError` it returns the feedback text instead.
+  calls `model.model_validate_json(json.dumps(dict(arguments)), strict=True)`. `dict()`
+  is needed because `ToolCall.arguments` is a (shallow) `ImmutableMapping`, which
+  `json.dumps` rejects; its nested values are plain JSON. On `ValidationError` it returns
+  the feedback text instead.
 - The feedback text is `"The arguments are invalid:\n"`, then one
   `"- <dotted loc or '(root)'>: <msg>"` line per error, then
   `"Fix them and call the tool again."`.
@@ -112,7 +114,7 @@ For each binding, in order:
 ```python
 async def execute_tool_calls(calls: Sequence[ToolCall], tools: Mapping[ToolName, AgentTool], *,
                              config: RunnableConfig, events: EventDispatcher,
-                             scope: EventScope) -> list[ContentBlockParameter]
+                             scope: EventScope) -> list[ToolResultBlockParam]
 ```
 It runs the calls sequentially, in order (L11). Every `occurred_at` is `time.time()`;
 `duration_seconds` is measured with `time.perf_counter()` around step 2. For each call:
@@ -123,8 +125,9 @@ It runs the calls sequentially, in order (L11). Every `occurred_at` is `time.tim
    `output_preview=events.preview(outcome.content)`.
 4. It appends `tool_result_block(call.tool_call_identifier, outcome.content, is_error=outcome.is_error)`.
 
-It returns the blocks in call order. The caller puts all of them into **one** user
-message.
+It returns the blocks in call order, typed `ToolResultBlockParam` (what
+`tool_result_block` returns and `user_tool_results_message` takes). The caller puts all
+of them into **one** user message.
 
 ### `__init__.py` (+)
 Re-export exactly: `NoConfiguration`, `ToolDefinition`, `tool_parameter_for`,

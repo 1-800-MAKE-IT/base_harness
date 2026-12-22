@@ -28,17 +28,17 @@ Every model here is a `HarnessDataModel`:
 ### `workflow_settings.py` (target 50 lines)
 ```python
 class WorkflowSettings(HarnessSettings):
-    runtime: RuntimeSettings
-    planner: AgentSettings
-    analyst: AgentSettings
-    sql_analyst: AgentSettings
-    reporter: AgentSettings
-    reporter_gate: GateSettings
+    runtime: RuntimeSettings = Field(description="Observability, logging, checkpointer and run budget.")
+    planner: AgentSettings = Field(description="Stage 1: the planning ReactAgent.")
+    analyst: AgentSettings = Field(description="Stage 2: the supervisor.")
+    sql_analyst: AgentSettings = Field(description="The supervisor's ReactAgent subagent.")
+    reporter: AgentSettings = Field(description="Stage 3: the gated reporter.")
+    reporter_gate: GateSettings = Field(description="The reporter's single verifier call.")
 
 def load_workflow_settings() -> WorkflowSettings
     # load_packaged_settings("harness_graphs.configs", "sales_analysis.yaml", WorkflowSettings)
-def graphs_prompt_directory() -> Path   # importlib.resources.files("harness_graphs") / "prompts"
-def graphs_skills_directory() -> Path   # ... / "skills"
+def graphs_prompt_directory() -> Path   # Path(str(importlib.resources.files("harness_graphs") / "prompts"))
+def graphs_skills_directory() -> Path   # Path(str(importlib.resources.files("harness_graphs") / "skills"))
 ```
 
 ### `workflow_state.py` (target 40 lines)
@@ -96,19 +96,27 @@ async def run_sales_analysis(*, question: str, settings: WorkflowSettings, provi
 `create_sample_database(path: Path) -> None` creates a new SQLite file.
 - An existing file raises `FileExistsError` (raw).
 - It has two tables:
-  - `products(id INTEGER PRIMARY KEY, name TEXT, category TEXT, unit_price REAL)`, with 8
-    fixed rows;
+  - `products(id INTEGER PRIMARY KEY, name TEXT, category TEXT, unit_price REAL)`, with
+    exactly these 8 rows (the eval suite's golden facts are computed from them):
+    `(1, Desk Lamp, lighting, 24.0)`, `(2, Floor Lamp, lighting, 59.0)`,
+    `(3, Office Chair, furniture, 149.0)`, `(4, Standing Desk, furniture, 399.0)`,
+    `(5, Notebook, stationery, 3.5)`, `(6, Gel Pen, stationery, 1.5)`,
+    `(7, Monitor, electronics, 189.0)`, `(8, Keyboard, electronics, 49.0)`;
   - `sales(id INTEGER PRIMARY KEY, product_id INTEGER REFERENCES products(id), region TEXT, sale_date TEXT, quantity INTEGER)`,
     with 48 deterministic rows: every product × the regions `north, south, east` × the
-    months `2026-01-15` and `2026-02-15`, with quantity `(product_id * 7 + region_index * 3 + month_index * 5) % 20 + 1`.
+    months `2026-01-15` and `2026-02-15`, with quantity `(product_id * 7 + region_index * 3 + month_index * 5) % 20 + 1`
+    (`region_index` 0–2 in that order, `month_index` 0–1). The ids are assigned in the
+    order product, then region, then month.
 
 No randomness.
 
 ### `cli.py` (target 110 lines), with Click
 - `main` is the `click.group()`.
 - `create-sample-database PATH` calls `create_sample_database` and prints the path.
-- `run QUESTION --provider-config PATH --database PATH [--thread-id TEXT] [--run-label TEXT] [--model MODEL_ID]`
-  does these steps in order:
+- `run QUESTION --provider-config PATH --database PATH [--thread-id TEXT] [--run-label TEXT] [--model MODEL_ID]`.
+  `--provider-config` and `--database` are required
+  `click.Path(exists=True, dir_okay=False, path_type=Path)` options; the other three are
+  optional strings whose absence is `None`. It does these steps in order:
   1. `settings = load_workflow_settings()`, and
      `provider_settings = load_settings(provider_config, ProviderSettingsDocument).provider`.
   2. `thread_id` is `ThreadId(thread_id)` when given, otherwise `new_thread_id()`.
@@ -118,32 +126,70 @@ No randomness.
   4. `asyncio.run(run_sales_analysis(...))`.
   5. It prints the report title, the summary and the key points as `- ` lines, then a
      blank line, then `metrics.summary_lines()`.
-  - A `HarnessError` prints `error.render()` to stderr and exits with code 1. Every
-    other exception propagates.
+  - A `HarnessError` prints `error.render()` to stderr (`click.echo(..., err=True)`) and
+    exits with code 1 (`raise SystemExit(1) from error`). Every other exception
+    propagates.
 - No option has a default value except the documented `None` meanings above.
 
 ### Packaged data
-- `configs/__init__.py` (empty) and `configs/sales_analysis.yaml`:
-  - `runtime`:
-    `{checkpointer: {kind: memory}, run_budget: {max_model_calls: 60, max_output_tokens: 200000}}`.
-  - `planner`, `analyst` and `reporter`: `model: {model_identifier: claude-opus-5-5}`,
-    `system_prompt: react_agent_system` (library), each with a one-sentence
-    `description` naming its job.
-  - `sql_analyst`:
-    - `system_prompt: sql_analyst_system` (graphs);
-    - `tools: [{name: sqlite_query}]`;
-    - `skills: [sql-style]`.
-  - `reporter_gate`:
-    `{model: {model_identifier: claude-opus-5-5}, system_prompt: gate_verifier_system, review_prompt: gate_review}`.
-  - Only required keys and deliberate non-defaults are written.
-- `prompts/sql_analyst_system.md.j2`: the generic agent text plus
-  `{% include "fragments/sales_schema_hint.md.j2" %}`. The fragment names the two tables
-  and says to check the schema with `sqlite_master` first. Also
-  `prompts/prompt_versions.json`, recorded. Append `graphs/src/harness_graphs/prompts`
-  to `.githooks/pre-commit`.
-- `skills/sql-style/SKILL.md`: frontmatter `name: sql-style`, with a one-line
-  description. The body has 5 short SQLite style rules: explicit columns, `GROUP BY`
-  with aggregates, `ORDER BY` with `LIMIT`, ISO dates, and one statement per call.
+- `configs/__init__.py` (empty) and `configs/sales_analysis.yaml`, exactly (plus a
+  header comment pointing to `workflow_settings.py`):
+  ```yaml
+  runtime:
+    checkpointer: {kind: memory}
+    run_budget: {max_model_calls: 60, max_output_tokens: 200000}
+  planner:
+    name: planner
+    description: Turns the user's question into a short list of data questions.
+    model: {model_identifier: claude-opus-5-5}
+    system_prompt: react_agent_system
+  analyst:
+    name: analyst
+    description: Answers each data question by delegating SQL work to the sql_analyst subagent.
+    model: {model_identifier: claude-opus-5-5}
+    system_prompt: react_agent_system
+  sql_analyst:
+    name: sql_analyst
+    description: Answers one data question with read-only SQL on the sales database.
+    model: {model_identifier: claude-opus-5-5}
+    system_prompt: sql_analyst_system
+    tools: [{name: sqlite_query}]
+    skills: [sql-style]
+  reporter:
+    name: reporter
+    description: Writes a short report that answers the user's question from the findings.
+    model: {model_identifier: claude-opus-5-5}
+    system_prompt: react_agent_system
+  reporter_gate:
+    model: {model_identifier: claude-opus-5-5}
+    system_prompt: gate_verifier_system
+    review_prompt: gate_review
+  ```
+- `prompts/sql_analyst_system.md.j2` is the library's `react_agent_system.md.j2` text
+  (agents.md), with the line `{% include "fragments/sales_schema_hint.md.j2" %}` and a
+  blank line inserted before its `{% if skills_index %}` line.
+- `prompts/fragments/sales_schema_hint.md.j2`, exactly:
+  ```
+  The database has two tables: products (id, name, category, unit_price) and sales (id,
+  product_id, region, sale_date, quantity). Check the schema with
+  `SELECT sql FROM sqlite_master` before your first query.
+  ```
+- `prompts/prompt_versions.json`, written by
+  `uv run base-harness-prompts record graphs/src/harness_graphs/prompts`. The hook line
+  becomes
+  `exec uv run --no-sync base-harness-prompts check src/base_harness/prompt_templates graphs/src/harness_graphs/prompts`.
+- `skills/sql-style/SKILL.md`, exactly:
+  ```
+  ---
+  name: sql-style
+  description: SQLite query style for the sales database.
+  ---
+  - Name the columns you select; never use SELECT *.
+  - Use GROUP BY with every aggregate over groups.
+  - Use ORDER BY with LIMIT for top-N questions.
+  - Compare dates as ISO strings (YYYY-MM-DD).
+  - Send one statement per sqlite_query call.
+  ```
 - `graphs/configs/providers/anthropic.yaml` and `bedrock.yaml`: moved here by WP-L3.
   They are repo files, not packaged.
 
@@ -155,4 +201,6 @@ No randomness.
   provider config file pointing at the fake `base_url`:
   1. `run` exits 0, prints the report and the summary lines, and the journal shows a
      `sqlite_query` tool result and a `delegate_to_sql_analyst` call;
-  2. `--model claude-sonnet-5-5` makes every request on the wire use that model.
+  2. `--model claude-sonnet-5-5` makes every agent and subagent request on the wire use
+     that model, while the verifier request keeps the gate's own `claude-opus-5-5` (run
+     overrides do not apply to the gate, agents.md).

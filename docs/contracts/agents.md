@@ -17,6 +17,17 @@ validated by its Pydantic `output_model`, which is injected in code (L9).
 
 `agents/` is layer 5. It imports every lower package and `langgraph`.
 
+Conventions for every module below:
+- every event's `occurred_at` is `time.time()`; durations use `time.perf_counter()`;
+- `context` is `read_run_context(config)`, and every event's scope is `scope_of(context)`;
+- previews go through `parts.dependencies.events.preview(...)`;
+- the calls of a message are `tool_calls_in_message(message)`.
+
+Types edit in this WP (`~`): `types/messages.user_tool_results_message` loses its unused
+`trailing_text` parameter (nothing in the design passes it). Update
+`tests/unit/types/test_types_messages.py` to match: delete the trailing-text test and the
+parametrisation of the empty-results test.
+
 ---
 
 ## The loop
@@ -104,11 +115,13 @@ class Agent(Protocol):
 
 ### `transcript.py` (+, target 70 lines)
 `render_transcript(messages: Sequence[ConversationMessage], *, max_characters: int) -> str`
-writes one line group per block:
-- `USER: <text>` and `ASSISTANT: <text>`;
-- `TOOL CALL <name> <json arguments>`;
-- `TOOL RESULT[ (error)]: <content>`.
-Thinking blocks are skipped. When the result is longer than `max_characters`, it keeps
+writes one line per block, joined with `"\n"`:
+- a message whose content is a string gives one `USER: <text>` or `ASSISTANT: <text>` line;
+- a `text` block gives `USER: <text>` or `ASSISTANT: <text>`, by the message's role;
+- a `tool_use` block gives `TOOL CALL <name> <json.dumps(input, sort_keys=True)>`;
+- a `tool_result` block gives `TOOL RESULT: <content>`, or `TOOL RESULT (error): <content>`
+  when `is_error` is true (the library's tool results always hold string content);
+- `thinking` and `redacted_thinking` blocks are skipped. When the result is longer than `max_characters`, it keeps
 the **last** `max_characters` characters, prefixed with
 `"[earlier transcript truncated]\n"`.
 
@@ -153,12 +166,12 @@ message:
 2. `emit_output` appears together with other calls, or more than once:
    - run the other calls with `execute_tool_calls`;
    - answer each emit call with `tool_result_block(id, EMIT_ALONE_TEXT, is_error=True)`;
-   - return one user message holding all the results.
+   - return one user message holding all the results, in the original call order.
 3. Exactly one `emit_output`, alone: `validate_tool_arguments(arguments, parts.output_model)`.
-   - Invalid (feedback string): emit `StructuredOutputRejected`, and return one user
-     message with `tool_result_block(id, feedback, is_error=True)`.
+   - Invalid (feedback string): emit `StructuredOutputRejected(feedback_preview=preview(feedback))`,
+     and return one user message with `tool_result_block(id, feedback, is_error=True)`.
    - Valid: `output_json = model.model_dump(mode="json")`, and emit
-     `StructuredOutputAccepted`. Then:
+     `StructuredOutputAccepted(output_model_name=parts.output_model.__name__)`. Then:
      - if `parts.gate` is set and `not state["gate_has_run"]`, return
        `{"candidate_output": output_json}`;
      - otherwise return
@@ -170,7 +183,7 @@ message:
 `build_gate_node(parts) -> async node(state, config) -> dict` does these steps in order:
 1. `emit_call` is the single `emit_output` call of the last message; `task` is
    `text_of_message(state["messages"][0])`.
-2. `review = prompts.render(gate.settings.review_prompt, {"task": task, "transcript": render_transcript(state["messages"], max_characters=...), "candidate_output_json": json.dumps(state["candidate_output"], indent=2, sort_keys=True)})`.
+2. `review = prompts.render(gate.settings.review_prompt, {"task": task, "transcript": render_transcript(state["messages"], max_characters=gate.settings.transcript_max_characters), "candidate_output_json": json.dumps(state["candidate_output"], indent=2, sort_keys=True)})`.
 3. **One single model call**, with no tools and no loop:
    ```python
    ModelRequest(scope_of(context), gate.settings.model, gate.system_prompt.text,
@@ -182,17 +195,18 @@ message:
    A `ValidationError` raises `ModelResponseInvalidError("The gate verdict did not match its schema.")`
    from it. This should not happen: structured outputs constrain the reply to the
    schema.
-5. Emit `GateVerdictIssued(approved, feedback_preview, prompt_version_labels=(gate.system_prompt.version_label, review.version_label))`.
+5. Emit `GateVerdictIssued(approved=verdict.approved, feedback_preview=preview(verdict.feedback), prompt_version_labels=(gate.system_prompt.version_label, review.version_label))`.
 6. The update always includes:
    - `"usage": (TokenUsage.from_dict(state["usage"]) + response.usage).to_dict()`;
    - `"candidate_output": None`;
    - `"gate_has_run": True`.
    The gate call does not count towards `max_model_calls`.
-7. If approved, it adds the `ACCEPTED_TEXT` tool result and
-   `"output": state["candidate_output"]`.
-8. If rejected, it adds the tool result
-   `f"A reviewer rejected this output. Feedback: {verdict.feedback}\nRevise your work and call emit_output again."`,
-   with `is_error=True`.
+7. If approved, it adds
+   `"messages": [user_tool_results_message([tool_result_block(emit_call.tool_call_identifier, ACCEPTED_TEXT, is_error=False)])]`
+   and `"output": state["candidate_output"]`.
+8. If rejected, it adds the same one-block message with the text
+   `f"A reviewer rejected this output. Feedback: {verdict.feedback}\nRevise your work and call emit_output again."`
+   and `is_error=True`.
 
 ### `graph_builder.py` (+, target 70 lines)
 - Node names: `CALL_MODEL = "call_model"`, `EXECUTE_TOOLS = "execute_tools"`,
@@ -218,10 +232,14 @@ class AgentLoop[OutputT: BaseModel]:
 ```
 The constructor builds everything once:
 1. `bind_tools(settings.tools, registry, provided_configurations=...)`.
-2. The selected skills come from `dependencies.skills`; an unknown name raises
-   `SkillNotFoundError`. If any are selected, add `LoadSkillTool(skills)`.
-3. Add `extra_tools`. Repeated names, or a tool named `emit_output`, raise
-   `DuplicateToolError`.
+2. The selected skills come from `dependencies.skills`, in `settings.skills` order. An
+   unknown name raises
+   `SkillNotFoundError(f"Agent {settings.name} selects the unknown skill '{name}'.", details={"available_skills": ", ".join(sorted(dependencies.skills))})`.
+   If any are selected, add `LoadSkillTool(skills)`.
+3. Add `extra_tools`. A repeated name raises
+   `DuplicateToolError(f"Agent {settings.name} has two tools named '{name}'.")`; a tool
+   named `emit_output` raises
+   `DuplicateToolError(f"The tool name '{EMIT_OUTPUT_TOOL_NAME}' is reserved for the output.")`.
 4. `tool_parameters` is the tools' parameters sorted by name, then
    `emit_output_tool_parameter(output_model)` last.
 5. `system_prompt = prompts.render(settings.system_prompt, {**settings.prompt_variables, "agent_name": settings.name, "description": settings.description, "skills_index": skills_index_text(skills)})`.
@@ -235,11 +253,12 @@ The constructor builds everything once:
    - `agent_kind`;
    - `task_preview=events.preview(task)`;
    - `prompt_version_labels=(system_prompt.version_label,)`;
-   - `run_label` and `run_tags` from the run settings.
+   - `run_label=context.run_settings.run_label` and `run_tags=context.run_settings.tags`.
 4. `final = await self._graph.ainvoke(initial_agent_state(task), child)`. On any
    exception it emits `AgentRunFinished`, then re-raises unchanged. That event has
-   `outcome="failed"`, `model_call_count=0`, `usage=TokenUsage()` and `error_code`, which
-   is the `HarnessError` code or the exception's class name.
+   `outcome="failed"`, `model_call_count=0`, `usage=TokenUsage()`, the duration, and
+   `error_code`, which is `str(error.error_code)` for a `HarnessError` and
+   `type(error).__name__` otherwise. The duration is measured from just before `ainvoke`.
 5. `output = output_model.model_validate_json(json.dumps(final["output"]), strict=True)`.
 6. It emits `AgentRunFinished` with `outcome="succeeded"`, the count, the usage and the
    duration. It returns `AgentResult(name, output, final["output"], TokenUsage.from_dict(final["usage"]), final["model_call_count"])`.
@@ -258,8 +277,9 @@ Each has `name`, `description` and `run`, and delegates to its `AgentLoop`.
 
 ### `delegation_tool.py` (+, target 70 lines)
 `class DelegationTool` implements `AgentTool`.
-- `__init__(subagent: Agent)`. The name is `f"delegate_to_{subagent.name}"`. A name over
-  64 characters raises `ConfigurationError`.
+- `__init__(subagent: Agent)`. The name is
+  `validate_tool_name(f"delegate_to_{subagent.name}")`, which raises `ConfigurationError`
+  for a name over 64 characters.
 - The parameter is
   `tool_parameter_for(name, f"Delegate a task to the {subagent.name} subagent: {subagent.description}", DelegateArguments)`,
   where `DelegateArguments(HarnessDataModel){task: str = Field(min_length=1, description="The complete, self-contained task.")}`.
@@ -277,7 +297,9 @@ The node runs `agent.run(task_from_state(state), config)` and returns
 `update_from_result(result)`.
 
 ### `__init__.py` (+)
-Re-exports the public names above.
+Re-exports exactly: `AgentSettings`, `GateSettings`, `AgentResult`, `Agent`,
+`AgentDependencies`, `GateVerdict`, `ReactAgent`, `GatedReactAgent`, `SupervisorAgent`,
+`DelegationTool` and `agent_workflow_node`. Everything else is imported from its module.
 
 ### Library templates (WP-N4 adds these to `prompt_templates/` and runs `base-harness-prompts record`)
 
@@ -362,11 +384,13 @@ async def open_harness(settings: RuntimeSettings, provider_settings: ProviderSet
 `open_harness` does these steps in order, inside one `AsyncExitStack`:
 1. `configure_logging(settings.logging)`.
 2. `metrics = MetricsRegistry()`.
-3. The sinks are `[TraceLoggingSink(verbosity), MetricsSink(metrics)]`, plus
-   `JsonlEventSink(path)` when `jsonl_event_path` is set; its `close` is registered on
-   the stack.
-4. `events = EventDispatcher(sinks, max_preview_characters=...)`.
-5. `provider = await stack.enter_async_context(build_model_provider(provider_settings))`.
+3. The sinks are
+   `[TraceLoggingSink(settings.observability.trace_verbosity), MetricsSink(metrics)]`, plus
+   `JsonlEventSink(settings.observability.jsonl_event_path)` when that path is set, with
+   `stack.callback(sink.close)`.
+4. `events = EventDispatcher(sinks, max_preview_characters=settings.observability.max_preview_characters)`.
+5. `provider = await stack.enter_async_context(build_model_provider(provider_settings))`
+   (the provider is its own async context manager).
 6. `checkpointer = await stack.enter_async_context(open_checkpointer(settings.checkpointer))`.
 7. It builds `AgentDependencies`, with:
    - `ClaudeModelClient(provider, events)`;

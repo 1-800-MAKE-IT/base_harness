@@ -171,14 +171,18 @@ class Skill:
 def load_skill_catalogue(directory: Path) -> Mapping[SkillName, Skill]
 def skills_index_text(skills: Sequence[Skill]) -> str
 ```
-- `load_skill_catalogue` goes through each subdirectory, sorted, that contains
-  `SKILL.md`, and returns an `ImmutableMapping`. For each file:
-  - The text (UTF-8, `\r\n` normalised) must start with `"---\n"` and contain a later
-    `"\n---\n"`. Otherwise it raises `SkillFormatError` (details: `path`).
+- `load_skill_catalogue` goes through `sorted(directory.iterdir())` (a missing directory
+  raises a raw `FileNotFoundError`), takes each subdirectory that contains `SKILL.md`,
+  ignores every other entry, and returns an `ImmutableMapping` keyed by `SkillName`. For
+  each file:
+  - The text is `path.read_text(encoding="utf-8")`; text mode already turns `\r\n` into
+    `\n`, so no code of ours normalises line endings.
+  - It must start with `"---\n"` and contain a later `"\n---\n"`. Otherwise it raises
+    `SkillFormatError(f"{path} must start with YAML frontmatter between '---' lines.", details={"path": str(path)})`.
   - The frontmatter is validated with `validate_yaml_text(frontmatter, SkillMetadata)`,
     and its errors propagate raw.
   - `metadata.name` must equal the directory name, otherwise it raises
-    `SkillFormatError`.
+    `SkillFormatError(f"The skill name '{metadata.name}' must equal its directory name '{directory_name}'.", details={"path": str(path)})`.
   - The body is the text after the closing line, stripped.
 - `skills_index_text` returns `""` for no skills. Otherwise it returns
   `"Skills you can load with the load_skill tool:\n"` followed by one
@@ -196,11 +200,13 @@ def skills_index_text(skills: Sequence[Skill]) -> str
 - `invoke(arguments, config) -> ToolOutcome`:
   - it validates with `validate_tool_arguments` (tools.md), and invalid arguments give
     the feedback outcome;
-  - an unknown name gives `ToolOutcome(content=f"Unknown skill '{name}'. Available: {comma-separated names}.", is_error=True)`;
+  - an unknown name gives `ToolOutcome(content=f"Unknown skill '{name}'. Available: {names}.", is_error=True)`,
+    where `names` is `", ".join(skill.name for skill in skills)` in the given order;
   - otherwise it gives `ToolOutcome(content=skill.body, is_error=False)`.
 
 ### `__init__.py` (+)
-Re-export the public names above.
+Re-export exactly: `SKILL_FILE_NAME`, `SkillMetadata`, `Skill`, `load_skill_catalogue`,
+`skills_index_text`, `LoadSkillArguments` and `LoadSkillTool`.
 
 ### Tests (`tests/unit/skills/`)
 - `test_skills_catalogue.py`, 3 tests:

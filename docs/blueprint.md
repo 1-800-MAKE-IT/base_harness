@@ -50,7 +50,7 @@ Files not listed are deleted.
 errors/        __init__ ~, base_error =, error_codes ~, error_catalogue ~,
                configuration_errors ~, prompt_errors ~, skill_errors ~, tool_errors ~,
                model_errors ~ (refusal not recoverable), agent_errors ~                                  (core.md)
-types/         __init__ =, identifiers =, enumerations =, usage =, messages =,
+types/         __init__ =, identifiers ~ (L1), enumerations =, usage =, messages ~ (N4),
                tool_calls =, immutable_mapping =                               (core.md)
 config/        __init__ ~, settings_base ~, frozen_mapping ~, settings_loading R (core.md)
 runtime/       __init__ ~, run_settings ~, run_budget_settings ~, run_budget_ledger +,
