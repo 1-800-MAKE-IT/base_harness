@@ -5,11 +5,15 @@ Contract
 Public names (all ``HarnessError`` subclasses; each sets only ``error_code`` and
 ``default_hint``):
 - ``SkillError``: the base of this area (code ``skill.error``).
-- ``SkillNotFoundError``: a requested skill does not exist in any skills directory.
-- ``SkillFormatError``: a ``SKILL.md`` file is malformed (frontmatter or encoding).
+- ``SkillNotFoundError``: an agent selects a skill the skills catalogue does not hold.
+- ``SkillFormatError``: a ``SKILL.md`` file has no frontmatter between ``---`` lines, or
+  its frontmatter name differs from its directory name.
 
-The raisers live in ``base_harness.skills``; they add the skill name and the directories
-searched to ``details``.
+The raisers:
+- ``base_harness.skills`` raises ``SkillFormatError`` with ``details={"path": ...}``; a
+  file that is not UTF-8 raises a raw ``UnicodeDecodeError`` instead.
+- ``base_harness.agents`` raises ``SkillNotFoundError`` with
+  ``details={"available_skills": ...}``.
 
 This module does NOT read or index skills.
 """

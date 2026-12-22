@@ -149,7 +149,7 @@ Delete their other fixtures and helpers.
 
 ---
 
-## skills/ (WP-N3, layer 4: imports `tools`, `config`, `errors`, `types`)
+## skills/ (WP-N3, layer 4: imports `tools`, `config`, `errors`, `types`, `pydantic`, and `anthropic.types` and `langchain_core` for the `AgentTool` signatures)
 
 A skill is `<skills_directory>/<skill-name>/SKILL.md`, made of YAML frontmatter between
 `---` lines, then a Markdown body.
@@ -157,6 +157,7 @@ A skill is `<skills_directory>/<skill-name>/SKILL.md`, made of YAML frontmatter 
 ### `skill_catalogue.py` (+, target 100 lines)
 ```python
 SKILL_FILE_NAME: Final = "SKILL.md"
+LOAD_SKILL_TOOL_NAME: Final = ToolName("load_skill")   # the one spelling: the index text and LoadSkillTool both use it
 
 class SkillMetadata(HarnessSettings):
     name: str = Field(pattern=r"^[a-z][a-z0-9-]{0,63}$", description="Must equal the skill's directory name.")
@@ -175,8 +176,9 @@ def skills_index_text(skills: Sequence[Skill]) -> str
   raises a raw `FileNotFoundError`), takes each subdirectory that contains `SKILL.md`,
   ignores every other entry, and returns an `ImmutableMapping` keyed by `SkillName`. For
   each file:
-  - The text is `path.read_text(encoding="utf-8")`; text mode already turns `\r\n` into
-    `\n`, so no code of ours normalises line endings.
+  - The text is `path.read_text(encoding="utf-8-sig")`: a leading BOM (which PowerShell
+    5.1 writes) is dropped, and text mode already turns `\r\n` into `\n`, so no code of
+    ours normalises either.
   - It must start with `"---\n"` and contain a later `"\n---\n"`. Otherwise it raises
     `SkillFormatError(f"{path} must start with YAML frontmatter between '---' lines.", details={"path": str(path)})`.
   - The frontmatter is validated with `validate_yaml_text(frontmatter, SkillMetadata)`,
@@ -185,12 +187,12 @@ def skills_index_text(skills: Sequence[Skill]) -> str
     `SkillFormatError(f"The skill name '{metadata.name}' must equal its directory name '{directory_name}'.", details={"path": str(path)})`.
   - The body is the text after the closing line, stripped.
 - `skills_index_text` returns `""` for no skills. Otherwise it returns
-  `"Skills you can load with the load_skill tool:\n"` followed by one
+  `f"Skills you can load with the {LOAD_SKILL_TOOL_NAME} tool:\n"` followed by one
   `"- <name>: <description>"` line per skill, in the given order.
 
 ### `load_skill_tool.py` (+, target 70 lines)
 `class LoadSkillTool` implements `tools.AgentTool` (tools.md).
-- The name is `ToolName("load_skill")`.
+- The name is `LOAD_SKILL_TOOL_NAME`.
 - `__init__(skills: Sequence[Skill])` takes the agent's selected skills only.
 - `tool_parameter` has:
   - the description
@@ -211,8 +213,10 @@ Re-export exactly: `SKILL_FILE_NAME`, `SkillMetadata`, `Skill`, `load_skill_cata
 ### Tests (`tests/unit/skills/`)
 - `test_skills_catalogue.py`, 3 tests:
   - two skills load, with the index text;
-  - missing frontmatter raises `SkillFormatError`;
-  - a name that differs from the directory raises `SkillFormatError`.
+  - malformed frontmatter raises `SkillFormatError`, with a `match=` on the message
+    (parametrised: no opening line, no closing line);
+  - a name that differs from the directory raises `SkillFormatError`, and its `details`
+    are asserted.
 - `test_skills_load_skill_tool.py`, 2 tests:
   - a known skill returns its body;
   - an unknown one gives an error outcome listing the available skills.
