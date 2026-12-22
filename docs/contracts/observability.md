@@ -36,7 +36,7 @@ Frozen dataclasses. Every event's first two fields are `scope: EventScope` and
 | `ModelCallCompleted` | `model_identifier`, `provider_name`, `usage: TokenUsage`, `estimated_cost: float \| None`, `latency_seconds: float`, `stop_reason: str`, `text_preview: str`, `tool_call_names: tuple[ToolName, ...]`, `request_identifier: str \| None` |
 | `ModelCallFailed` | `model_identifier`, `provider_name`, `error_code: str`, `latency_seconds: float` |
 | `ToolCallStarted` | `tool_name: ToolName`, `tool_call_identifier: ToolCallIdentifier`, `arguments_preview: str` |
-| `ToolCallCompleted` | `tool_name`, `tool_call_identifier`, `succeeded: bool`, `error_code: str \| None`, `duration_seconds: float`, `output_preview: str` |
+| `ToolCallCompleted` | `tool_name`, `tool_call_identifier`, `succeeded: bool`, `duration_seconds: float`, `output_preview: str` |
 
 **Delete** these events: `StructuredOutputMissing`, `SubagentDelegationStarted`,
 `SubagentDelegationFinished`, `ModelCallRetried` and `ModelRefusalFallbackUsed`. Also

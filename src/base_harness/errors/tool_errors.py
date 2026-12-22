@@ -7,7 +7,7 @@ Public names (all ``HarnessError`` subclasses; each sets only ``error_code``,
 - ``ToolError``: the base of this area (code ``tool.error``).
 - ``ToolNotRegisteredError``: no registered tool has the requested name.
 - ``DuplicateToolError``: two tools share one name in a registry or toolset.
-- ``ToolExecutionError``: a tool function raised (used internally and in events).
+- ``ToolExecutionError``: a tool function raised.
 
 The raisers live in ``base_harness.tools``. ``ToolExecutionError`` is
 ``recoverable_by_model``: it becomes an error tool result instead of ending the run.
@@ -53,4 +53,4 @@ class ToolExecutionError(ToolError):
 
     error_code = ErrorCode.TOOL_EXECUTION_FAILED
     recoverable_by_model = True
-    default_hint = "Read the tool's exception in the details and the trace log."
+    default_hint = "Fix the arguments or try another approach, then call the tool again."

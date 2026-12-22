@@ -94,6 +94,5 @@ class ToolCallCompleted:
     tool_name: ToolName
     tool_call_identifier: ToolCallIdentifier
     succeeded: bool
-    error_code: str | None
     duration_seconds: float
     output_preview: str

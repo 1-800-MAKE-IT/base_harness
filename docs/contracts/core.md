@@ -46,7 +46,7 @@ refusal ends the call; there is no refusal fallback, L6): `recoverable_by_model 
 | `configuration_errors.py` | `~` Only `ConfigurationError`. Delete `ConfigurationFileNotFoundError`, `ConfigurationParseError` and `ConfigurationValidationError`. Its default hint: `"Fix the configuration named in the message."` |
 | `prompt_errors.py` | `~` Delete `PromptFormatError`. `PromptRenderError` hint: `"Pass every variable the template uses, and keep its includes static."` (no frontmatter). The module docstring drops every frontmatter mention. `PromptManifestError` hint: `"Fix the manifest JSON, or regenerate it with \`base-harness-prompts record\`."` |
 | `skill_errors.py` | `~` Delete `DuplicateSkillError`. |
-| `tool_errors.py` | `~` Delete `ToolDefinitionError`, `ToolConfigurationError`, `ToolTimeoutError` and `ToolFailureLimitExceededError`. |
+| `tool_errors.py` | `~` Delete `ToolDefinitionError`, `ToolConfigurationError`, `ToolTimeoutError` and `ToolFailureLimitExceededError`. `ToolExecutionError.default_hint` is model-facing, because its text goes to the model: `"Fix the arguments or try another approach, then call the tool again."` (set with WP-N2, which also drops the stale "used internally and in events" wording from the module docstring). |
 | `agent_errors.py` | `~` Delete `AgentConfigurationError`, `GateError`, `DelegationError`, `ThreadIdMutationError` and `RunContextError`. |
 | `structured_output_errors.py`, `checkpoint_errors.py` | **delete** |
 | `__init__.py` | `~` Re-export exactly the 26 classes, `HarnessError`, `ErrorRecord`, `ErrorCode`, `ERROR_CATALOGUE`, `ErrorCatalogueEntry` and `describe_error_catalogue`. |

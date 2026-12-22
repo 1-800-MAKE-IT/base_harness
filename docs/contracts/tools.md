@@ -3,8 +3,10 @@
 Read `docs/blueprint.md` §1 first. Implement exactly this. Nothing else.
 
 - `tools/` is layer 3. It imports `errors`, `types`, `config`, `observability`,
-  `runtime` (types only), `langchain_core` (`RunnableConfig`) and `pydantic`.
-- `tool_library/` imports `tools` and the standard library.
+  `runtime` (types only), `langchain_core` (`RunnableConfig`), `pydantic` and
+  `anthropic.types` (`ToolParam`, `ToolResultBlockParam`).
+- `tool_library/` imports `tools`, `config`, `errors`, `types`, `pydantic` and the standard
+  library.
 
 The brief's rule: a tool is a **pure function**. It is registered once, bound to an agent
 by name from the agent's YAML, and gets its own **configuration object** from that YAML
@@ -99,7 +101,7 @@ def bind_tools(bindings: Sequence[ToolBindingSettings], registry: ToolRegistry, 
 For each binding, in order:
 - `definition = registry.get(binding.name)`.
 - If `binding.name` is in `provided_configurations`, the YAML `configuration` must be
-  `None`; otherwise it raises `ConfigurationError("Tool <name> is configured twice.")`.
+  `None`; otherwise it raises `ConfigurationError(f"Tool '{name}' is configured twice.")`.
   The provided object must be an instance of `definition.configuration_model`; otherwise
   it raises `ConfigurationError(f"The configuration provided for tool '{name}' is not a {definition.configuration_model.__name__}.")`.
   That object is used.
@@ -168,7 +170,10 @@ SQLITE_QUERY_TOOL: Final = ToolDefinition(
 ```
 `run_sqlite_query`:
 - opens `sqlite3.connect(configuration.database_path.resolve().as_uri() + "?mode=ro", uri=True)`
-  (a `file:///` URI, correct on Windows and with spaces) and closes it in `finally`;
+  (a `file:///` URI, correct on Windows and with spaces), then
+  `connection.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)`, because `mode=ro` covers only
+  the main database and `ATTACH` or `VACUUM INTO` could otherwise create files. It closes
+  the connection in `finally`;
 - runs `cursor.execute(arguments.sql)` and `cursor.fetchmany(max_rows + 1)`;
 - returns `json.dumps({"columns": [column[0] for column in cursor.description or ()], "rows": [list(row) for row in rows[:max_rows]], "truncated": len(rows) > max_rows}, default=str)`;
 - turns `sqlite3.Error` into `ToolExecutionError(f"SQL error: {error}")`.
@@ -188,11 +193,15 @@ SQLITE_QUERY_TOOL: Final = ToolDefinition(
   1. invalid arguments give the feedback outcome;
   2. a sync function runs in a thread, and an async one is awaited (parametrised);
   3. `ToolExecutionError` gives an error outcome with its hint;
-  4. a `ValueError` propagates.
+  4. a non-recoverable error propagates (parametrised: `ValueError` and
+     `ConfigurationError`).
 - `unit/tools/test_tools_executor.py`, 2 tests:
-  - two calls give two blocks in order, with started and completed events;
+  - two calls give two blocks in order, with started and completed events (the tool is
+    an `async def` that awaits `asyncio.sleep(0)`, so concurrent execution would fail the
+    test; `perf_counter` is stubbed with distinct readings, so durations are pinned);
   - an unknown tool gives an error block.
 - `unit/tool_library/test_sqlite_query.py`, 3 tests:
   - rows and truncation;
-  - a write statement fails read-only as `ToolExecutionError`;
+  - a write fails as `ToolExecutionError` (parametrised: an `INSERT` and a
+    `VACUUM INTO '<tmp file>'`, which must also leave no file behind);
   - bad SQL gives `ToolExecutionError`.

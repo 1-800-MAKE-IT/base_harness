@@ -23,7 +23,7 @@ Public names (internal to ``observability``; ``trace_formatting.py`` is the user
     cache reads and writes included; ``write`` = cache writes of both lifetimes); a
     failed model call always shows.
   - ``Invoking`` (arguments as the preview), then ``Tool result`` or ``Tool error`` with
-    the duration in milliseconds; a tool error shows its error code at every verbosity.
+    the duration in milliseconds.
   - ``Output rejected`` (feedback as the preview); ``Output accepted`` is full-only;
     ``Gate: APPROVED`` or ``Gate: REJECTED``, with ``prompts: <labels>`` when present
     and the feedback as the preview.
@@ -175,8 +175,7 @@ def _describe_tool_call(event: _ToolCallEvent) -> tuple[TraceLine, ...]:
 
     kind = "Tool result" if event.succeeded else "Tool error"
     milliseconds = round(event.duration_seconds * 1000)
-    error_code = "" if event.succeeded or event.error_code is None else f", {event.error_code}"
-    completed = f"{kind} `{event.tool_name}` ({milliseconds} ms{error_code})"
+    completed = f"{kind} `{event.tool_name}` ({milliseconds} ms)"
 
     return (TraceLine(completed, event.output_preview),)
 

@@ -75,7 +75,7 @@ MODEL_LINE = (
     "2.31 s | stop tool_use"
 )
 MODEL_FAILED = "Model call failed: claude-opus-5-5 via bedrock (model.rate_limited) after 0.50 s"
-TOOL_ERROR = "Tool error `calculator` (1 ms, tool.execution_failed)"
+TOOL_ERROR = "Tool error `calculator` (1 ms)"
 
 # (event at the root scope, golden lines at full verbosity)
 # fmt: off
@@ -123,8 +123,8 @@ GOLDEN_CASES: list[tuple[HarnessEvent, tuple[str, ...]]] = [
     ),
     (
         ToolCallCompleted(
-            ROOT, 0.0, ToolName("calculator"), ToolCallIdentifier("toolu_2"), False,
-            "tool.execution_failed", 0.001, "calculator failed: ZeroDivisionError",
+            ROOT, 0.0, ToolName("calculator"), ToolCallIdentifier("toolu_2"), False, 0.001,
+            "calculator failed: ZeroDivisionError",
         ),
         (f"  {TOOL_ERROR}: calculator failed: ZeroDivisionError",),
     ),
