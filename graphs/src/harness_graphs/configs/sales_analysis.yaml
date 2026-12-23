@@ -6,26 +6,26 @@ runtime:
 planner:
   name: planner
   description: Turns the user's question into a short list of data questions.
-  model: {model_identifier: claude-opus-5-5}
+  model: {model_identifier: claude-sonnet-5-6}
   system_prompt: react_agent_system
 analyst:
   name: analyst
   description: Answers each data question by delegating SQL work to the sql_analyst subagent.
-  model: {model_identifier: claude-opus-5-5}
+  model: {model_identifier: claude-sonnet-5-6}
   system_prompt: react_agent_system
 sql_analyst:
   name: sql_analyst
   description: Answers one data question with read-only SQL on the sales database.
-  model: {model_identifier: claude-opus-5-5}
+  model: {model_identifier: claude-haiku-5-5}
   system_prompt: sql_analyst_system
   tools: [{name: sqlite_query}]
   skills: [sql-style]
 reporter:
   name: reporter
   description: Writes a short report that answers the user's question from the findings.
-  model: {model_identifier: claude-opus-5-5}
+  model: {model_identifier: claude-sonnet-5-6}
   system_prompt: react_agent_system
 reporter_gate:
-  model: {model_identifier: claude-opus-5-5}
+  model: {model_identifier: claude-sonnet-5-6}
   system_prompt: gate_verifier_system
   review_prompt: gate_review

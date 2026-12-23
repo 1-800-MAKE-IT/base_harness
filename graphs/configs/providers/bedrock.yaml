@@ -1,10 +1,12 @@
 # Provider config: Claude through Amazon Bedrock.
 # Credentials come from the AWS credential chain (or a Bedrock API key in
-# AWS_BEARER_TOKEN_BEDROCK), never from this file. For another region, a cross-region
-# inference profile (model_identifier_prefix: "global.anthropic."), the runtime
-# endpoint or prices, edit this file. Pass this file with `--provider-config`. The keys
-# are documented in src/base_harness/providers/provider_settings.py.
+# AWS_BEARER_TOKEN_BEDROCK), never from this file. The runtime endpoint serves every model
+# of the example workflow; the mantle endpoint does not list Claude Sonnet 5.6. The "global."
+# prefix lets AWS route requests worldwide ("us." keeps them in the US). To add prices or
+# change the region, edit this file. Pass this file with `--provider-config`. The keys are
+# documented in src/base_harness/providers/provider_settings.py.
 provider:
   kind: bedrock
   aws_region: us-east-1
-  model_identifier_prefix: "anthropic."
+  endpoint: runtime
+  model_identifier_prefix: "global.anthropic."

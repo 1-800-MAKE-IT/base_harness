@@ -32,7 +32,7 @@ cases:
 judge:
   name: judge
   description: Scores reports.
-  model: {model_identifier: claude-opus-5-5}
+  model: {model_identifier: claude-sonnet-5-6}
   system_prompt: judge_system
 """
 
@@ -86,7 +86,7 @@ def test_run_scores_each_case_and_fails_the_suite_on_a_low_score(tmp_path: Path)
         "good_case  score 4/5  PASS",
         "bad_case  score 2/5  FAIL",
         "pass rate: 50%",
-        "claude-opus-5-5: 10 calls, 100 input tokens (0 cache reads), 50 output tokens, "
+        "claude-sonnet-5-6: 10 calls, 100 input tokens (0 cache reads), 50 output tokens, "
         "cost unknown",
     ]
 

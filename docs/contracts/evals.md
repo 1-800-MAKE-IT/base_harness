@@ -138,7 +138,7 @@ exits with code 2 (`raise SystemExit(2) from error`). Every other exception prop
   judge:
     name: judge
     description: Scores a sales report against the expected facts.
-    model: {model_identifier: claude-opus-5-5}
+    model: {model_identifier: claude-sonnet-5-6}
     system_prompt: judge_system
   ```
 

@@ -12,7 +12,7 @@ One engine, `AgentLoop`, runs every agent: call the model, run its tools, repeat
    sql_analyst:
      name: sql_analyst
      description: Answers one data question with read-only SQL on the sales database.
-     model: {model_identifier: claude-opus-5-5}
+     model: {model_identifier: claude-haiku-5-5}
      system_prompt: sql_analyst_system
      tools: [{name: sqlite_query}]
      skills: [sql-style]

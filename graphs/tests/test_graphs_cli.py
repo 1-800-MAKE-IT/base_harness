@@ -86,7 +86,9 @@ def test_run_prints_the_report_and_delegates_real_sql(tmp_path: Path) -> None:
     result, journal = run_command(tmp_path)
 
     assert result.exit_code == 0
-    assert "Units → region\nSouth leads.\n- South: 188\n\nclaude-opus-5-5: 7 calls" in result.stdout
+    report_text = "Units → region\nSouth leads.\n- South: 188\n\n"
+    assert f"{report_text}claude-haiku-5-5: 2 calls" in result.stdout
+    assert "\nclaude-sonnet-5-6: 5 calls" in result.stdout
     assert result.stdout.splitlines()[-1].startswith("total: 7 calls, 70 input tokens")
 
     analyst_request, reporter_request = (
@@ -106,11 +108,11 @@ def test_run_prints_the_report_and_delegates_real_sql(tmp_path: Path) -> None:
 
 
 def test_the_model_option_reaches_every_agent_but_not_the_verifier(tmp_path: Path) -> None:
-    result, journal = run_command(tmp_path, "--model", "claude-sonnet-5-5")
+    result, journal = run_command(tmp_path, "--model", "claude-opus-5-6")
 
     assert result.exit_code == 0
     models = [
         (VERIFIER_MARKER in request.system_text, request.model_identifier)
         for request in journal.requests
     ]
-    assert models == [(False, "claude-sonnet-5-5")] * 6 + [(True, "claude-opus-5-5")]
+    assert models == [(False, "claude-opus-5-6")] * 6 + [(True, "claude-sonnet-5-6")]
