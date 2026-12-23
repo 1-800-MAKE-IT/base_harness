@@ -17,6 +17,7 @@ These tests are pure: no server, no HTTP.
 
 import pytest
 
+from base_harness.testing import ClaudeSurface
 from base_harness.testing.request_validation import request_violations
 
 EPHEMERAL = {"type": "ephemeral"}
@@ -86,8 +87,18 @@ CASES = [
 def test_each_rule_is_reported_once(
     body: dict[str, object], expected_fragments: tuple[str, ...]
 ) -> None:
-    violations = request_violations(body)
+    violations = request_violations(body, surface=ClaudeSurface.ANTHROPIC)
 
     assert len(violations) == len(expected_fragments), violations
     for fragment, sentence in zip(expected_fragments, violations, strict=True):
         assert fragment in sentence
+
+
+def test_only_bedrock_runtime_rejects_automatic_caching() -> None:
+    body = {**VALID_BODY, "cache_control": EPHEMERAL}
+
+    violations = {surface: request_violations(body, surface=surface) for surface in ClaudeSurface}
+
+    assert violations[ClaudeSurface.ANTHROPIC] == ()
+    assert violations[ClaudeSurface.BEDROCK_MANTLE] == ()
+    assert "top-level cache_control" in violations[ClaudeSurface.BEDROCK_RUNTIME][0]

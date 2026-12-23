@@ -47,16 +47,16 @@ is pure. It returns:
   `"cache_control": {"type": "ephemeral", "ttl": <time_to_live>}` on that block when
   caching is enabled;
 - `messages`: `copy.deepcopy(list(request.messages))`, so the graph state is never
-  touched;
+  touched, with the same `cache_control` on the last block of the last message when
+  caching is enabled;
 - `tools` and `tool_choice: {"type": "auto"}`, only when `request.tools` is not empty;
 - `thinking: {"type": "adaptive"}` when `settings.thinking == "adaptive"`;
 - `output_config`, holding `"effort": settings.effort.value` when effort is set and
   `"format": {"type": "json_schema", "schema": dict(request.output_schema)}` when
-  `output_schema` is set. It is omitted when neither is set;
-- `cache_control: {"type": "ephemeral", "ttl": <time_to_live>}` at the top level when
-  caching is enabled (automatic caching of the conversation tail).
+  `output_schema` is set. It is omitted when neither is set.
 
-That makes at most 2 cache markers.
+That makes at most 2 cache markers, both on blocks: bedrock-runtime rejects the top-level
+`cache_control` field (automatic caching), and block markers work on every endpoint.
 
 ### `error_translation.py` (+, target 90 lines)
 `translate_model_error(error: Exception, provider: ModelProvider) -> HarnessError | None`

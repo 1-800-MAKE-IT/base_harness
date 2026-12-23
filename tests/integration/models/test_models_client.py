@@ -52,7 +52,14 @@ from base_harness.testing import (
     text_reply,
     tool_use_reply,
 )
-from base_harness.types import AgentName, ModelIdentifier, RunIdentifier, ThreadId, TokenUsage
+from base_harness.types import (
+    AgentName,
+    ModelIdentifier,
+    RunIdentifier,
+    ThreadId,
+    TokenUsage,
+    user_text_message,
+)
 
 NEUTRAL_MODEL = ModelIdentifier("claude-opus-5-5")
 BEDROCK_MODEL = f"anthropic.{NEUTRAL_MODEL}"
@@ -89,7 +96,7 @@ def model_request(
         scope=SCOPE,
         settings=settings,
         system_prompt="You answer briefly.",
-        messages=({"role": "user", "content": "Hello"},),
+        messages=(user_text_message("Hello"),),
         tools=tools,
         budget=ledger,
     )

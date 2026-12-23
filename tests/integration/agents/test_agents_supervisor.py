@@ -37,7 +37,6 @@ from base_harness.testing import (
     text_reply,
     tool_use_reply,
 )
-from base_harness.types import user_text_message
 
 type DependenciesOpener = Callable[..., AbstractAsyncContextManager[AgentDependencies]]
 type SettingsFactory = Callable[..., AgentSettings]
@@ -106,7 +105,8 @@ async def test_a_delegation_returns_the_subagent_json_and_isolates_its_messages(
     [researcher_request] = [
         request for request in journal.requests if RESEARCHER_MARKER in request.system_text
     ]
-    assert researcher_request.messages == (user_text_message(SUBTASK),)
+    assert len(researcher_request.messages) == 1
+    assert researcher_request.last_user_text == SUBTASK
     [delegation_result] = journal.requests[-1].last_tool_results
     assert (delegation_result["content"], delegation_result["is_error"]) == (
         '{"total": 3}',

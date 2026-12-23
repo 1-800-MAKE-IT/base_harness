@@ -2,7 +2,7 @@
 
 Contract
 --------
-``request_violations(body) -> tuple[str, ...]`` returns one sentence per broken rule
+``request_violations(body, *, surface) -> tuple[str, ...]`` returns one sentence per broken rule
 (describing its first offence), in rule order:
 1. ``model`` is a non-empty string, and ``max_tokens`` is a positive int.
 2. Every ``tool_use`` name in the history is declared in ``tools``, and every declared
@@ -13,6 +13,8 @@ Contract
    tools and top-level message content blocks.
 5. ``thinking``, if present, equals ``{"type": "adaptive"}``. ``temperature``,
    ``top_p`` and ``top_k`` are absent.
+6. On bedrock-runtime there is no top-level ``cache_control``: the real endpoint has no
+   automatic caching and answers that field with a 400.
 
 Invariants
 ----------
@@ -27,6 +29,8 @@ from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import cast
 
+from base_harness.testing.claude_surfaces import ClaudeSurface
+
 TOOL_NAME_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 ALLOWED_TOOL_CHOICE_TYPES = ("auto", "none")
 MAXIMUM_CACHE_MARKERS = 4
@@ -37,7 +41,7 @@ SAMPLING_PARAMETERS = ("temperature", "top_p", "top_k")
 # ---- Entry point ------------------------------------------------------------------------
 
 
-def request_violations(body: Mapping[str, object]) -> tuple[str, ...]:
+def request_violations(body: Mapping[str, object], *, surface: ClaudeSurface) -> tuple[str, ...]:
     """One sentence per broken request rule; ``()`` when the request is valid."""
     sentences = (
         _model_and_max_tokens_violation(body),
@@ -45,6 +49,7 @@ def request_violations(body: Mapping[str, object]) -> tuple[str, ...]:
         _tool_choice_violation(body),
         _cache_marker_violation(body),
         _sampling_violation(body),
+        _automatic_caching_violation(body, surface),
     )
 
     return tuple(sentence for sentence in sentences if sentence is not None)
@@ -120,6 +125,14 @@ def _sampling_violation(body: Mapping[str, object]) -> str | None:
     present_parameters = [name for name in SAMPLING_PARAMETERS if name in body]
     if present_parameters:
         return f"{', '.join(present_parameters)} must be absent."
+
+    return None
+
+
+def _automatic_caching_violation(body: Mapping[str, object], surface: ClaudeSurface) -> str | None:
+    """Rule 6: no top-level ``cache_control`` on bedrock-runtime."""
+    if surface is ClaudeSurface.BEDROCK_RUNTIME and "cache_control" in body:
+        return "bedrock-runtime does not accept a top-level cache_control field."
 
     return None
 

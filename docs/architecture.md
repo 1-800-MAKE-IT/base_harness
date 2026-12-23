@@ -82,7 +82,7 @@ START → call_model → execute_tools ─┬─ output set ──────�
 The SDK does the retries (`max_retries` in the provider settings). Prompt caching is on
 by default:
 - one breakpoint on the system prompt, covering the tools and the system prompt;
-- automatic caching of the conversation tail.
+- one breakpoint on the last message, which moves with the conversation.
 Model ids are neutral (`claude-opus-5-5`) everywhere outside `providers/`.
 
 ## 5. Observability

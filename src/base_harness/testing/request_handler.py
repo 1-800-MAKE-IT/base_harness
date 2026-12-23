@@ -159,7 +159,7 @@ class FakeClaudeRequestHandler(BaseHTTPRequestHandler):
 def _build_answer(server: FakeClaudeHttpServer, request: RecordedRequest) -> _HttpAnswer:
     """Validate the request, ask the policy and encode its reply; ``do_POST`` guards it."""
     violations = message_violations(request.body) + request_violations(
-        {**request.body, "model": request.model_identifier}
+        {**request.body, "model": request.model_identifier}, surface=request.surface
     )
     if violations:
         error = invalid_request("; ".join(violations))

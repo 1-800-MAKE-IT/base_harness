@@ -138,7 +138,7 @@ Each validator reports the first offence per rule. The empty-text rule also cove
 blocks nested in a `tool_result`.
 
 ### `request_validation.py` (+, target 140 lines)
-`request_violations(body) -> tuple[str, ...]`:
+`request_violations(body, *, surface) -> tuple[str, ...]`:
 1. `model` is a non-empty string, and `max_tokens` is a positive int.
 2. Every `tool_use` name in the history is declared in `tools`, and every declared name
    matches `^[a-zA-Z0-9_-]{1,64}$`.
@@ -148,6 +148,8 @@ blocks nested in a `tool_result`.
    and top-level message content blocks.
 5. `thinking`, if present, equals `{"type": "adaptive"}`. `temperature`, `top_p` and
    `top_k` are absent.
+6. On `BEDROCK_RUNTIME` there is no top-level `cache_control`: the real endpoint has no
+   automatic caching and answers that field with a 400.
 
 ## Encoding
 
@@ -198,7 +200,7 @@ class FakeClaudeHttpServer(ThreadingHTTPServer):
    `x-should-retry: false` (the SDK never retries a test bug), and a journal failure
    with the exception text. Inside the `try`:
    1. It computes
-      `message_violations(body) + request_violations({**body, "model": request.model_identifier})`.
+      `message_violations(body) + request_violations({**body, "model": request.model_identifier}, surface=request.surface)`.
       The bedrock-runtime body carries no `model`, so the path id fills it in; on the
       other surfaces this changes nothing. A non-empty result gives 400
       `invalid_request_error` with the violations joined by `"; "`, and a journal

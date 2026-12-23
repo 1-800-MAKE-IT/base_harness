@@ -34,7 +34,7 @@ from base_harness.testing import (
     refusal_reply,
 )
 from base_harness.testing.simulated_responses import DEFAULT_USAGE
-from base_harness.types import AgentName, RunIdentifier, ThreadId
+from base_harness.types import AgentName, RunIdentifier, ThreadId, user_text_message
 
 
 class RecordingSink(list[HarnessEvent]):
@@ -54,7 +54,7 @@ async def failed_call(
         scope=EventScope(ThreadId("thread-1"), RunIdentifier("run-1"), (AgentName("analyst"),)),
         settings=ModelSettings(model_identifier="claude-opus-5-5"),
         system_prompt="You answer briefly.",
-        messages=({"role": "user", "content": "Hello"},),
+        messages=(user_text_message("Hello"),),
         tools=(),
         budget=ledger if ledger is not None else RunBudgetLedger(RunBudgetSettings()),
     )

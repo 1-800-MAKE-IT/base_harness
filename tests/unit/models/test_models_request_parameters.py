@@ -2,7 +2,7 @@
 
 Contract under test (``models/request_parameters.py``):
 - caching on: the system block carries ``cache_control {"type": "ephemeral", "ttl": ...}``
-  and the same marker sits at the top level (automatic caching of the conversation tail);
+  and only the last message's last block carries the same marker, never the top level;
 - caching off: no marker anywhere. The request is otherwise minimal (thinking omitted,
   no tools, no effort, no schema), so the whole parameter dict is pinned exactly;
 - ``tools`` with ``tool_choice {"type": "auto"}``, ``thinking {"type": "adaptive"}`` and
@@ -13,6 +13,7 @@ The function is pure, so no server or provider is involved.
 """
 
 from collections.abc import Mapping
+from dataclasses import replace
 
 from anthropic.types import ToolParam
 
@@ -64,21 +65,29 @@ def model_request(
     )
 
 
-def test_caching_on_gives_a_system_marker_and_a_top_level_marker_with_the_ttl() -> None:
+def test_caching_on_marks_the_system_prompt_and_only_the_last_message_with_the_ttl() -> None:
     settings = ModelSettings(
         model_identifier="claude-opus-5-5",
         prompt_caching=PromptCachingSettings(time_to_live="1h"),
     )
 
-    parameters = build_request_parameters(
-        model_request(settings), native_model_identifier=WIRE_MODEL
+    request = replace(
+        model_request(settings),
+        messages=(user_text_message("Plan the report."), user_text_message("Go on.")),
     )
+
+    parameters = build_request_parameters(request, native_model_identifier=WIRE_MODEL)
 
     marker = {"type": "ephemeral", "ttl": "1h"}
     assert parameters["system"] == [
         {"type": "text", "text": SYSTEM_PROMPT, "cache_control": marker}
     ]
-    assert parameters["cache_control"] == marker
+    assert parameters["messages"] == [
+        user_text_message("Plan the report."),
+        {"role": "user", "content": [{"type": "text", "text": "Go on.", "cache_control": marker}]},
+    ]
+    assert "cache_control" not in parameters
+    assert request.messages[-1] == user_text_message("Go on.")
 
 
 def test_caching_off_gives_no_markers() -> None:

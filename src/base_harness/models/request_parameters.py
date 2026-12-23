@@ -10,16 +10,18 @@ Public name:
     ``"cache_control": {"type": "ephemeral", "ttl": <time_to_live>}`` on that block when
     caching is enabled (the breakpoint covers the tools and the system prompt);
   - ``messages``: ``copy.deepcopy(list(request.messages))``, so the graph state is never
-    touched;
+    touched, with the same ``cache_control`` on the last block of the last message when
+    caching is enabled (the breakpoint that moves with the conversation);
   - ``tools`` and ``tool_choice: {"type": "auto"}``, only when ``request.tools`` is not
     empty (tool choice is never forced);
   - ``thinking: {"type": "adaptive"}`` when ``settings.thinking == "adaptive"``;
   - ``output_config``, holding ``"effort": settings.effort.value`` when effort is set and
     ``"format": {"type": "json_schema", "schema": dict(request.output_schema)}`` when
-    ``output_schema`` is set; omitted when neither is set;
-  - ``cache_control: {"type": "ephemeral", "ttl": <time_to_live>}`` at the top level when
-    caching is enabled (automatic caching of the conversation tail).
-  That makes at most 2 cache markers.
+    ``output_schema`` is set; omitted when neither is set.
+  That makes at most 2 cache markers, both on blocks: bedrock-runtime rejects the
+  top-level ``cache_control`` field (automatic caching), and block markers work everywhere.
+
+The last message is always a user message holding blocks, as ``types.messages`` builds it.
 
 Inputs and outputs: ``ClaudeModelClient.call`` passes the result to the provider's
 ``messages.stream(**parameters)``.
@@ -30,6 +32,8 @@ This module does NOT call the API, read the run budget or translate errors.
 """
 
 import copy
+from collections.abc import MutableMapping, Sequence
+from typing import cast
 
 from base_harness.models.model_request import ModelRequest
 
@@ -43,18 +47,23 @@ def build_request_parameters(
     settings = request.settings
     caching = settings.prompt_caching
 
-    # ---- System prompt, with its cache breakpoint ----
+    # ---- System prompt and a copy of the messages, each with its cache breakpoint ----
     system_block: dict[str, object] = {"type": "text", "text": request.system_prompt}
+    messages = copy.deepcopy(list(request.messages))
 
     if caching.enabled:
-        system_block["cache_control"] = {"type": "ephemeral", "ttl": caching.time_to_live}
+        cache_control = {"type": "ephemeral", "ttl": caching.time_to_live}
+        system_block["cache_control"] = cache_control
 
-    # ---- Model, output cap, system prompt and a copy of the messages ----
+        last_blocks = cast(Sequence[MutableMapping[str, object]], messages[-1]["content"])
+        last_blocks[-1]["cache_control"] = cache_control
+
+    # ---- Model, output cap, system prompt and messages ----
     parameters: dict[str, object] = {
         "model": native_model_identifier,
         "max_tokens": settings.max_tokens,
         "system": [system_block],
-        "messages": copy.deepcopy(list(request.messages)),
+        "messages": messages,
     }
 
     # ---- Tools, never forced ----
@@ -77,9 +86,5 @@ def build_request_parameters(
 
     if output_config:
         parameters["output_config"] = output_config
-
-    # ---- Automatic caching of the conversation tail ----
-    if caching.enabled:
-        parameters["cache_control"] = {"type": "ephemeral", "ttl": caching.time_to_live}
 
     return parameters

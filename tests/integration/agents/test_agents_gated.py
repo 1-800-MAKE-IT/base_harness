@@ -38,7 +38,7 @@ from base_harness.testing import (
     emit_output_reply,
     text_reply,
 )
-from base_harness.types import PromptName, TokenUsage, user_text_message
+from base_harness.types import PromptName, TokenUsage
 
 type DependenciesOpener = Callable[..., AbstractAsyncContextManager[AgentDependencies]]
 type SettingsFactory = Callable[..., AgentSettings]
@@ -114,7 +114,8 @@ async def test_an_approved_first_review_ends_the_run_after_one_verifier_call(
     [verifier_request] = verifier_requests(journal)
     assert verifier_request.model_identifier == "claude-sonnet-5-5"
     assert "tools" not in verifier_request.body
-    assert verifier_request.messages == (user_text_message(REVIEW_TEXT),)
+    assert len(verifier_request.messages) == 1
+    assert verifier_request.last_user_text == REVIEW_TEXT
     assert verifier_request.body["output_config"] == {
         "format": {"type": "json_schema", "schema": GateVerdict.model_json_schema()}
     }
