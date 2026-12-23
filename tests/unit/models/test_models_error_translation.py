@@ -50,6 +50,7 @@ def status_error(error_type: type[anthropic.APIStatusError], status: int) -> Exc
     [
         (status_error(anthropic.AuthenticationError, 401), ModelAuthenticationError),
         (status_error(anthropic.PermissionDeniedError, 403), ModelAuthenticationError),
+        (anthropic.CredentialsError("No credentials file."), ModelAuthenticationError),
         (status_error(anthropic.NotFoundError, 404), ModelNotFoundError),
         (status_error(anthropic.RateLimitError, 429), ModelRateLimitError),
         (status_error(anthropic.InternalServerError, 500), ModelOverloadedError),
@@ -70,6 +71,7 @@ def status_error(error_type: type[anthropic.APIStatusError], status: int) -> Exc
     ids=[
         "authentication",
         "permission_denied",
+        "credentials",
         "not_found",
         "rate_limit",
         "internal_server",

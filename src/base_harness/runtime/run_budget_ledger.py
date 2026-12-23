@@ -5,7 +5,9 @@ Contract
 Public names:
 - ``RunBudgetLedger(settings: RunBudgetSettings)``: the running totals of one run, held
   in its ``RunContext`` so that every agent and subagent of the run shares one ledger.
-  - ``reserve_model_call() -> None``: called before each model call. It raises
+  - ``reserve_model_call(*, is_priced: bool) -> None``: called before each model call.
+    When the model has no price and ``max_estimated_cost`` is set, it raises
+    ``ConfigurationError``, so no unpriced call is ever paid for. It then raises
     ``ModelBudgetExceededError`` when any cap is already reached, checked in this order:
     1. ``model_call_count >= max_model_calls``;
     2. total input tokens ``>= max_input_tokens``, where the total is
@@ -14,17 +16,15 @@ Public names:
     3. ``usage.output_tokens >= max_output_tokens``;
     4. ``estimated_cost >= max_estimated_cost``.
     A cap of ``None`` is never reached. Otherwise it increments the call count.
-  - ``record_usage(usage, estimated_cost) -> None``: called after each model call. When
-    ``estimated_cost`` is ``None`` and ``max_estimated_cost`` is set, it raises before
-    recording anything. Otherwise it adds ``usage``, and ``estimated_cost`` when it is
-    not ``None``.
+  - ``record_usage(usage, estimated_cost) -> None``: called after each model call. It
+    adds ``usage``, and ``estimated_cost`` when it is not ``None``. It raises nothing.
   - ``model_call_count``, ``usage`` and ``estimated_cost`` (properties): the totals so
     far (``0``, ``TokenUsage.ZERO`` and ``0.0`` for a new ledger).
 
 Errors:
 - ``ModelBudgetExceededError`` from ``reserve_model_call``, with details
   ``{"cap": <field name>, "limit": <limit>}`` and the error class's default hint.
-- ``ConfigurationError`` from ``record_usage`` when the model has no price while a cost
+- ``ConfigurationError`` from ``reserve_model_call`` when the model has no price while a cost
   cap is set, with the hint ``"Add the model's price to the provider settings."``.
 
 Invariants: there is no lock. One ledger lives in one event loop, and nothing awaits
@@ -52,8 +52,14 @@ class RunBudgetLedger:
 
     # ---- Before a model call ----
 
-    def reserve_model_call(self) -> None:
-        """Count one more model call, unless a cap is already reached."""
+    def reserve_model_call(self, *, is_priced: bool) -> None:
+        """Count one more model call, unless a cap is reached or cannot be enforced."""
+        if not is_priced and self._settings.max_estimated_cost is not None:
+            raise ConfigurationError(
+                "No price for this model, so the cost cap cannot be enforced.",
+                hint="Add the model's price to the provider settings.",
+            )
+
         caps_in_check_order: tuple[tuple[str, float, float | None], ...] = (
             ("max_model_calls", self._model_call_count, self._settings.max_model_calls),
             ("max_input_tokens", self._usage.total_input_tokens, self._settings.max_input_tokens),
@@ -74,12 +80,6 @@ class RunBudgetLedger:
 
     def record_usage(self, usage: TokenUsage, estimated_cost: float | None) -> None:
         """Add one model call's usage and estimated cost to the run totals."""
-        if estimated_cost is None and self._settings.max_estimated_cost is not None:
-            raise ConfigurationError(
-                "No price for this model, so the cost cap cannot be enforced.",
-                hint="Add the model's price to the provider settings.",
-            )
-
         self._usage = self._usage + usage
 
         if estimated_cost is not None:

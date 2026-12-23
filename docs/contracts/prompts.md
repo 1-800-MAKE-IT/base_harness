@@ -91,8 +91,15 @@ def stale_prompts(directory: Path) -> tuple[PromptName, ...]         # names who
   `subprocess.run(["git", "-C", str(directory), "show", f"HEAD:./{MANIFEST_FILE_NAME}"], capture_output=True, check=False, env=<os.environ without GIT_DIR and GIT_WORK_TREE>)`.
   Git sets `GIT_DIR` for hooks. In a linked worktree, an inherited `GIT_DIR` makes `-C`
   resolve `./` against the wrong root, so both variables are removed for this call.
-  On a non-zero return code (no commit yet, file not committed, or not a repository) it
-  returns an empty manifest; otherwise it parses the output.
+  First it runs `git -C <directory> rev-parse --git-dir` with the same environment and
+  `check=True`. When git cannot open the repository (not a repository, or one git refuses
+  as unsafe) the raw `CalledProcessError` propagates and git's own message reaches stderr;
+  otherwise `record` would reset every version to 1.
+  After that, a non-zero return code from `show` can only mean no commit yet or the file
+  not committed: it returns an empty manifest. Otherwise it parses the output.
+- A template's includes must live in its own directory. Rendering could find a fragment
+  in a later directory, but versioning reads one directory, so `record` raises a raw
+  `TemplateNotFound`.
 - `planned_manifest` is pure:
   - an unchanged fingerprint keeps its committed entry;
   - a changed one gets the committed version + 1 and the new fingerprint;
@@ -144,7 +151,7 @@ Delete their other fixtures and helpers.
 | `unit/prompts/test_prompts_prompt_library.py` | 4: render with a label (parametrised: unversioned, versioned, `+dirty`); app directory wins over default, and a template found only in the default directory takes its label from the default directory's manifest; unknown name raises `PromptNotFoundError`; missing variable raises `PromptRenderError`. |
 | `unit/prompts/test_prompts_fingerprinting.py` | 2: changing a fragment included through another fragment (two levels deep) changes the fingerprint; CRLF and LF give the same fingerprint (the text-mode `FileSystemLoader` already normalises line endings, so this pins that behaviour and needs no code of ours). |
 | `unit/prompts/test_prompts_versioning.py` | 2: `planned_manifest` rules (parametrised: unchanged, changed, new, removed kept); the manifest round-trips through `serialise_manifest`/`parse_manifest_text`. |
-| `integration/prompts/test_prompts_versioning_commands.py` | 3, in a temporary git repository: `record` gives v1 and `check` passes; after a template edit `check` fails, `record` gives v2, a second edit and `record` before committing still give v2 (planned against HEAD), and after a commit `check` passes; the CLI exit codes. |
+| `integration/prompts/test_prompts_versioning_commands.py` | 4: outside a repository `record` raises `CalledProcessError` and writes nothing; then, in a temporary git repository: `record` gives v1 and `check` passes; after a template edit `check` fails, `record` gives v2, a second edit and `record` before committing still give v2 (planned against HEAD), and after a commit `check` passes; the CLI exit codes. |
 | `integration/prompts/test_prompts_repository_manifests.py` | 1: `stale_prompts` is empty for every directory named in `.githooks/pre-commit`. |
 
 ---

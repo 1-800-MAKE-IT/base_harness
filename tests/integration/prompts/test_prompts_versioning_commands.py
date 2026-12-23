@@ -9,13 +9,18 @@ In a temporary git repository, with ``HEAD``'s committed manifest as the only re
   edit and ``record`` before committing still give v2 (planned against ``HEAD``), and
   after committing it ``check`` still passes: the committed v2 is kept, not bumped again;
 - the CLI exits 1 from ``check`` while a manifest is stale, 0 from ``record``, and 0
-  from ``check`` once the manifest is current.
+  from ``check`` once the manifest is current;
+- in a directory git cannot read (here, outside any repository) ``record`` raises git's
+  ``CalledProcessError`` and writes nothing, so no version is ever reset.
 
 Real repositories under ``tmp_path``; the CLI runs in process.
 """
 
+import subprocess
 from collections.abc import Callable, Mapping
 from pathlib import Path
+
+import pytest
 
 from base_harness.prompts import read_manifest, record, stale_prompts
 from base_harness.prompts.versioning_cli import main
@@ -79,3 +84,12 @@ def test_the_cli_exit_codes(repository_root: Path, write_files: FileWriter) -> N
     assert main(["check", directory_argument]) == 1
     assert main(["record", directory_argument]) == 0
     assert main(["check", directory_argument]) == 0
+
+
+def test_a_directory_git_cannot_read_crashes_instead_of_resetting_versions(tmp_path: Path) -> None:
+    (tmp_path / "greeting.md.j2").write_bytes(b"Hello.")
+
+    with pytest.raises(subprocess.CalledProcessError):
+        record(tmp_path)
+
+    assert not (tmp_path / "prompt_versions.json").exists()

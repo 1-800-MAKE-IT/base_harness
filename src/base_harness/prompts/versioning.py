@@ -17,8 +17,10 @@ Public names:
   ``git -C <directory> show HEAD:./prompt_versions.json`` with ``GIT_DIR`` and
   ``GIT_WORK_TREE`` removed from its environment. Git sets ``GIT_DIR`` for hooks, and
   in a linked worktree an inherited ``GIT_DIR`` makes ``-C`` resolve ``./`` against the
-  wrong root. A non-zero exit (no commit yet, the file not committed, or not a
-  repository) gives an empty manifest; otherwise the output is parsed.
+  wrong root. ``git rev-parse --git-dir`` runs first: when git cannot open the
+  repository, its raw ``CalledProcessError`` propagates (an empty manifest would reset
+  every version to 1). After that, a non-zero exit of ``show`` means no commit yet or
+  the file not committed, and gives an empty manifest; otherwise the output is parsed.
 - ``planned_manifest(committed, fingerprints) -> PromptVersionManifest`` (pure): an
   unchanged fingerprint keeps its committed entry; a changed one gets the committed
   version + 1 and the new fingerprint; a new name gets version 1; committed entries of
@@ -29,7 +31,8 @@ Public names:
   working-tree entry differs from the plan (missing, different or extra). Read-only.
 
 Errors: ``PromptManifestError`` for an invalid manifest, ``PromptRenderError`` for a
-dynamic include; Jinja errors in a template are raised raw.
+dynamic include; Jinja errors in a template are raised raw, ``TemplateNotFound`` for an
+include outside ``directory`` among them; ``CalledProcessError`` as described above.
 
 This module does NOT parse command lines or print (``versioning_cli`` does).
 """
@@ -89,6 +92,14 @@ def committed_manifest(directory: Path) -> PromptVersionManifest:
         if name not in ("GIT_DIR", "GIT_WORK_TREE")
     }
 
+    # A repository git cannot open must crash: read as empty, it would reset every version.
+    subprocess.run(
+        ["git", "-C", str(directory), "rev-parse", "--git-dir"],
+        stdout=subprocess.DEVNULL,
+        check=True,
+        env=git_environment,
+    )
+
     completed = subprocess.run(
         ["git", "-C", str(directory), "show", f"HEAD:./{MANIFEST_FILE_NAME}"],
         capture_output=True,
@@ -96,7 +107,7 @@ def committed_manifest(directory: Path) -> PromptVersionManifest:
         env=git_environment,
     )
 
-    # No commit yet, the manifest not committed, or not a repository: nothing is recorded.
+    # No commit yet, or the manifest is not committed: nothing is recorded.
     if completed.returncode != 0:
         return PromptVersionManifest()
 

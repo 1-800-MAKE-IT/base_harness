@@ -4,8 +4,9 @@ Contract under test (``models/model_client.py``), in order: a text reply gives u
 writes split by lifetime), cost, ledger record and events; a ``tool_use`` reply gives tool calls;
 a flat-usage ``max_tokens`` reply records its cache writes under the configured lifetime, then
 raises; two rate limits are retried (``max_retries=2``), a third raises ``ModelRateLimitError``
-from the SDK error after ``ModelCallFailed``; a reached budget sends nothing and emits nothing;
-one streamed round trip per surface, with the native model id on the wire. Prices are exact.
+from the SDK error after ``ModelCallFailed``; one streamed round trip per surface, with the
+native model id on the wire. Prices are exact. ``test_models_client_failures.py`` has the
+other failures.
 """
 
 from contextlib import AbstractContextManager, nullcontext
@@ -16,7 +17,6 @@ import pytest
 from anthropic.types import ToolParam
 
 from base_harness.errors import (
-    ModelBudgetExceededError,
     ModelOutputTruncatedError,
     ModelRateLimitError,
 )
@@ -167,16 +167,6 @@ async def test_rate_limits_are_retried_by_the_sdk_then_translated(
     assert len(server.journal.requests) == 3
     assert [type(event) for event in sink] == [ModelCallStarted, last_event]
     assert caught is None or isinstance(caught.value.__cause__, anthropic.RateLimitError)
-
-
-async def test_a_reached_budget_raises_before_any_request_reaches_the_server() -> None:
-    sink = RecordingSink()
-    ledger = RunBudgetLedger(RunBudgetSettings(max_model_calls=1))
-    ledger.reserve_model_call()
-    with FakeClaudeServer(ScriptedPolicy([])) as server, pytest.raises(ModelBudgetExceededError):
-        await call_model(anthropic_settings(server), model_request(ledger), sink)
-
-    assert (server.journal.requests, sink) == ((), [])
 
 
 @pytest.mark.parametrize("surface", list(ClaudeSurface))

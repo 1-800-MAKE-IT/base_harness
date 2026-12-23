@@ -39,7 +39,7 @@ docstring names the new owners (`RuntimeSettings.run_budget`, `runtime.RunBudget
 ```python
 class RunBudgetLedger:
     def __init__(self, settings: RunBudgetSettings) -> None
-    def reserve_model_call(self) -> None
+    def reserve_model_call(self, *, is_priced: bool) -> None
     def record_usage(self, usage: TokenUsage, estimated_cost: float | None) -> None
     @property
     def model_call_count(self) -> int
@@ -48,7 +48,10 @@ class RunBudgetLedger:
     @property
     def estimated_cost(self) -> float
 ```
-- `reserve_model_call` raises `ModelBudgetExceededError` when any cap is **already
+- `reserve_model_call` first checks the price, so no unpriced call is ever paid for.
+  When `is_priced` is false and `max_estimated_cost` is set, it raises
+  `ConfigurationError("No price for this model, so the cost cap cannot be enforced.", hint="Add the model's price to the provider settings.")`.
+- It then raises `ModelBudgetExceededError` when any cap is **already
   reached**. The checks are, in this order:
   1. `model_call_count >= max_model_calls`;
   2. total input tokens `>= max_input_tokens`;
@@ -60,11 +63,7 @@ class RunBudgetLedger:
     its details are `{"cap": <field name>, "limit": <limit>}`, and its hint is the
     class default (core.md): `"Raise the run budget in the runtime settings, or simplify the task."`.
   - Otherwise it increments the call count.
-- `record_usage` first checks the price. When `estimated_cost is None` and
-  `max_estimated_cost` is set, it raises before recording anything: `ConfigurationError("No price for this model, so
-  the cost cap cannot be enforced.", hint="Add the model's price to the provider
-  settings.")`.
-  Otherwise it adds the usage, and the cost when it is not `None`.
+- `record_usage` adds the usage, and the cost when it is not `None`. It raises nothing.
 - No lock: one ledger lives in one event loop, and nothing awaits between a check and
   its update. The docstring says so.
 
@@ -123,7 +122,7 @@ Re-export exactly: `AgentRuntimeOverrides`, `RunSettings`, `RunBudgetSettings`,
 - `test_runtime_run_budget_ledger.py` has 3 tests:
   1. each cap raises when reached (parametrised over the 4 caps);
   2. usage and cost accumulate;
-  3. an unknown price with a cost cap raises `ConfigurationError`.
+  3. an unpriced call under a cost cap is refused at the reservation.
 - `test_runtime_runnable_config.py` has 4 tests:
   1. the root config holds `thread_id` and a fresh context;
   2. a child extends the agent path, keeps the same thread and the same ledger object,

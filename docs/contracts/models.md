@@ -62,7 +62,8 @@ That makes at most 2 cache markers.
 `translate_model_error(error: Exception, provider: ModelProvider) -> HarnessError | None`
 checks in this order:
 1. `provider.translate_provider_error(error)`, if it returns an error;
-2. `anthropic.AuthenticationError` or `PermissionDeniedError` → `ModelAuthenticationError`;
+2. `anthropic.AuthenticationError`, `PermissionDeniedError` or `CredentialsError` (a
+   credential source that cannot be read) → `ModelAuthenticationError`;
 3. `NotFoundError` → `ModelNotFoundError`;
 4. `RateLimitError` → `ModelRateLimitError`;
 5. `InternalServerError`, which includes `OverloadedError` (status ≥ 500), or any
@@ -93,14 +94,19 @@ Clocks: every event's `occurred_at` is `time.time()`. Latency is measured with
 `time.perf_counter()` around step 4.
 
 `call` does these steps in order:
-1. `request.budget.reserve_model_call()` (it may raise `ModelBudgetExceededError`).
+1. `request.budget.reserve_model_call(is_priced=provider.price_table.price_for(settings.model_identifier) is not None)`.
+   It may raise `ModelBudgetExceededError`, or `ConfigurationError` for an unpriced model
+   under a cost cap. Nothing is sent and no event is emitted in either case.
 2. It emits `ModelCallStarted` (`message_count=len(request.messages)`).
 3. `parameters = build_request_parameters(request, native_model_identifier=provider.native_model_identifier(settings.model_identifier))`.
 4. `async with provider.messages.stream(**parameters) as stream: message = await stream.get_final_message()`
    (always streaming, one code path). On an exception it translates the error; if the
    result is `None` it re-raises, with no event. Otherwise it emits `ModelCallFailed`
    (`error_code=translated.error_code`) and raises the translated error `from` the
-   original.
+   original. For an `APIConnectionError` it first sets `error.__cause__ = None`: the HTTP
+   library's error beneath it can quote an API key (a key with a trailing newline gives
+   `Illegal header value b'Bearer ...'`), and the SDK's own message already states the
+   reason, redacted.
 5. It builds the usage:
    `TokenUsage(input_tokens=u.input_tokens, output_tokens=u.output_tokens, cache_creation_five_minutes_input_tokens=..., cache_creation_one_hour_input_tokens=..., cache_read_input_tokens=u.cache_read_input_tokens or 0)`.
    The two cache-write fields come from `u.cache_creation.ephemeral_5m_input_tokens` and
@@ -116,9 +122,7 @@ Clocks: every event's `occurred_at` is `time.time()`. Latency is measured with
    - `tool_call_names`;
    - `request_identifier=stream.request_id`.
 
-   Then `request.budget.record_usage(usage, cost)`. It comes after the event, so a paid
-   call always reaches the trace and the metrics, even when the ledger then raises (for
-   example a cost cap with an unpriced model).
+   Then `request.budget.record_usage(usage, cost)`.
 9. Stop reasons:
    - `"max_tokens"` raises
      `ModelOutputTruncatedError(f"The reply hit max_tokens ({settings.max_tokens}) before it finished.")`;
@@ -172,5 +176,9 @@ Re-export exactly: `PromptCachingSettings`, `ModelSettings`, `ModelRequest`,
   4. parametrised: `rate_limited()` twice, then success, with `max_retries=2`, succeeds
      (SDK retries); `rate_limited()` three times raises `ModelRateLimitError`, chained
      `from` the SDK error, after a `ModelCallFailed` event;
-  5. a reached budget raises before any request reaches the server;
-  6. one round trip per surface (parametrised over 3).
+  5. one round trip per surface (parametrised over 3).
+- `tests/integration/models/test_models_client_failures.py`, against `FakeClaudeServer`:
+  1. parametrised: a refusal and a full context window raise their errors;
+  2. an API key with a trailing newline never appears in the formatted traceback;
+  3. parametrised: a reached cap, and a cost cap with an unpriced model, raise before any
+     request reaches the server and before any event.

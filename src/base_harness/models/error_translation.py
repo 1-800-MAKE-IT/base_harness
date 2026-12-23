@@ -43,6 +43,7 @@ from anthropic import (
     AuthenticationError,
     BadRequestError,
     ContentTooLargeError,
+    CredentialsError,
     InternalServerError,
     NotFoundError,
     PermissionDeniedError,
@@ -67,7 +68,7 @@ from base_harness.providers import ModelProvider
 # ---- Anthropic rules 2-8, in check order ----
 
 _ANTHROPIC_ERROR_RULES: tuple[tuple[tuple[type[Exception], ...], type[ModelError]], ...] = (
-    ((AuthenticationError, PermissionDeniedError), ModelAuthenticationError),
+    ((AuthenticationError, PermissionDeniedError, CredentialsError), ModelAuthenticationError),
     ((NotFoundError,), ModelNotFoundError),
     ((RateLimitError,), ModelRateLimitError),
     ((InternalServerError,), ModelOverloadedError),

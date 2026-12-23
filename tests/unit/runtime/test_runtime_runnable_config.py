@@ -57,9 +57,9 @@ def test_root_config_holds_the_thread_and_a_fresh_context() -> None:
     assert other_context.run_identifier != context.run_identifier
     assert other_context.budget is not context.budget
 
-    context.budget.reserve_model_call()
+    context.budget.reserve_model_call(is_priced=True)
     with pytest.raises(ModelBudgetExceededError):
-        context.budget.reserve_model_call()
+        context.budget.reserve_model_call(is_priced=True)
 
 
 def test_child_extends_the_path_and_keeps_thread_and_ledger() -> None:

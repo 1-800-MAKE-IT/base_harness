@@ -5,26 +5,20 @@ Contract
 ``class ClaudeModelClient(provider: ModelProvider, events: EventDispatcher)``:
 - ``provider`` (property): the injected provider.
 - ``async call(request: ModelRequest) -> ModelResponse`` does these steps in order:
-  1. ``request.budget.reserve_model_call()`` (may raise ``ModelBudgetExceededError``);
+  1. reserves the call in the budget, which may raise before anything is sent;
   2. emits ``ModelCallStarted`` (``message_count=len(request.messages)``);
   3. ``build_request_parameters`` for the provider's native id of the model;
   4. ``async with provider.messages.stream(**parameters) as stream`` and
      ``await stream.get_final_message()`` (always streaming). An exception is
-     translated: ``None`` re-raises the original with no event; otherwise it emits
-     ``ModelCallFailed`` and raises the translated error ``from`` the original;
-  5. ``TokenUsage``: the cache writes come from ``usage.cache_creation`` (5m and 1h);
-     without it, all of ``cache_creation_input_tokens or 0`` goes to the field of the
-     configured ``prompt_caching.time_to_live``;
-  6. ``cost = provider.price_table.cost_of(model, usage)``;
-  7. ``{"role": "assistant", "content": [block.model_dump(mode="json",
-     exclude_none=True), ...]}``;
+     translated: ``None`` re-raises it; otherwise ``ModelCallFailed`` is emitted and the
+     translated error raised ``from`` it, without the HTTP error beneath it;
+  5. ``TokenUsage``, with cache writes per lifetime; a reply without that split counts
+     them all under the configured ``prompt_caching.time_to_live``;
+  6-7. the cost, and the assistant message as plain block dicts;
   8. emits ``ModelCallCompleted`` (preview, tool call names, ``stream.request_id``),
-     then ``request.budget.record_usage(usage, cost)``, so a paid call always reaches
-     the trace and the metrics even when the ledger then raises;
-  9. after the events and the budget record, raises ``ModelOutputTruncatedError``
-     (``"max_tokens"``), ``ModelRefusalError`` (``"refusal"``) or
-     ``ModelContextWindowExceededError`` (``"model_context_window_exceeded"``), each
-     with its class's default hint and no details;
+     then ``request.budget.record_usage(usage, cost)``;
+  9. raises ``ModelOutputTruncatedError``, ``ModelRefusalError`` or
+     ``ModelContextWindowExceededError`` for the stop reasons that end the call;
   10. returns ``ModelResponse(message, tool calls, usage, stop_reason)``.
 
 Clocks: events use ``time.time()``; latency is ``time.perf_counter()`` around step 4.
@@ -37,6 +31,8 @@ agent does with a response.
 
 import time
 from typing import Any, cast
+
+from anthropic import APIConnectionError
 
 from base_harness.errors import (
     ModelContextWindowExceededError,
@@ -83,7 +79,8 @@ class ClaudeModelClient:
         provider_name = self._provider.provider_name
 
         # ---- 1. Reserve the call in the run budget ----
-        request.budget.reserve_model_call()
+        is_priced = self._provider.price_table.price_for(model_identifier) is not None
+        request.budget.reserve_model_call(is_priced=is_priced)
 
         # ---- 2. Started ----
         self._events.emit(
@@ -123,6 +120,11 @@ class ClaudeModelClient:
                     latency_seconds=time.perf_counter() - started_at,
                 )
             )
+
+            # The HTTP error beneath it can quote the API key; the SDK's message is redacted.
+            if isinstance(error, APIConnectionError):
+                error.__cause__ = None
+
             raise translated from error
 
         latency_seconds = time.perf_counter() - started_at
@@ -178,7 +180,6 @@ class ClaudeModelClient:
             )
         )
 
-        # After the event, so a paid call always reaches the trace and metrics.
         request.budget.record_usage(usage, cost)
 
         # ---- 9. Stop reasons that end the call ----

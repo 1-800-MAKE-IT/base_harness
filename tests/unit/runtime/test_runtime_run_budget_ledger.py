@@ -6,8 +6,8 @@ Contract under test
   each of the four caps, with details ``{"cap": <field name>, "limit": <limit>}``. The
   input-token total sums the plain, both cache-creation and the cache-read counts.
 - ``record_usage`` adds each call's usage, and its cost when the cost is not ``None``.
-- ``record_usage`` with no price (``None``) while a cost cap is set raises
-  ``ConfigurationError`` and records nothing.
+- ``reserve_model_call(is_priced=False)`` while a cost cap is set raises
+  ``ConfigurationError`` and counts nothing.
 """
 
 import pytest
@@ -59,11 +59,11 @@ def test_each_cap_raises_when_reached(
     limit: float,
 ) -> None:
     ledger = RunBudgetLedger(settings)
-    ledger.reserve_model_call()
+    ledger.reserve_model_call(is_priced=True)
     ledger.record_usage(usage, estimated_cost)
 
     with pytest.raises(ModelBudgetExceededError) as caught:
-        ledger.reserve_model_call()
+        ledger.reserve_model_call(is_priced=True)
 
     assert caught.value.details == {"cap": cap_name, "limit": limit}
 
@@ -82,10 +82,10 @@ def test_usage_and_cost_accumulate() -> None:
     assert ledger.estimated_cost == 0.75
 
 
-def test_unknown_price_with_a_cost_cap_raises() -> None:
+def test_an_unpriced_call_under_a_cost_cap_is_refused_before_it_is_made() -> None:
     ledger = RunBudgetLedger(RunBudgetSettings(max_estimated_cost=1.0))
 
     with pytest.raises(ConfigurationError, match="cost cap cannot be enforced"):
-        ledger.record_usage(TokenUsage(input_tokens=3), None)
+        ledger.reserve_model_call(is_priced=False)
 
-    assert ledger.usage == TokenUsage.ZERO
+    assert ledger.model_call_count == 0
