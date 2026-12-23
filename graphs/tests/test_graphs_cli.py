@@ -37,7 +37,7 @@ VERIFIER_MARKER = "strict reviewer"
 
 def scripted_model() -> RoutedPolicy:
     finding = {"question": "Units per region?", "answer": "South sold 188."}
-    report = {"title": "Units by region", "summary": "South leads.", "key_points": ["South: 188"]}
+    report = {"title": "Units → region", "summary": "South leads.", "key_points": ["South: 188"]}
     verdict = json.dumps({"approved": True, "feedback": ""})
 
     return RoutedPolicy(
@@ -86,10 +86,15 @@ def test_run_prints_the_report_and_delegates_real_sql(tmp_path: Path) -> None:
     result, journal = run_command(tmp_path)
 
     assert result.exit_code == 0
-    assert (
-        "Units by region\nSouth leads.\n- South: 188\n\nclaude-opus-5-5: 7 calls" in result.stdout
-    )
+    assert "Units → region\nSouth leads.\n- South: 188\n\nclaude-opus-5-5: 7 calls" in result.stdout
     assert result.stdout.splitlines()[-1].startswith("total: 7 calls, 70 input tokens")
+
+    analyst_request, reporter_request = (
+        next(request for request in journal.requests if marker in request.system_text)
+        for marker in ("You are analyst.", "You are reporter.")
+    )
+    assert "Units per region?" in str(analyst_request.messages[0])
+    assert "South sold 188." in str(reporter_request.messages[0])
 
     tool_results = {
         str(block["content"]) for request in journal.requests for block in request.last_tool_results

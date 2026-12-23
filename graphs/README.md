@@ -11,8 +11,7 @@ question about a small sales database:
 
 ```
 uv run harness-graphs create-sample-database sales.sqlite
-uv run harness-graphs run "Which region sold the most units?" \
-    --provider-config graphs/configs/providers/anthropic.yaml --database sales.sqlite
+uv run harness-graphs run "Which region sold the most units?" --provider-config graphs/configs/providers/anthropic.yaml --database sales.sqlite
 ```
 
 `run` calls the real model and costs money. Use `bedrock.yaml` for Amazon Bedrock. `--model`

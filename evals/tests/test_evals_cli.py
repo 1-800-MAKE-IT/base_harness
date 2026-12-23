@@ -3,9 +3,9 @@
 Contract under test (``cli.py`` and everything it composes)
 ----------------------------------------------------------
 A two-case suite runs the real workflow and the real judge agent, with scripted model
-replies per agent. The judge scores one case 5 and the other 2, so the command prints one
-PASS and one FAIL, writes the JSON report and exits with 1. The judge reads the report the
-workflow wrote for that case.
+replies per agent. The judge scores one case 4, the pass mark, and the other 2, so the
+command prints one PASS and one FAIL, writes the JSON report and exits with 3. The judge
+reads the report the workflow wrote for that case.
 """
 
 import json
@@ -56,7 +56,7 @@ def scripted_model() -> RoutedPolicy:
             ),
             "You are judge.": ScriptedPolicy(
                 [
-                    emit_output_reply({"score": 5, "reasoning": "Correct."}),
+                    emit_output_reply({"score": 4, "reasoning": "Correct."}),
                     emit_output_reply({"score": 2, "reasoning": "Wrong."}),
                 ]
             ),
@@ -81,9 +81,9 @@ def test_run_scores_each_case_and_fails_the_suite_on_a_low_score(tmp_path: Path)
         result = CliRunner().invoke(main, ["run", *paths], catch_exceptions=False)
 
     server.journal.assert_no_failures()
-    assert result.exit_code == 1
+    assert result.exit_code == 3
     assert result.stdout.splitlines()[:4] == [
-        "good_case  score 5/5  PASS",
+        "good_case  score 4/5  PASS",
         "bad_case  score 2/5  FAIL",
         "pass rate: 50%",
         "claude-opus-5-5: 10 calls, 100 input tokens (0 cache reads), 50 output tokens, "

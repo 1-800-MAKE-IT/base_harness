@@ -1,12 +1,13 @@
 [project]
 name = "base-harness-evals"
 version = "0.1.0"
-description = "Configurable AI-as-a-judge evaluation CLI for base-harness agents and workflows. Nothing imports this package."
+description = "AI-as-a-judge evals of the base-harness example workflow. Nothing imports this package."
 readme = "README.md"
 authors = [{ name = "1-800-MAKE-IT" }]
 requires-python = ">=3.13"
 dependencies = [
     "base-harness",
+    "base-harness-graphs",
     "click>=8.3",
 ]
 
@@ -15,6 +16,7 @@ harness-evals = "harness_evals.cli:main"
 
 [tool.uv.sources]
 base-harness = { workspace = true }
+base-harness-graphs = { workspace = true }
 
 [tool.uv.build-backend]
 module-name = "harness_evals"

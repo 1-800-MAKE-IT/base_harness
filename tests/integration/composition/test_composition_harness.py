@@ -5,7 +5,8 @@ Contract under test (``composition/harness.py``)
 Against ``FakeClaudeServer``, ``open_harness`` yields a ``Harness`` whose
 ``agent_dependencies`` construct a working ``ReactAgent``. A run under ``root_config``
 reaches every configured sink: ``metrics.finish_run`` reports the run's usage, and the
-JSONL file holds its events once the harness is closed.
+JSONL file holds its events. ``root_config`` applies the configured run budget, and closing
+the harness closes the provider's SDK client.
 """
 
 import json
@@ -17,6 +18,7 @@ from base_harness.agents import AgentSettings, ReactAgent
 from base_harness.checkpointing import CheckpointerKind, CheckpointerSettings
 from base_harness.composition import RuntimeSettings, open_harness
 from base_harness.config import HarnessDataModel
+from base_harness.errors import ModelBudgetExceededError
 from base_harness.models import ModelSettings
 from base_harness.observability import ObservabilitySettings
 from base_harness.providers import AnthropicProviderSettings
@@ -40,7 +42,7 @@ async def test_an_opened_harness_runs_an_agent_and_feeds_every_sink(tmp_path: Pa
     settings = RuntimeSettings(
         observability=ObservabilitySettings(jsonl_event_path=event_path),
         checkpointer=CheckpointerSettings(kind=CheckpointerKind.NONE),
-        run_budget=RunBudgetSettings(max_model_calls=5),
+        run_budget=RunBudgetSettings(max_model_calls=1),
     )
     agent_settings = AgentSettings(
         name="counter",
@@ -67,9 +69,20 @@ async def test_an_opened_harness_runs_an_agent_and_feeds_every_sink(tmp_path: Pa
             config = harness.root_config(thread_id=ThreadId("thread-1"), run_settings=RunSettings())
             result = await agent.run("Count the apples.", config)
             metrics = harness.metrics.finish_run(read_run_context(config).run_identifier)
+            client = harness.agent_dependencies.model_client.provider.messages._client
+
+            with pytest.raises(ModelBudgetExceededError):
+                await agent.run("Count them again.", config)
 
     server.journal.assert_no_failures()
     assert result.output == Answer(total=3)
     assert metrics.total_usage == TokenUsage(input_tokens=10, output_tokens=5)
     events = [json.loads(line) for line in event_path.read_text(encoding="utf-8").splitlines()]
-    assert len(events) == 5
+    assert [event["event"] for event in events][:5] == [
+        "agent_run_started",
+        "model_call_started",
+        "model_call_completed",
+        "structured_output_accepted",
+        "agent_run_finished",
+    ]
+    assert client.is_closed()

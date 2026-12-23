@@ -188,12 +188,14 @@ version = "0.1.0"
 source = { editable = "evals" }
 dependencies = [
     { name = "base-harness" },
+    { name = "base-harness-graphs" },
     { name = "click" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "base-harness", editable = "." },
+    { name = "base-harness-graphs", editable = "graphs" },
     { name = "click", specifier = ">=8.3" },
 ]
 

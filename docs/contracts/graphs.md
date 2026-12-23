@@ -72,25 +72,33 @@ def build_agents(settings: WorkflowSettings, dependencies: AgentDependencies) ->
     # analyst = SupervisorAgent(settings.analyst, subagents=[sql_analyst], output_model=Analysis, dependencies=...)
     # reporter = GatedReactAgent(settings.reporter, settings.reporter_gate, output_model=Report, dependencies=...)
 
+@asynccontextmanager
+async def open_sales_analysis(settings: WorkflowSettings, provider_settings: ProviderSettings, *,
+                              database_path: Path, extra_prompt_directories: Sequence[Path],
+                              ) -> AsyncIterator[tuple[Harness, CompiledStateGraph]]
+
 @dataclass(frozen=True, slots=True)
 class WorkflowRunResult:
     report: Report
     metrics: MetricsSnapshot
 
 async def run_sales_analysis(*, question: str, settings: WorkflowSettings, provider_settings: ProviderSettings,
-                             database_path: Path, thread_id: ThreadId, run_settings: RunSettings) -> WorkflowRunResult
+                             database_path: Path, run_settings: RunSettings) -> WorkflowRunResult
 ```
-`run_sales_analysis` does these steps in order:
+`open_sales_analysis` is the one place that assembles the workflow; the evals use it too.
 1. `async with open_harness(...) as harness`, with:
    - `tool_definitions=()`;
    - `provided_tool_configurations={ToolName("sqlite_query"): SqliteQueryConfiguration(database_path=database_path)}`
      (a run-time value, so it comes from the CLI and not from the YAML);
-   - `prompt_directories=[graphs_prompt_directory()]`;
+   - `prompt_directories=[*extra_prompt_directories, graphs_prompt_directory()]`;
    - `skills_directory=graphs_skills_directory()`.
-2. `build_agents` and `build_sales_analysis_workflow(..., checkpointer=harness.checkpointer)`.
-3. `config = harness.root_config(thread_id=thread_id, run_settings=run_settings)`, then
+2. It yields `harness` and
+   `build_sales_analysis_workflow(..., checkpointer=harness.checkpointer)` over `build_agents`.
+
+`run_sales_analysis` does these steps in order, inside `open_sales_analysis(..., extra_prompt_directories=())`:
+1. `config = harness.root_config(thread_id=new_thread_id(), run_settings=run_settings)`, then
    `final = await workflow.ainvoke(initial_state(question), config)`.
-4. It returns `WorkflowRunResult(Report.model_validate_json(json.dumps(final["report"]), strict=True), harness.metrics.finish_run(read_run_context(config).run_identifier))`.
+2. It returns `WorkflowRunResult(Report.model_validate_json(json.dumps(final["report"]), strict=True), harness.metrics.finish_run(read_run_context(config).run_identifier))`.
 
 ### `sample_database.py` (target 90 lines)
 `create_sample_database(path: Path) -> None` creates a new SQLite file.
@@ -113,19 +121,20 @@ No randomness.
 ### `cli.py` (target 110 lines), with Click
 - `main` is the `click.group()`.
 - `create-sample-database PATH` calls `create_sample_database` and prints the path.
-- `run QUESTION --provider-config PATH --database PATH [--thread-id TEXT] [--run-label TEXT] [--model MODEL_ID]`.
+- `run QUESTION --provider-config PATH --database PATH [--run-label TEXT] [--model MODEL_ID]`.
   `--provider-config` and `--database` are required
-  `click.Path(exists=True, dir_okay=False, path_type=Path)` options; the other three are
+  `click.Path(exists=True, dir_okay=False, path_type=Path)` options; the other two are
   optional strings whose absence is `None`. It does these steps in order:
   1. `settings = load_workflow_settings()`, and
      `provider_settings = load_settings(provider_config, ProviderSettingsDocument).provider`.
-  2. `thread_id` is `ThreadId(thread_id)` when given, otherwise `new_thread_id()`.
-  3. `run_settings = RunSettings(run_label=run_label, default_overrides=AgentRuntimeOverrides(model_identifier=validate_model_identifier(model) if model else None))`.
+  2. `run_settings = RunSettings(run_label=run_label, default_overrides=AgentRuntimeOverrides(model_identifier=validate_model_identifier(model) if model else None))`.
      This is the cascade demo: one flag reaches every agent and subagent through
      `RunnableConfig`.
-  4. `asyncio.run(run_sales_analysis(...))`.
-  5. It prints the report title, the summary and the key points as `- ` lines, then a
-     blank line, then `metrics.summary_lines()`.
+  3. `asyncio.run(run_sales_analysis(...))`.
+  4. It prints the report title, the summary and the key points as `- ` lines, then a
+     blank line, then `metrics.summary_lines()`, in one `click.echo` of UTF-8 bytes (a
+     redirected Windows stdout uses the system code page, which cannot encode every
+     character of a paid report).
   - A `HarnessError` prints `error.render()` to stderr (`click.echo(..., err=True)`) and
     exits with code 1 (`raise SystemExit(1) from error`). Every other exception
     propagates.
@@ -201,7 +210,8 @@ No randomness.
   `RoutedPolicy` keyed by each agent's system-prompt marker (`You are <name>.`), and a
   provider config file pointing at the fake `base_url`:
   1. `run` exits 0, prints the report and the summary lines, and the journal shows a
-     `sqlite_query` tool result and a `delegate_to_sql_analyst` call;
+     `sqlite_query` tool result and a `delegate_to_sql_analyst` call, the plan in the analyst's request and the findings
+     in the reporter's;
   2. `--model claude-sonnet-5-5` makes every agent and subagent request on the wire use
      that model, while the verifier request keeps the gate's own `claude-opus-5-5` (run
      overrides do not apply to the gate, agents.md).

@@ -59,15 +59,13 @@ class SuiteResult:
 async def run_suite(suite: EvalSuiteSettings, *, workflow_settings: WorkflowSettings,
                     provider_settings: ProviderSettings, database_path: Path) -> SuiteResult
 ```
-`run_suite` uses **one** harness for the whole suite:
-1. `open_harness(workflow_settings.runtime, provider_settings, tool_definitions=(), provided_tool_configurations=<sqlite config, as graphs does>, prompt_directories=[evals_prompt_directory(), graphs_prompt_directory()], skills_directory=graphs_skills_directory())`.
-2. It builds the agents (`harness_graphs.composition.build_agents`), the workflow and the
-   judge: `ReactAgent(suite.judge, output_model=JudgeVerdict, ...)`.
+`run_suite` opens the workflow **once** for the whole suite:
+1. `open_sales_analysis(workflow_settings, provider_settings, database_path=database_path, extra_prompt_directories=[evals_prompt_directory()]) as (harness, workflow)`
+   (graphs.md).
+2. It builds the judge: `ReactAgent(suite.judge, output_model=JudgeVerdict, ...)`.
 3. For each case, sequentially, under a fresh
    `config = harness.root_config(thread_id=new_thread_id(), run_settings=RunSettings())`:
-   1. `final = await workflow.ainvoke(initial_state(case.question), config)`, where
-      `workflow = build_sales_analysis_workflow(..., checkpointer=harness.checkpointer)`
-      is built once;
+   1. `final = await workflow.ainvoke(initial_state(case.question), config)`;
    2. `verdict = (await judge.run(judge_task(case, final["report"]), config)).output`;
    3. `passed = verdict.score >= suite.pass_threshold`;
    4. `harness.metrics.finish_run(read_run_context(config).run_identifier)` drops the
@@ -95,10 +93,11 @@ required: the first three are `click.Path(exists=True, dir_okay=False, path_type
 `--output` is `click.Path(dir_okay=False, path_type=Path)`. It:
 1. loads the suite (`load_settings(suite, EvalSuiteSettings)`), the workflow settings
    (`load_workflow_settings()`) and the provider settings
-   (`load_settings(provider_config, ProviderSettingsDocument).provider`);
+   (`load_settings(provider_config, ProviderSettingsDocument).provider`), then opens and
+   closes `--output` for appending, so a bad path fails before any paid call;
 2. runs `asyncio.run(run_suite(...))`;
 3. prints `render_report` and writes the JSON;
-4. exits 0 when every case passed, otherwise 1.
+4. exits 0 when every case passed, otherwise 3 (Python itself uses 1 for a raw exception).
 
 A `HarnessError` prints `error.render()` to stderr (`click.echo(..., err=True)`) and
 exits with code 2 (`raise SystemExit(2) from error`). Every other exception propagates.
@@ -146,6 +145,6 @@ exits with code 2 (`raise SystemExit(2) from error`). Every other exception prop
 ### Tests (`evals/tests/`)
 - `test_evals_judge.py` has 1 test: `judge_task` lists every fact and the report JSON.
 - `test_evals_cli.py` has 1 test, with the root fixture `restored_logging`: `CliRunner` with `FakeClaudeServer` (a `RoutedPolicy`
-  over the workflow agents and the judge marker) and a 2-case suite, where one scores 5
-  and one scores 2. It checks that the exit code is 1, the report lines are printed and
+  over the workflow agents and the judge marker) and a 2-case suite, where one scores 4, the pass mark,
+  and one scores 2. It checks that the exit code is 3, the report lines are printed and
   the JSON file is written.

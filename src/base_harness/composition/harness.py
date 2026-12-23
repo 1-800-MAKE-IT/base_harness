@@ -4,7 +4,7 @@ Contract
 --------
 Public names:
 - ``Harness``: a frozen, slotted dataclass of the opened collaborators: ``settings``,
-  ``provider``, ``events``, ``metrics``, ``checkpointer`` (``None`` for kind ``none``) and
+  ``metrics``, ``checkpointer`` (``None`` for kind ``none``) and
   ``agent_dependencies`` (what every agent is constructed with).
   - ``root_config(*, thread_id, run_settings) -> RunnableConfig``: the root config of a
     new run, with a fresh run identifier and a fresh budget from ``settings.run_budget``.
@@ -47,7 +47,7 @@ from base_harness.observability import (
     configure_logging,
 )
 from base_harness.prompts import PromptLibrary, default_prompt_directory
-from base_harness.providers import ModelProvider, ProviderSettings, build_model_provider
+from base_harness.providers import ProviderSettings, build_model_provider
 from base_harness.runtime import RunSettings, build_root_runnable_config
 from base_harness.skills import load_skill_catalogue
 from base_harness.tool_library import LIBRARY_TOOLS
@@ -62,8 +62,6 @@ class Harness:
     """Everything an application needs to construct agents and start runs."""
 
     settings: RuntimeSettings
-    provider: ModelProvider
-    events: EventDispatcher
     metrics: MetricsRegistry
     checkpointer: BaseCheckpointSaver[str] | None
     agent_dependencies: AgentDependencies
@@ -129,4 +127,4 @@ async def open_harness(
             events=events,
         )
 
-        yield Harness(settings, provider, events, metrics, checkpointer, agent_dependencies)
+        yield Harness(settings, metrics, checkpointer, agent_dependencies)

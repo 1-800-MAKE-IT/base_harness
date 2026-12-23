@@ -280,9 +280,9 @@ proportionate: one adversarial review plus one verification round per work packa
 | N1 models | committed, G2 done | 5f7660e | `ClaudeModelClient.call`; usage recorded after the completed event; TTL-correct cache writes |
 | Whole-library review of L1–L5 | done, fixes committed | this commit's two parents | unpriced calls refused before paying; API key kept out of tracebacks; uncalled code cut; metrics covered |
 | N4 agents, library templates | committed, G2 done | this commit | the four agents; one call-cap rule; output stored in the form its model accepts back |
-| N5 composition | committed; reviewed together with N6 | this commit | `open_harness`, `RuntimeSettings` |
-| N6 graphs | committed; adversarial review with N5 and N7 | this commit | the example workflow and its CLI |
-| N7 evals | committed; adversarial review with N5 and N6 | this commit | suite, judge, runner and CLI |
+| N5 composition | committed; G2 done | 48817ac, then the review fixes | `open_harness`, `RuntimeSettings` |
+| N6 graphs | committed; G2 done | 35423b9, then the review fixes | the example workflow and its CLI |
+| N7 evals | committed; G2 done | 1bd964b, then the review fixes | suite, judge, runner and CLI |
 
 ## 8. Decision log (append-only)
 

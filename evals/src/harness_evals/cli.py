@@ -7,9 +7,12 @@ Contract
   case of the suite, prints the report and writes it as JSON to ``--output``. All four
   options are required.
 
-Exit codes: 0 when every case passed, 1 when any case failed, 2 when the suite could not
+``--output`` is opened before the first model call, so a path that cannot be written fails
+before anything is paid for.
+
+Exit codes: 0 when every case passed, 3 when any case failed, 2 when the suite could not
 finish (a ``HarnessError``, printed to stderr with ``error.render()``). Every other
-exception, such as a wrong config file, propagates raw.
+exception, such as a wrong config file, propagates raw, which Python reports as 1.
 """
 
 import asyncio
@@ -44,6 +47,7 @@ def run(suite: Path, provider_config: Path, database: Path, output: Path) -> Non
     suite_settings = load_settings(suite, EvalSuiteSettings)
     workflow_settings = load_workflow_settings()
     provider_settings = load_settings(provider_config, ProviderSettingsDocument).provider
+    output.open("a", encoding="utf-8").close()
 
     try:
         result = asyncio.run(
@@ -62,4 +66,4 @@ def run(suite: Path, provider_config: Path, database: Path, output: Path) -> Non
     write_report_json(result, output)
 
     if not all(case.passed for case in result.cases):
-        raise SystemExit(1)
+        raise SystemExit(3)

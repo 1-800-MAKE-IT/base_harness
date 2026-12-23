@@ -35,3 +35,4 @@ htmlcov/
 *.db-shm
 logs/
 reports/
+eval_report.json

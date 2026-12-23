@@ -374,8 +374,6 @@ class RuntimeSettings(HarnessSettings):
 @dataclass(frozen=True, slots=True)
 class Harness:
     settings: RuntimeSettings
-    provider: ModelProvider
-    events: EventDispatcher
     metrics: MetricsRegistry
     checkpointer: BaseCheckpointSaver[str] | None
     agent_dependencies: AgentDependencies
@@ -417,7 +415,8 @@ Re-exports `RuntimeSettings`, `Harness` and `open_harness`.
 `integration/composition/test_composition_harness.py` has 1 test: `open_harness` against
 `FakeClaudeServer` (anthropic settings with the fake `base_url`) runs a `ReactAgent` under
 `root_config`, `metrics.finish_run(run_id)` reports its usage, and the JSONL file set in the
-settings holds the run's events.
+settings holds the run's events. The configured run budget stops a second model call, and
+the provider's SDK client is closed once the block ends.
 
 `open_harness` configures process logging, so every test that calls it uses the fixture
 `restored_logging`. It moves unchanged from `test_observability_logging_configuration.py` to
