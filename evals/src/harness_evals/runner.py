@@ -1,36 +1,42 @@
-"""Runs an eval suite: the example workflow answers each case and the judge scores it.
+"""Runs an eval suite: any workflow answers each case and the judge scores it.
 
 Contract
 --------
 Public names:
 - ``CaseResult``: one case's ``score``, ``passed``, ``reasoning`` and ``report_json``.
-- ``SuiteResult``: every ``CaseResult`` in suite order, the ``pass_rate`` (0 to 1) and the
-  process-wide ``metrics``, workflow and judge together.
-- ``async run_suite(suite, *, workflow_settings, provider_settings, database_path) ->
-  SuiteResult``: opens the workflow once (one harness), then runs the cases one after
-  another. Each case has its own thread, run identifier and budget, shared
-  by its workflow and its judge.
-- ``evals_prompt_directory()``: this package's prompts directory.
+- ``SuiteResult``: every ``CaseResult`` in suite order, the ``pass_rate`` (0 to 1), the
+  process-wide ``metrics`` (workflow and judge together, prompt versions included) and the
+  application's ``git_commit``.
+- ``AnswerQuestion``: the workflow under test, as one async function ``(question, config)
+  -> report JSON``. It must run under ``config``, which carries the case's thread and budget.
+- ``async run_suite(suite, *, harness, answer_question) -> SuiteResult``: runs the cases one
+  after another on the caller's open harness. Each case has its own thread, run identifier
+  and budget, shared by its workflow and its judge.
+- ``evals_prompt_directory()``: this package's prompts directory, which the caller adds to
+  its harness so that the judge finds its prompt.
 
 Errors propagate unchanged and stop the suite: a case that cannot run is not a low score.
 
-This module does NOT print or write results (``report.py`` does).
+This module does NOT know any workflow (``cli.py`` does) or print results (``report.py``
+does).
 """
 
 import importlib.resources
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from langchain_core.runnables import RunnableConfig
+
 from base_harness.agents import ReactAgent
+from base_harness.composition import Harness
 from base_harness.observability import MetricsSnapshot
-from base_harness.providers import ProviderSettings
 from base_harness.runtime import RunSettings, read_run_context
 from base_harness.types import new_thread_id
 from harness_evals.judge import JudgeVerdict, judge_task
 from harness_evals.suite_settings import EvalSuiteSettings
-from harness_graphs.composition import open_sales_analysis
-from harness_graphs.workflow_settings import WorkflowSettings
-from harness_graphs.workflow_state import initial_state
+
+type AnswerQuestion = Callable[[str, RunnableConfig], Awaitable[dict[str, object]]]
 
 # ---- Results ----
 
@@ -53,6 +59,7 @@ class SuiteResult:
     cases: tuple[CaseResult, ...]
     pass_rate: float
     metrics: MetricsSnapshot
+    git_commit: str | None
 
 
 # ---- Running ----
@@ -64,43 +71,34 @@ def evals_prompt_directory() -> Path:
 
 
 async def run_suite(
-    suite: EvalSuiteSettings,
-    *,
-    workflow_settings: WorkflowSettings,
-    provider_settings: ProviderSettings,
-    database_path: Path,
+    suite: EvalSuiteSettings, *, harness: Harness, answer_question: AnswerQuestion
 ) -> SuiteResult:
     """Run and judge every case of ``suite``, one after another."""
-    async with open_sales_analysis(
-        workflow_settings,
-        provider_settings,
-        database_path=database_path,
-        extra_prompt_directories=[evals_prompt_directory()],
-    ) as (harness, workflow):
-        judge = ReactAgent(
-            suite.judge, output_model=JudgeVerdict, dependencies=harness.agent_dependencies
-        )
+    dependencies = harness.agent_dependencies
+    judge = ReactAgent(suite.judge, output_model=JudgeVerdict, dependencies=dependencies)
 
-        # ---- Each case: run, judge, score ----
-        results: list[CaseResult] = []
+    # ---- Each case: run, judge, score ----
+    results: list[CaseResult] = []
 
-        for case in suite.cases:
-            config = harness.root_config(thread_id=new_thread_id(), run_settings=RunSettings())
-            final = await workflow.ainvoke(initial_state(case.question), config)
-            verdict = (await judge.run(judge_task(case, final["report"]), config)).output
+    for case in suite.cases:
+        config = harness.root_config(thread_id=new_thread_id(), run_settings=RunSettings())
+        report_json = await answer_question(case.question, config)
+        verdict = (await judge.run(judge_task(case, report_json), config)).output
 
-            results.append(
-                CaseResult(
-                    case_id=case.case_id,
-                    score=verdict.score,
-                    passed=verdict.score >= suite.pass_threshold,
-                    reasoning=verdict.reasoning,
-                    report_json=final["report"],
-                )
+        results.append(
+            CaseResult(
+                case_id=case.case_id,
+                score=verdict.score,
+                passed=verdict.score >= suite.pass_threshold,
+                reasoning=verdict.reasoning,
+                report_json=report_json,
             )
-            harness.metrics.finish_run(read_run_context(config).run_identifier)
+        )
+        harness.metrics.finish_run(read_run_context(config).run_identifier)
 
-        # ---- The suite's totals ----
-        pass_rate = sum(result.passed for result in results) / len(results)
+    # ---- The suite's totals ----
+    pass_rate = sum(result.passed for result in results) / len(results)
 
-        return SuiteResult(tuple(results), pass_rate, harness.metrics.snapshot())
+    return SuiteResult(
+        tuple(results), pass_rate, harness.metrics.snapshot(), dependencies.git_commit
+    )

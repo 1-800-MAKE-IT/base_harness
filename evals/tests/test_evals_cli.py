@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
+from base_harness.prompts import git_commit_of
 from base_harness.testing import (
     ClaudeSurface,
     FakeClaudeServer,
@@ -92,6 +93,13 @@ def test_run_scores_each_case_and_fails_the_suite_on_a_low_score(tmp_path: Path)
 
     document = json.loads(output_path.read_text(encoding="utf-8"))
     assert document["pass_rate"] == 0.5
+    assert [label.split("@")[0] for label in document["prompt_versions"]] == [
+        "gate_review",
+        "gate_verifier_system",
+        "judge_system",
+        "react_agent_system",
+    ]
+    assert document["git_commit"] == git_commit_of(Path(__file__).parent)
     assert document["total_usage"]["input_tokens"] == 100
     assert document["cases"][1] == {
         "case_id": "bad_case",

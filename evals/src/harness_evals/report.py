@@ -45,6 +45,8 @@ def write_report_json(result: SuiteResult, path: Path) -> None:
             for case in result.cases
         ],
         "pass_rate": result.pass_rate,
+        "prompt_versions": list(result.metrics.prompt_version_labels),
+        "git_commit": result.git_commit,
         "total_usage": result.metrics.total_usage.to_dict(),
         "total_estimated_cost": result.metrics.total_estimated_cost,
     }

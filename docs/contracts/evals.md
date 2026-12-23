@@ -4,7 +4,7 @@ Read `docs/blueprint.md` §1 first. Implement exactly this. Nothing else.
 
 **Purpose (brief):** a configurable eval pipeline, run from the command line, that judges
 the example workflow against a golden dataset.
-- It imports `base_harness`, `harness_graphs` and `click`.
+- It imports `base_harness`, `langchain_core` and `click`; `cli.py` also imports `harness_graphs`.
 - **Nothing imports it.**
 - The judge is a `ReactAgent[JudgeVerdict]` (L10).
 
@@ -55,23 +55,26 @@ class SuiteResult:
     cases: tuple[CaseResult, ...]
     pass_rate: float
     metrics: MetricsSnapshot          # process totals, workflow and judge together
+    git_commit: str | None
 
-async def run_suite(suite: EvalSuiteSettings, *, workflow_settings: WorkflowSettings,
-                    provider_settings: ProviderSettings, database_path: Path) -> SuiteResult
+type AnswerQuestion = Callable[[str, RunnableConfig], Awaitable[dict[str, object]]]
+
+async def run_suite(suite: EvalSuiteSettings, *, harness: Harness,
+                    answer_question: AnswerQuestion) -> SuiteResult
 ```
-`run_suite` opens the workflow **once** for the whole suite:
-1. `open_sales_analysis(workflow_settings, provider_settings, database_path=database_path, extra_prompt_directories=[evals_prompt_directory()]) as (harness, workflow)`
-   (graphs.md).
-2. It builds the judge: `ReactAgent(suite.judge, output_model=JudgeVerdict, ...)`.
-3. For each case, sequentially, under a fresh
+The workflow under test is one async function, `(question, config) -> report JSON`, so any
+workflow can be judged. `runner.py` never imports `harness_graphs`. On the caller's open
+harness, `run_suite`:
+1. builds the judge: `ReactAgent(suite.judge, output_model=JudgeVerdict, ...)`;
+2. for each case, sequentially, under a fresh
    `config = harness.root_config(thread_id=new_thread_id(), run_settings=RunSettings())`:
-   1. `final = await workflow.ainvoke(initial_state(case.question), config)`;
-   2. `verdict = (await judge.run(judge_task(case, final["report"]), config)).output`;
+   1. `report_json = await answer_question(case.question, config)`;
+   2. `verdict = (await judge.run(judge_task(case, report_json), config)).output`;
    3. `passed = verdict.score >= suite.pass_threshold`;
    4. `harness.metrics.finish_run(read_run_context(config).run_identifier)` drops the
-      run's aggregate (the process totals keep it).
-4. `pass_rate = sum(result.passed for result in cases) / len(cases)`, and
-   `metrics = harness.metrics.snapshot()`.
+      run's aggregate (the process totals keep it);
+3. returns the cases, `pass_rate = sum(result.passed for result in cases) / len(cases)`,
+   `harness.metrics.snapshot()` and `harness.agent_dependencies.git_commit`.
 
 `evals_prompt_directory()` lives here and returns
 `Path(str(importlib.resources.files("harness_evals") / "prompts"))`.
@@ -84,9 +87,16 @@ async def run_suite(suite: EvalSuiteSettings, *, workflow_settings: WorkflowSett
   all joined with `"\n"`.
 - `write_report_json(result, path: Path) -> None` writes
   `json.dumps(document, indent=2, sort_keys=True) + "\n"` (UTF-8), where `document` is
-  `{"cases": [{"case_id", "score", "passed", "reasoning", "report": report_json}, ...], "pass_rate": ..., "total_usage": metrics.total_usage.to_dict(), "total_estimated_cost": metrics.total_estimated_cost}`.
+  `{"cases": [{"case_id", "score", "passed", "reasoning", "report": report_json}, ...], "pass_rate": ..., "prompt_versions": list(metrics.prompt_version_labels), "git_commit": result.git_commit, "total_usage": metrics.total_usage.to_dict(), "total_estimated_cost": metrics.total_estimated_cost}`.
 
-### `cli.py` (target 70 lines), with Click
+### `cli.py` (target 110 lines), with Click
+The only module that imports `harness_graphs`.
+`async judge_sales_analysis(suite, workflow_settings, provider_settings, database_path) -> SuiteResult`
+opens the workflow once, with
+`open_sales_analysis(..., extra_prompt_directories=[evals_prompt_directory()])` (graphs.md), and
+calls `run_suite` with an `answer_question` that returns
+`(await workflow.ainvoke(initial_state(question), config))["report"]`.
+
 `main` is the group, with one command:
 `run --suite PATH --provider-config PATH --database PATH --output PATH`. All four are
 required: the first three are `click.Path(exists=True, dir_okay=False, path_type=Path)`,
@@ -95,7 +105,7 @@ required: the first three are `click.Path(exists=True, dir_okay=False, path_type
    (`load_workflow_settings()`) and the provider settings
    (`load_settings(provider_config, ProviderSettingsDocument).provider`), then opens and
    closes `--output` for appending, so a bad path fails before any paid call;
-2. runs `asyncio.run(run_suite(...))`;
+2. runs `asyncio.run(judge_sales_analysis(...))`;
 3. prints `render_report` and writes the JSON;
 4. exits 0 when every case passed, otherwise 3 (Python itself uses 1 for a raw exception).
 
@@ -147,4 +157,4 @@ exits with code 2 (`raise SystemExit(2) from error`). Every other exception prop
 - `test_evals_cli.py` has 1 test, with the root fixture `restored_logging`: `CliRunner` with `FakeClaudeServer` (a `RoutedPolicy`
   over the workflow agents and the judge marker) and a 2-case suite, where one scores 4, the pass mark,
   and one scores 2. It checks that the exit code is 3, the report lines are printed and
-  the JSON file is written.
+  the JSON file is written, with the prompt versions and the git commit.

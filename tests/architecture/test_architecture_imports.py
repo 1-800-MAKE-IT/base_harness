@@ -15,7 +15,8 @@ Contract under test
   bypassed; ``from base_harness import x`` counts as importing package ``x``.
 - ``RESTRICTED_IMPORTS``: ``yaml`` only in ``config/settings_loading.py`` (all trees);
   ``boto3``/``botocore`` only in ``providers/`` (library source); the library never
-  imports ``harness_graphs``, ``harness_evals`` or ``base_harness.testing``; nothing
+  imports ``harness_graphs``, ``harness_evals`` or ``base_harness.testing``; in evals source
+  only ``cli.py`` imports ``harness_graphs``; nothing
   outside ``evals/`` imports ``harness_evals``; graphs source never imports
   ``base_harness.testing``, though graphs tests may.
 """
@@ -55,6 +56,7 @@ RESTRICTED_IMPORTS = [
     ("boto3", (LIBRARY_PREFIX,), ("src/base_harness/providers/",)),
     ("botocore", (LIBRARY_PREFIX,), ("src/base_harness/providers/",)),
     ("harness_graphs", (LIBRARY_PREFIX,), ()),
+    ("harness_graphs", ("evals/src/",), ("evals/src/harness_evals/cli.py",)),
     ("harness_evals", EVERY_TREE, ("evals/",)),
     ("base_harness.testing", (LIBRARY_PREFIX,), ("src/base_harness/testing/",)),
     ("base_harness.testing", ("graphs/src/",), ()),

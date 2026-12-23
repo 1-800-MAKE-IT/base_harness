@@ -1,5 +1,8 @@
 """``harness-evals``: judge the example workflow against a golden dataset.
 
+This is the only module that knows the workflow under test. To judge another one, write its
+own command around ``run_suite`` (see ``README.md``).
+
 Contract
 --------
 ``main`` is the Click group, with one command:
@@ -19,17 +22,49 @@ import asyncio
 from pathlib import Path
 
 import click
+from langchain_core.runnables import RunnableConfig
 
 from base_harness.config import load_settings
 from base_harness.errors import HarnessError
-from base_harness.providers import ProviderSettingsDocument
+from base_harness.providers import ProviderSettings, ProviderSettingsDocument
 from harness_evals.report import render_report, write_report_json
-from harness_evals.runner import run_suite
+from harness_evals.runner import SuiteResult, evals_prompt_directory, run_suite
 from harness_evals.suite_settings import EvalSuiteSettings
-from harness_graphs.workflow_settings import load_workflow_settings
+from harness_graphs.composition import open_sales_analysis
+from harness_graphs.workflow_settings import WorkflowSettings, load_workflow_settings
+from harness_graphs.workflow_state import initial_state
 
 EXISTING_FILE = click.Path(exists=True, dir_okay=False, path_type=Path)
 OUTPUT_FILE = click.Path(dir_okay=False, path_type=Path)
+
+
+# ---- The workflow under test ----
+
+
+async def judge_sales_analysis(
+    suite: EvalSuiteSettings,
+    workflow_settings: WorkflowSettings,
+    provider_settings: ProviderSettings,
+    database_path: Path,
+) -> SuiteResult:
+    """Open the sales analysis workflow once and run ``suite`` on it."""
+    async with open_sales_analysis(
+        workflow_settings,
+        provider_settings,
+        database_path=database_path,
+        extra_prompt_directories=[evals_prompt_directory()],
+    ) as (harness, workflow):
+
+        async def answer_question(question: str, config: RunnableConfig) -> dict[str, object]:
+            final = await workflow.ainvoke(initial_state(question), config)
+            report_json: dict[str, object] = final["report"]
+
+            return report_json
+
+        return await run_suite(suite, harness=harness, answer_question=answer_question)
+
+
+# ---- Commands ----
 
 
 @click.group()
@@ -51,12 +86,7 @@ def run(suite: Path, provider_config: Path, database: Path, output: Path) -> Non
 
     try:
         result = asyncio.run(
-            run_suite(
-                suite_settings,
-                workflow_settings=workflow_settings,
-                provider_settings=provider_settings,
-                database_path=database,
-            )
+            judge_sales_analysis(suite_settings, workflow_settings, provider_settings, database)
         )
     except HarnessError as error:
         click.echo(error.render(), err=True)
