@@ -145,7 +145,7 @@ exits with code 2 (`raise SystemExit(2) from error`). Every other exception prop
 
 ### Tests (`evals/tests/`)
 - `test_evals_judge.py` has 1 test: `judge_task` lists every fact and the report JSON.
-- `test_evals_cli.py` has 1 test: `CliRunner` with `FakeClaudeServer` (a `RoutedPolicy`
+- `test_evals_cli.py` has 1 test, with the root fixture `restored_logging`: `CliRunner` with `FakeClaudeServer` (a `RoutedPolicy`
   over the workflow agents and the judge marker) and a 2-case suite, where one scores 5
   and one scores 2. It checks that the exit code is 1, the report lines are printed and
   the JSON file is written.

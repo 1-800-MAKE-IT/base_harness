@@ -282,7 +282,7 @@ proportionate: one adversarial review plus one verification round per work packa
 | N4 agents, library templates | committed, G2 done | this commit | the four agents; one call-cap rule; output stored in the form its model accepts back |
 | N5 composition | committed; reviewed together with N6 | this commit | `open_harness`, `RuntimeSettings` |
 | N6 graphs | committed; adversarial review with N5 and N7 | this commit | the example workflow and its CLI |
-| N7 evals | next; contract closed | | |
+| N7 evals | committed; adversarial review with N5 and N6 | this commit | suite, judge, runner and CLI |
 
 ## 8. Decision log (append-only)
 
