@@ -275,7 +275,11 @@ proportionate: one adversarial review plus one verification round per work packa
 | L3b providers | committed, G2 done | 752eca6 | clients built in `__init__`, closed in `__aexit__` |
 | L2 prompts | committed, G2 done | 5dd5d2a | Jinja loaders, git-tied versions, hook over explicit directories; worktree-safe |
 | L1 errors, config | committed, G2 done | 5c2ef45 | 26 codes; load-and-crash; `hide_input_in_errors` |
-| N1 models ∥ N2 tools | authors running | | contracts closed in f27a914 |
+| N2 tools, tool_library | committed, G2 done | 0b4833d | pure-function tools; strict arguments; read-only SQLite (attach limit 0); `ToolCallCompleted.error_code` deleted |
+| N3 skills | committed, G2 done | bfb196f | SKILL.md catalogue, `load_skill` tool, `LOAD_SKILL_TOOL_NAME`, utf-8-sig |
+| N1 models | committed, G2 done | 5f7660e | `ClaudeModelClient.call`; usage recorded after the completed event; TTL-correct cache writes |
+| N4 agents, library templates | authored, green (429 tests); decisions pending, then G2 | | see `.scratch/STATE.md` for the open decisions |
+| N5 composition → N6 graphs → N7 evals | contracts closed (c1c4501 and later) | | |
 
 ## 8. Decision log (append-only)
 
