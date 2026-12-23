@@ -18,16 +18,13 @@ Public names:
   - ``cost_of(model, usage) -> float | None``: ``None`` when the model is unpriced.
     Costs reach the metrics per call, through ``ModelCallCompleted.estimated_cost``.
 
-Errors:
-- ``PriceTable`` raises ``ConfigurationError`` naming the first repeated
-  ``model_identifier``. The settings models reject duplicates earlier, with a
-  ``ValueError`` that states the rule (``provider_settings.py``).
-
 Invariants:
+- Model ids are unique: the settings models reject a repeated one
+  (``provider_settings.py``).
 - Prices are keyed by neutral ids only; wire ids never reach this module.
 - An unpriced model stays unpriced: nothing here guesses or defaults a price.
 
-This module does NOT enforce budgets (``models.RunBudgetLedger`` does) and holds no
+This module does NOT enforce budgets (``runtime.RunBudgetLedger`` does) and holds no
 price data: prices come from a provider config file.
 """
 
@@ -38,7 +35,6 @@ from types import MappingProxyType
 from pydantic import Field
 
 from base_harness.config import HarnessSettings
-from base_harness.errors import ConfigurationError
 from base_harness.types import ModelIdentifier, ModelIdentifierField, TokenUsage
 
 TOKENS_PER_MILLION = 1_000_000
@@ -90,17 +86,7 @@ class PriceTable:
     _prices_by_model: Mapping[str, ModelPrice] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        prices_by_model: dict[str, ModelPrice] = {}
-
-        for price in self.prices:
-            if price.model_identifier in prices_by_model:
-                raise ConfigurationError(
-                    f"The price table lists model {price.model_identifier!r} more than once.",
-                    hint="Keep one model_prices entry per model_identifier.",
-                    details={"model_identifier": price.model_identifier},
-                )
-
-            prices_by_model[price.model_identifier] = price
+        prices_by_model = {price.model_identifier: price for price in self.prices}
 
         object.__setattr__(self, "prices", tuple(self.prices))
         object.__setattr__(self, "_prices_by_model", MappingProxyType(prices_by_model))

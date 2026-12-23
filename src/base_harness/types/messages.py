@@ -10,11 +10,10 @@ Public names:
 - ``user_text_message(text) -> ConversationMessage``: a user message with one text block.
 - ``tool_result_block(tool_call_identifier, content, *, is_error) -> ToolResultBlockParam``:
   a ``tool_result`` block with string content; ``is_error`` is always present.
-- ``user_tool_results_message(blocks, *, trailing_text=None) -> ConversationMessage``:
-  all the tool results of one assistant message in ONE user message, in the given
-  order, with an optional text block after them. Empty ``blocks`` raise ``ToolError``
-  (a caller bug: an assistant message without tool calls needs no results message, and
-  the API rejects a user message with empty content).
+- ``user_tool_results_message(blocks) -> ConversationMessage``: all the tool results of
+  one assistant message in ONE user message, in the given order. Empty ``blocks`` raise
+  ``ToolError`` (a caller bug: an assistant message without tool calls needs no results
+  message, and the API rejects a user message with empty content).
 - ``text_of_message(message) -> str``: the message's text blocks joined with no
   separator (for transcripts); string content is returned as is.
 
@@ -22,25 +21,23 @@ Invariants:
 - Every constructor returns new plain dicts and lists, never shared with the inputs'
   containers (the block dicts passed to ``user_tool_results_message`` are placed as given).
 - History is append-only, so there is no helper that changes a message.
-- Readers accept both plain block dicts and SDK response block models (as produced by
-  ``Message.to_param()``).
+- Readers take plain block dicts, the only form the library stores.
 
 This module does NOT validate message order or roles; the API and the agents do.
 """
 
 from collections.abc import Sequence
+from typing import cast
 
 from anthropic.types import (
     MessageParam,
     RedactedThinkingBlockParam,
-    TextBlock,
     TextBlockParam,
     ThinkingBlockParam,
     ToolResultBlockParam,
     ToolUseBlockParam,
     UserMessageParam,
 )
-from pydantic import BaseModel
 
 from base_harness.errors import ToolError
 from base_harness.types.identifiers import ToolCallIdentifier
@@ -83,16 +80,11 @@ def tool_result_block(
     )
 
 
-def user_tool_results_message(
-    blocks: Sequence[ToolResultBlockParam],
-    *,
-    trailing_text: str | None = None,
-) -> ConversationMessage:
-    """Return one user message holding every tool result, then the optional trailing text.
+def user_tool_results_message(blocks: Sequence[ToolResultBlockParam]) -> ConversationMessage:
+    """Return one user message holding every tool result, in the given order.
 
     Args:
         blocks: The ``tool_result`` blocks, in tool call order.
-        trailing_text: Text placed after the results (for example a reminder), or ``None``.
 
     Returns:
         A new user message dict.
@@ -106,10 +98,7 @@ def user_tool_results_message(
             hint="Build a tool results message only for an assistant message with tool calls.",
         )
 
-    content: list[ToolResultBlockParam | TextBlockParam] = list(blocks)
-
-    if trailing_text is not None:
-        content.append(TextBlockParam(type="text", text=trailing_text))
+    content: list[ToolResultBlockParam] = list(blocks)
 
     return UserMessageParam(role="user", content=content)
 
@@ -126,14 +115,7 @@ def text_of_message(message: ConversationMessage) -> str:
 
     text_parts: list[str] = []
 
-    for block in content:
-        if isinstance(block, TextBlock):
-            text_parts.append(block.text)
-            continue
-
-        if isinstance(block, BaseModel):
-            continue
-
+    for block in cast(Sequence[ContentBlockParameter], content):
         if block["type"] == "text":
             text_parts.append(block["text"])
 

@@ -2,10 +2,10 @@
 
 Contract under test
 -------------------
-- ``new_thread_id``, ``new_run_identifier`` and ``new_invocation_identifier`` return
-  fresh 32-character uuid4 hex strings (all re-exported from ``base_harness.types``).
-- ``validate_agent_name`` and ``validate_tool_name`` accept names that fully match
-  ``[a-z][a-z0-9_]{0,63}`` and raise ``ConfigurationError`` for anything else,
+- ``new_thread_id`` and ``new_run_identifier`` return fresh 32-character uuid4 hex
+  strings (all re-exported from ``base_harness.types``).
+- ``validate_tool_name`` accepts names that fully match
+  ``[a-z][a-z0-9_]{0,63}`` and raises ``ConfigurationError`` for anything else,
   stating the rule but never the value (neither in the message nor in the details).
 - ``AgentNameField`` and ``ToolNameField`` apply the same rule inside Pydantic models and
   fail with a ``ValidationError`` that keeps the field path and does not echo the value.
@@ -23,12 +23,9 @@ from pydantic import BaseModel, ValidationError
 from base_harness.errors import ConfigurationError
 from base_harness.types import (
     AgentNameField,
-    InvocationIdentifier,
     ToolNameField,
-    new_invocation_identifier,
     new_run_identifier,
     new_thread_id,
-    validate_agent_name,
     validate_tool_name,
 )
 
@@ -52,7 +49,7 @@ INVALID_NAMES = [
 # ---- Fresh identifiers ----
 
 
-@pytest.mark.parametrize("factory", [new_thread_id, new_run_identifier, new_invocation_identifier])
+@pytest.mark.parametrize("factory", [new_thread_id, new_run_identifier])
 def test_fresh_identifiers_are_unique_uuid_hex(factory: Callable[[], str]) -> None:
     first = factory()
     second = factory()
@@ -62,30 +59,12 @@ def test_fresh_identifiers_are_unique_uuid_hex(factory: Callable[[], str]) -> No
     assert first != second
 
 
-def test_invocation_identifier_is_a_str_new_type() -> None:
-    identifier: InvocationIdentifier = new_invocation_identifier()
-
-    assert InvocationIdentifier("abc") == "abc"
-    assert type(identifier) is str
-
-
 # ---- Plain validation ----
 
 
 @pytest.mark.parametrize("value", VALID_NAMES)
 def test_valid_names_are_returned_unchanged(value: str) -> None:
-    assert validate_agent_name(value) == value
     assert validate_tool_name(value) == value
-
-
-@pytest.mark.parametrize("value", INVALID_NAMES)
-def test_invalid_agent_names_raise(value: str) -> None:
-    with pytest.raises(ConfigurationError) as caught:
-        validate_agent_name(value)
-
-    assert caught.value.message.startswith("Invalid agent name: ")
-    assert NAME_RULE_TEXT in caught.value.message
-    assert dict(caught.value.details) == {}
 
 
 @pytest.mark.parametrize("value", INVALID_NAMES)

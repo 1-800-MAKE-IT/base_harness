@@ -4,7 +4,6 @@ Contract under test (``providers/model_pricing.py``):
 - ``ModelPrice.cost_of``: input, output, five-minute cache-write, one-hour cache-write
   and cache-read tokens, each times its own price, per million tokens; prices must be
   ``>= 0``;
-- ``PriceTable`` rejects a repeated model id with ``ConfigurationError`` naming it;
 - ``price_for`` finds a price by neutral id and gives ``None`` for an unpriced model;
 - ``cost_of`` gives the model's cost, or ``None`` when the model is unpriced.
 """
@@ -12,7 +11,6 @@ Contract under test (``providers/model_pricing.py``):
 import pytest
 from pydantic import ValidationError
 
-from base_harness.errors import ConfigurationError
 from base_harness.providers import ModelPrice, PriceTable
 from base_harness.types import ModelIdentifier, TokenUsage
 
@@ -56,13 +54,6 @@ def test_a_negative_price_is_rejected() -> None:
 
 
 # ---- The table ----
-
-
-def test_the_table_rejects_a_repeated_model_naming_it() -> None:
-    with pytest.raises(ConfigurationError) as raised:
-        PriceTable(prices=[price(OPUS), price(HAIKU), price(OPUS, scale=2.0)])
-
-    assert OPUS in raised.value.message
 
 
 def test_price_for_finds_a_model_and_gives_none_when_unpriced() -> None:

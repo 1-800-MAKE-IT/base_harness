@@ -4,22 +4,20 @@ Contract
 --------
 Public names:
 - NewTypes over ``str``: ``ThreadId``, ``AgentName``, ``ToolName``,
-  ``ToolCallIdentifier``, ``ModelIdentifier``, ``PromptName``, ``SkillName``,
-  ``RunIdentifier`` and ``InvocationIdentifier``.
-- ``new_thread_id() -> ThreadId``, ``new_run_identifier() -> RunIdentifier`` and
-  ``new_invocation_identifier() -> InvocationIdentifier``: fresh random identifiers
-  (uuid4 hex, 32 lowercase hex characters).
-- ``validate_agent_name(value) -> AgentName`` and ``validate_tool_name(value) ->
-  ToolName``: the value must fully match ``[a-z][a-z0-9_]{0,63}`` (a lowercase letter,
-  then up to 63 lowercase letters, digits or underscores). That suits Anthropic tool
-  names and log keys.
+  ``ToolCallIdentifier``, ``ModelIdentifier``, ``PromptName``, ``SkillName``
+  and ``RunIdentifier``.
+- ``new_thread_id() -> ThreadId`` and ``new_run_identifier() -> RunIdentifier``: fresh
+  random identifiers (uuid4 hex, 32 lowercase hex characters).
+- ``validate_tool_name(value) -> ToolName``: the value must fully match
+  ``[a-z][a-z0-9_]{0,63}`` (a lowercase letter, then up to 63 lowercase letters, digits
+  or underscores). That suits Anthropic tool names and log keys.
 - ``validate_model_identifier(value) -> ModelIdentifier``: the value must fully match
   ``[a-z0-9]+(-[a-z0-9]+)*``, the provider-neutral model id (``claude-opus-5-5``,
   ``claude-haiku-4-5-20251001``). Provider-native ids (Bedrock model ids, inference
   profiles, ARNs) are rejected with a hint: they belong in the Bedrock provider's
   ``model_identifier_overrides``, which maps neutral ids to native ones.
 - The ``validate_*`` functions raise ``ConfigurationError`` stating the rule.
-- ``AgentNameField``, ``ToolNameField`` and ``ModelIdentifierField``:
+- ``AgentNameField`` (same rule), ``ToolNameField`` and ``ModelIdentifierField``:
   ``Annotated[str, AfterValidator(...)]`` aliases for settings models. They apply the
   same rules but raise ``ValueError`` (rule and hint in the message) inside Pydantic, so
   the failure becomes a ``ValidationError`` that keeps its field path; the
@@ -54,7 +52,6 @@ ModelIdentifier = NewType("ModelIdentifier", str)
 PromptName = NewType("PromptName", str)
 SkillName = NewType("SkillName", str)
 RunIdentifier = NewType("RunIdentifier", str)
-InvocationIdentifier = NewType("InvocationIdentifier", str)
 
 
 # ---- Fresh identifiers ----
@@ -68,11 +65,6 @@ def new_thread_id() -> ThreadId:
 def new_run_identifier() -> RunIdentifier:
     """Return a fresh random run identifier (uuid4 hex)."""
     return RunIdentifier(uuid.uuid4().hex)
-
-
-def new_invocation_identifier() -> InvocationIdentifier:
-    """Return a fresh random invocation identifier (uuid4 hex)."""
-    return InvocationIdentifier(uuid.uuid4().hex)
 
 
 # ---- Rules ----
@@ -126,15 +118,6 @@ def _checked(value: str, rule: _IdentifierRule) -> str:
         raise ConfigurationError(problem, hint=rule.hint)
 
     return value
-
-
-def validate_agent_name(value: str) -> AgentName:
-    """Return ``value`` as an ``AgentName`` if it follows the name rule.
-
-    Raises:
-        ConfigurationError: The value breaks the name rule.
-    """
-    return AgentName(_checked(value, _AGENT_NAME))
 
 
 def validate_tool_name(value: str) -> ToolName:

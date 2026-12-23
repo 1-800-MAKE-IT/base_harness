@@ -8,7 +8,7 @@ Public names:
   a read-only ``ImmutableMapping`` on construction, so a ``ToolCall`` survives
   ``copy.deepcopy`` and ``pickle`` (LangGraph checkpoints and copies state values).
 - ``tool_calls_in_message(message) -> tuple[ToolCall, ...]``: the ``tool_use`` blocks
-  of a message, in order. It accepts plain block dicts and SDK ``ToolUseBlock`` models,
+  of a message, in order. It reads plain block dicts,
   returns ``()`` for string content or a message without tool calls, and ignores every
   other block type, ``server_tool_use`` and ``mcp_tool_use`` included (those tools run
   on the API side and must never be executed locally).
@@ -23,15 +23,13 @@ Invariants:
 This module does NOT parse arguments against a tool's model; ``tools`` does that.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-
-from anthropic.types import ToolUseBlock
-from pydantic import BaseModel
+from typing import cast
 
 from base_harness.types.identifiers import ToolCallIdentifier, ToolName
 from base_harness.types.immutable_mapping import ImmutableMapping
-from base_harness.types.messages import ConversationMessage
+from base_harness.types.messages import ContentBlockParameter, ConversationMessage
 
 # ---- Value type ----
 
@@ -63,20 +61,7 @@ def tool_calls_in_message(message: ConversationMessage) -> tuple[ToolCall, ...]:
 
     tool_calls: list[ToolCall] = []
 
-    for block in content:
-        if isinstance(block, ToolUseBlock):
-            tool_calls.append(
-                ToolCall(
-                    tool_call_identifier=ToolCallIdentifier(block.id),
-                    tool_name=ToolName(block.name),
-                    arguments=block.input,
-                )
-            )
-            continue
-
-        if isinstance(block, BaseModel):
-            continue
-
+    for block in cast(Sequence[ContentBlockParameter], content):
         if block["type"] == "tool_use":
             tool_calls.append(
                 ToolCall(

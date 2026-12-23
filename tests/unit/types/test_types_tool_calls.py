@@ -4,13 +4,13 @@ Contract under test
 -------------------
 - ``ToolCall`` copies its ``arguments`` into a read-only ``ImmutableMapping`` and is
   frozen; it survives ``copy.deepcopy`` and ``pickle`` with read-only arguments.
-- ``tool_calls_in_message`` extracts ``tool_use`` blocks in order from plain dicts and
-  from SDK ``ToolUseBlock`` models, ignores other blocks (server and MCP tool blocks
+- ``tool_calls_in_message`` extracts ``tool_use`` blocks in order from plain dicts,
+  ignores other blocks (server and MCP tool blocks
   included), and returns ``()`` for string content.
 - Tool names are wrapped, never validated (unknown or badly named tools must reach the
   executor, which turns them into error tool results).
 
-These tests use plain dicts and real ``anthropic.types`` models only.
+These tests use plain dicts only.
 """
 
 import copy
@@ -19,7 +19,6 @@ import pickle
 from typing import cast
 
 import pytest
-from anthropic.types import Message, TextBlock, ToolUseBlock, Usage
 
 from base_harness.types import (
     ConversationMessage,
@@ -116,28 +115,6 @@ def test_server_and_mcp_tool_blocks_are_ignored() -> None:
 
     assert tool_calls_in_message(message) == (
         ToolCall(ToolCallIdentifier("toolu_1"), ToolName("calculator"), {}),
-    )
-
-
-def test_extracts_sdk_tool_use_models() -> None:
-    sdk_message = Message(
-        id="msg_1",
-        type="message",
-        role="assistant",
-        model="anthropic.claude-opus-5-5",
-        content=[
-            TextBlock(type="text", text="Calling."),
-            ToolUseBlock(type="tool_use", id="toolu_9", name="calculator", input={"b": 2}),
-        ],
-        stop_reason="tool_use",
-        stop_sequence=None,
-        usage=Usage(input_tokens=1, output_tokens=1),
-    )
-
-    tool_calls = tool_calls_in_message(sdk_message.to_param())
-
-    assert tool_calls == (
-        ToolCall(ToolCallIdentifier("toolu_9"), ToolName("calculator"), {"b": 2}),
     )
 
 

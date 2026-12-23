@@ -53,7 +53,6 @@ class _ModelCounters:
     usage: TokenUsage = TokenUsage.ZERO
     call_count: int = 0
     failure_count: int = 0
-    latency_count: int = 0
     latency_total_seconds: float = 0.0
     latency_maximum_seconds: float = 0.0
     estimated_cost: float | None = 0.0
@@ -134,7 +133,6 @@ class MetricsAccumulator:
         """Count one answered or failed model call; add usage and cost only for answered ones."""
         model = self.models.setdefault(event.model_identifier, _ModelCounters())
         model.call_count += 1
-        model.latency_count += 1
         model.latency_total_seconds += event.latency_seconds
         model.latency_maximum_seconds = max(model.latency_maximum_seconds, event.latency_seconds)
         agent.model_call_count += 1

@@ -81,8 +81,7 @@ def _require_endpoint_address(address: str) -> str:
     return address
 
 
-# Classic aliases (not PEP 695 ``type`` aliases), so Pydantic inlines them and the config
-# pipeline's field paths follow them like any annotation.
+# Classic aliases (not PEP 695 ``type`` aliases), so Pydantic inlines them.
 _UniqueModelPrices = Annotated[
     tuple[ModelPrice, ...], AfterValidator(_require_unique_model_identifiers)
 ]

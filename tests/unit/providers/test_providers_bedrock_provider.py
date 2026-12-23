@@ -5,8 +5,9 @@ Contract under test (``providers/bedrock_provider.py``, ``providers/bedrock_erro
   builds ``AsyncAnthropicBedrock``, each with the settings' ``aws_profile``, and
   ``async with`` closes it;
 - ``native_model_identifier``: the override when present, else the prefix plus the id;
-- ``translate_provider_error`` turns the SDK's missing-credentials ``RuntimeError``
-  into ``ModelAuthenticationError`` whose details carry the per-endpoint provider name.
+- ``translate_provider_error`` turns the SDK's missing-credentials ``RuntimeError`` and
+  botocore's errors into ``ModelAuthenticationError``, whose details carry the
+  per-endpoint provider name and which never quotes the original text.
 The SDK resource's private ``_client`` is the only handle on the built client. No
 request is sent: the safety net's fake AWS credentials are enough to build the client.
 """
@@ -15,6 +16,10 @@ from typing import Literal
 
 import pytest
 from anthropic import AsyncAnthropicBedrock, AsyncAnthropicBedrockMantle
+from botocore.exceptions import (  # type: ignore[import-untyped]  # untyped
+    ClientError,
+    CredentialRetrievalError,
+)
 
 from base_harness.errors import ModelAuthenticationError
 from base_harness.providers import BedrockProvider, BedrockProviderSettings
@@ -66,11 +71,29 @@ async def test_native_model_identifier_uses_the_override_else_the_prefix() -> No
     assert opus == "global.anthropic.claude-opus-5-5"
 
 
-async def test_the_missing_credentials_runtime_error_translates_to_authentication_error() -> None:
-    error = RuntimeError(CLIENT_MISSING_CREDENTIALS_MESSAGE)
-
+@pytest.mark.parametrize(
+    ("error", "failure_type"),
+    [
+        (RuntimeError(CLIENT_MISSING_CREDENTIALS_MESSAGE), "RuntimeError"),
+        (
+            ClientError({"Error": {"Code": "ExpiredToken", "Message": "CANARY"}}, "op"),
+            "ClientError",
+        ),
+        (
+            CredentialRetrievalError(provider="process", error_msg="CANARY"),
+            "CredentialRetrievalError",
+        ),
+    ],
+)
+async def test_each_credential_error_translates_without_its_text(
+    error: Exception, failure_type: str
+) -> None:
     async with BedrockProvider(bedrock_settings()) as provider:
         translated = provider.translate_provider_error(error)
 
     assert isinstance(translated, ModelAuthenticationError)
-    assert translated.details["provider_name"] == "bedrock_mantle"
+    assert dict(translated.details) == {
+        "provider_name": "bedrock_mantle",
+        "failure_type": failure_type,
+    }
+    assert "CANARY" not in translated.render()

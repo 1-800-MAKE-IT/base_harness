@@ -4,8 +4,8 @@ Contract
 --------
 Public names (all strict, frozen ``HarnessDataModel``s, built by ``MetricsAccumulator``):
 - ``ModelMetrics``: ``usage``; ``call_count`` (every request answered or failed) and
-  ``failure_count``; ``latency_count``, ``latency_total_seconds`` and
-  ``latency_maximum_seconds`` (answered and failed calls); ``estimated_cost``: the sum
+  ``failure_count``; ``latency_total_seconds`` and ``latency_maximum_seconds``
+  (answered and failed calls); ``estimated_cost``: the sum
   of the model's call costs, ``None`` once any of its calls had no price.
 - ``AgentMetrics``: ``usage``; ``run_count`` and ``failed_run_count`` (finished
   invocations); ``model_call_count``, ``model_failure_count``; ``tool_call_count``,
@@ -41,7 +41,6 @@ class ModelMetrics(HarnessDataModel):
     usage: TokenUsage
     call_count: int
     failure_count: int
-    latency_count: int
     latency_total_seconds: float
     latency_maximum_seconds: float
     estimated_cost: float | None

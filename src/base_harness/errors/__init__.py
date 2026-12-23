@@ -3,9 +3,8 @@
 Contract
 --------
 This package re-exports, from its modules:
-- ``HarnessError`` and ``ErrorRecord`` (``base_error.py``): the base class with
-  ``error_code``, ``message``, ``hint``, read-only ``details``, ``render()`` and
-  ``to_record()``.
+- ``HarnessError`` (``base_error.py``): the base class with ``error_code``,
+  ``message``, ``hint``, read-only ``details`` and ``render()``.
 - ``ErrorCode`` (``error_codes.py``): one stable dotted code per concrete class.
 - One base class per area with its concrete subclasses: configuration, prompt, skill,
   tool, model and agent errors (26 classes in all).
@@ -23,7 +22,7 @@ exceptions; ``models`` and ``agents`` do that at their boundaries.
 """
 
 from base_harness.errors.agent_errors import AgentError, AgentIterationLimitError
-from base_harness.errors.base_error import ErrorRecord, HarnessError
+from base_harness.errors.base_error import HarnessError
 from base_harness.errors.configuration_errors import ConfigurationError
 from base_harness.errors.error_catalogue import (
     ERROR_CATALOGUE,
@@ -67,7 +66,6 @@ __all__ = [
     "DuplicateToolError",
     "ErrorCatalogueEntry",
     "ErrorCode",
-    "ErrorRecord",
     "HarnessError",
     "ModelAuthenticationError",
     "ModelBudgetExceededError",

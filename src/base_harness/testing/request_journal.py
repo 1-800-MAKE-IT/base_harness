@@ -9,8 +9,7 @@ Contract
   that raised);
 - ``requests``: every recorded request, oldest first;
 - ``failures``: every recorded failure, oldest first;
-- ``assert_no_failures()`` raises ``AssertionError`` listing every failure, if any;
-- ``clear()`` forgets every request and failure.
+- ``assert_no_failures()`` raises ``AssertionError`` listing every failure, if any.
 
 Invariants
 ----------
@@ -71,11 +70,3 @@ class RequestJournal:
         raise AssertionError(
             f"The fake Claude server flagged {len(failures)} request(s):\n{listed_failures}"
         )
-
-    # ---- Reset ------------------------------------------------------------------------
-
-    def clear(self) -> None:
-        """Forget every recorded request and failure."""
-        with self._lock:
-            self._requests.clear()
-            self._failures.clear()

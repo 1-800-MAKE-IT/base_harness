@@ -2,12 +2,12 @@
 
 Contract
 --------
-``FakeClaudeServer(policy, *, validate_protocol=True)`` replaces only the unreachable
+``FakeClaudeServer(policy)`` replaces only the unreachable
 model service, on all three surfaces at once (``ClaudeSurface``): the Anthropic API,
 Bedrock Mantle and bedrock-runtime. The real SDK clients, real HTTP, real SSE and real
 AWS eventstream decoding all run against it.
 
-- ``__init__`` creates the ``RequestJournal`` and stores the policy and the flag.
+- ``__init__`` creates the ``RequestJournal`` and stores the policy.
 - ``__enter__`` builds a ``FakeClaudeHttpServer`` (``request_handler``) on
   ``127.0.0.1`` and a free port, then runs its ``serve_forever(poll_interval=0.05)`` on
   a daemon thread, so an exit waits about 50 ms instead of the default 0.5 s.
@@ -16,7 +16,6 @@ AWS eventstream decoding all run against it.
 - ``port``: the bound port (``server_address[1]``).
 - ``base_url_for(surface)``: the base URL to give that surface's client
   (``claude_surfaces.base_url_for``).
-- ``validate_protocol=False`` exists only to test the validators' own failure paths.
 
 Errors
 ------
@@ -50,17 +49,14 @@ class FakeClaudeServer:
     _http_server: FakeClaudeHttpServer
     _serving_thread: threading.Thread
 
-    def __init__(self, policy: SimulatedModelPolicy, *, validate_protocol: bool = True) -> None:
+    def __init__(self, policy: SimulatedModelPolicy) -> None:
         self._policy = policy
-        self._validate_protocol = validate_protocol
         self._journal = RequestJournal()
 
     # ---- Lifecycle ----------------------------------------------------------------------
 
     def __enter__(self) -> Self:
-        self._http_server = FakeClaudeHttpServer(
-            self._policy, self._journal, validate_protocol=self._validate_protocol
-        )
+        self._http_server = FakeClaudeHttpServer(self._policy, self._journal)
         self._serving_thread = threading.Thread(
             target=self._http_server.serve_forever,
             kwargs={"poll_interval": SHUTDOWN_POLL_INTERVAL_SECONDS},

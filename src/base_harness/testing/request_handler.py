@@ -2,10 +2,10 @@
 
 Contract
 --------
-- ``FakeClaudeHttpServer(policy, journal, *, validate_protocol)``: a
+- ``FakeClaudeHttpServer(policy, journal)``: a
   ``ThreadingHTTPServer`` bound to ``127.0.0.1`` on a free port, serving each
-  connection with ``FakeClaudeRequestHandler`` on a daemon thread. It holds ``policy``,
-  ``journal`` and ``validate_protocol`` as public attributes for its handlers.
+  connection with ``FakeClaudeRequestHandler`` on a daemon thread. It holds ``policy``
+  and ``journal`` as public attributes for its handlers.
 - ``FakeClaudeRequestHandler``: HTTP/1.1 (keep-alive), access logs silenced.
   ``do_POST`` answers one request, in order:
   1. it reads exactly ``Content-Length`` bytes first, so the connection stays usable;
@@ -15,7 +15,7 @@ Contract
   4. it builds the ``RecordedRequest`` and records it in the journal;
   5. inside one ``try`` (any exception gives 500 with ``x-should-retry: false``, so the
      SDK never retries a test bug, and a journal failure with the exception text):
-     with ``validate_protocol``, ``message_violations(body)`` plus
+     ``message_violations(body)`` plus
      ``request_violations`` of the body with ``model`` set to the request's
      ``model_identifier`` (bedrock-runtime bodies carry no ``model``), where any
      violation gives 400 ``invalid_request_error`` (sentences joined by ``"; "``) and a
@@ -60,17 +60,14 @@ type _HttpAnswer = tuple[int, str, bytes, Mapping[str, str]]
 
 
 class FakeClaudeHttpServer(ThreadingHTTPServer):
-    """A threaded loopback HTTP server that carries the policy, journal and flag."""
+    """A threaded loopback HTTP server that carries the policy and the journal."""
 
     daemon_threads = True
 
-    def __init__(
-        self, policy: SimulatedModelPolicy, journal: RequestJournal, *, validate_protocol: bool
-    ) -> None:
+    def __init__(self, policy: SimulatedModelPolicy, journal: RequestJournal) -> None:
         super().__init__(LOOPBACK_ADDRESS, FakeClaudeRequestHandler)
         self.policy = policy
         self.journal = journal
-        self.validate_protocol = validate_protocol
 
 
 # ---- The handler ------------------------------------------------------------------------
@@ -161,14 +158,13 @@ class FakeClaudeRequestHandler(BaseHTTPRequestHandler):
 
 def _build_answer(server: FakeClaudeHttpServer, request: RecordedRequest) -> _HttpAnswer:
     """Validate the request, ask the policy and encode its reply; ``do_POST`` guards it."""
-    if server.validate_protocol:
-        violations = message_violations(request.body) + request_violations(
-            {**request.body, "model": request.model_identifier}
-        )
-        if violations:
-            error = invalid_request("; ".join(violations))
-            server.journal.record_failure(error.message)
-            return _error_answer(error)
+    violations = message_violations(request.body) + request_violations(
+        {**request.body, "model": request.model_identifier}
+    )
+    if violations:
+        error = invalid_request("; ".join(violations))
+        server.journal.record_failure(error.message)
+        return _error_answer(error)
 
     reply = server.policy.respond(request)
     if isinstance(reply, SimulatedError):

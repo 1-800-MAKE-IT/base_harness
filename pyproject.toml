@@ -1,7 +1,7 @@
 [project]
 name = "base-harness"
 version = "0.1.0"
-description = "Reusable, production-ready agent building blocks in vanilla LangGraph for Claude models on Amazon Bedrock."
+description = "Reusable, production-ready agent building blocks in vanilla LangGraph for Claude models through the Anthropic API or Amazon Bedrock."
 readme = "README.md"
 authors = [{ name = "1-800-MAKE-IT" }]
 requires-python = ">=3.13"

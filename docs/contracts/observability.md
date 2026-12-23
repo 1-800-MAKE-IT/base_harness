@@ -102,6 +102,7 @@ as landed, with exactly these changes:
   - `OutputMetrics.missing_count`;
   - `MetricsSnapshot.refusal_fallback_count`, `delegation_count` and
     `delegation_failure_count`.
+- **Delete** `ModelMetrics.latency_count`: it always equalled `call_count`.
 - **Add** `ModelMetrics.estimated_cost: float | None`: the sum of that model's call
   costs. It is `None` once any call of the model had no price (`estimated_cost is None`
   on its `ModelCallCompleted`). It starts at `0.0`. The rule is
@@ -156,6 +157,6 @@ dispatcher and its sinks itself (agents.md, composition).
 | `test_observability_event_dispatcher.py` | 3: every sink gets each event; a failing sink is logged and the others still run; `preview` truncates text and serialises a mapping, keeping non-ASCII text unescaped. |
 | `test_observability_trace_golden_lines.py` | 1 parametrised test, one golden line per kept event at `full` verbosity, plus 1 test showing `summary` hides the full-only lines, `silent` gives no lines, and indentation follows the agent depth. |
 | `test_observability_trace_sink.py` | 1: lines are logged at INFO with their outcome attribute. |
-| `test_observability_metrics.py` | 4: model usage and cost are aggregated, and an unpriced call makes the model's cost and the total `None`; the process totals span two runs; `finish_run` returns and removes the run; `summary_lines` gives the exact lines for one priced and one unpriced model. |
+| `test_observability_metrics.py` | 5: one of each event compared with the whole snapshot; model usage and cost are aggregated, and an unpriced call makes the model's cost and the total `None`; the process totals span two runs; `finish_run` returns and removes the run; `summary_lines` gives the exact lines for one priced and one unpriced model. |
 | `test_observability_jsonl_event_sink.py` | 1: two events give two JSON lines with their `event_name`. |
 | `test_observability_logging_configuration.py` | 2: it is idempotent; colour applies only when `use_colour` is set. |

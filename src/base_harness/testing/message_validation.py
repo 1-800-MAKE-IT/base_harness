@@ -6,14 +6,14 @@ Contract
 (describing its first offence), in rule order:
 1. ``messages`` is a non-empty list, and the first and the last message have role
    ``user``. When ``messages`` is not a non-empty list, that is the only sentence.
-2. Roles alternate ``user``/``assistant``.
-3. Every message has non-empty content, and no text block has empty text (also inside
+2. Every message has non-empty content, and no text block has empty text (also inside
    a ``tool_result``'s content).
-4. Every ``tool_use`` id in an assistant message is answered by exactly one
+3. Every ``tool_use`` id in an assistant message is answered by exactly one
    ``tool_result`` in the next message. Those ``tool_result`` blocks come first in that
    message, and every ``tool_result`` answers a ``tool_use`` of the message immediately
    before it.
-5. ``tool_use`` ids are unique across the conversation.
+4. ``tool_use`` ids are unique across the conversation.
+Consecutive messages of one role are valid: the API combines them into a single turn.
 
 Invariants
 ----------
@@ -39,7 +39,6 @@ def message_violations(body: Mapping[str, object]) -> tuple[str, ...]:
     conversation = cast(list[Mapping[str, object]], messages)
     sentences = (
         _end_role_violation(conversation),
-        _alternation_violation(conversation),
         _empty_content_violation(conversation),
         _tool_pairing_violation(conversation),
         _duplicate_tool_use_violation(conversation),
@@ -48,7 +47,7 @@ def message_violations(body: Mapping[str, object]) -> tuple[str, ...]:
     return tuple(sentence for sentence in sentences if sentence is not None)
 
 
-# ---- Rules 1 to 3: roles and content ----------------------------------------------------
+# ---- Rules 1 and 2: end roles and content -----------------------------------------------
 
 
 def _end_role_violation(messages: Sequence[Mapping[str, object]]) -> str | None:
@@ -64,23 +63,8 @@ def _end_role_violation(messages: Sequence[Mapping[str, object]]) -> str | None:
     )
 
 
-def _alternation_violation(messages: Sequence[Mapping[str, object]]) -> str | None:
-    """Rule 2: each message has the other role than the one before it."""
-    for index in range(1, len(messages)):
-        role = messages[index].get("role")
-        previous_role = messages[index - 1].get("role")
-
-        if role == previous_role or role not in ("user", "assistant"):
-            return (
-                f"messages[{index}] has role {role!r} after {previous_role!r}; roles must "
-                "alternate user/assistant."
-            )
-
-    return None
-
-
 def _empty_content_violation(messages: Sequence[Mapping[str, object]]) -> str | None:
-    """Rule 3: no empty content and no empty text block."""
+    """Rule 2: no empty content and no empty text block."""
     for index, message in enumerate(messages):
         if not message.get("content"):
             return f"messages[{index}] has empty content."
@@ -95,11 +79,11 @@ def _empty_content_violation(messages: Sequence[Mapping[str, object]]) -> str | 
     return None
 
 
-# ---- Rules 4 and 5: tool pairing --------------------------------------------------------
+# ---- Rules 3 and 4: tool pairing --------------------------------------------------------
 
 
 def _tool_pairing_violation(messages: Sequence[Mapping[str, object]]) -> str | None:
-    """Rule 4: every tool_use answered once, next; tool_results first and never orphaned."""
+    """Rule 3: every tool_use answered once, next; tool_results first and never orphaned."""
     for index, message in enumerate(messages):
         previous_ids = _block_ids(messages[index - 1], "tool_use", "id") if index > 0 else []
         is_last = index == len(messages) - 1
@@ -130,7 +114,7 @@ def _tool_pairing_violation(messages: Sequence[Mapping[str, object]]) -> str | N
 
 
 def _duplicate_tool_use_violation(messages: Sequence[Mapping[str, object]]) -> str | None:
-    """Rule 5: no tool_use id appears twice in the conversation."""
+    """Rule 4: no tool_use id appears twice in the conversation."""
     seen_ids: set[object] = set()
 
     for index, message in enumerate(messages):

@@ -20,7 +20,7 @@ Public names (re-exported here; see each module's docstring):
 - server: ``FakeClaudeServer``, ``ClaudeSurface``;
 - journal: ``RecordedRequest``, ``RequestJournal``;
 - policies: ``SimulatedModelPolicy``, ``SimulatedReply``, ``ScriptedPolicy``,
-  ``RulePolicy``, ``RoutedPolicy``;
+  ``RoutedPolicy``;
 - replies: ``SimulatedResponse``, ``text_reply``, ``tool_use_reply``,
   ``multi_tool_use_reply``, ``emit_output_reply``, ``refusal_reply``,
   ``max_tokens_reply``;
@@ -49,7 +49,6 @@ from base_harness.testing.simulated_errors import (
 )
 from base_harness.testing.simulated_policies import (
     RoutedPolicy,
-    RulePolicy,
     ScriptedPolicy,
     SimulatedModelPolicy,
     SimulatedReply,
@@ -70,7 +69,6 @@ __all__ = [
     "RecordedRequest",
     "RequestJournal",
     "RoutedPolicy",
-    "RulePolicy",
     "ScriptedPolicy",
     "SimulatedError",
     "SimulatedModelPolicy",

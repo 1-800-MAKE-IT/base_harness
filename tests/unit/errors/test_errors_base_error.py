@@ -1,4 +1,4 @@
-"""Unit tests for ``base_harness.errors.base_error.HarnessError`` and ``ErrorRecord``.
+"""Unit tests for ``base_harness.errors.base_error.HarnessError``.
 
 Contract under test
 -------------------
@@ -6,8 +6,6 @@ Contract under test
 - ``render()`` gives ``Error [<code>]: <message>``, then ``Hint: ...`` when a hint
   exists, then one indented ``<name>: <value>`` entry per detail in insertion order
   (not sorted); continuation lines of a multi-line value are indented further.
-- ``to_record()`` returns ``{error_code, error_type, message, hint, details}`` with
-  every detail value stringified.
 - ``details`` is a read-only copy; the hint falls back to the class ``default_hint`` and
   an explicit hint wins.
 - ``HarnessError`` itself (no ``error_code``) cannot be instantiated.
@@ -87,24 +85,6 @@ def test_render_without_hint_or_details_is_one_line() -> None:
     assert error.render() == "Error [tests.hintless]: Something broke."
 
 
-# ---- Records ----
-
-
-def test_to_record_stringifies_details() -> None:
-    error = ConfigurationError("Bad value.", hint="Fix it.", details={"line": 3, "path": None})
-
-    record = error.to_record()
-
-    assert record == {
-        "error_code": "configuration.invalid",
-        "error_type": "ConfigurationError",
-        "message": "Bad value.",
-        "hint": "Fix it.",
-        "details": {"line": "3", "path": "None"},
-    }
-    assert type(record["error_code"]) is str
-
-
 # ---- Details and hints ----
 
 
@@ -169,7 +149,7 @@ def test_member_package_subclass_with_its_own_enum() -> None:
     error = MemberPackageError("Member failed.")
 
     assert str(error) == "[tests.member_failure] Member failed."
-    assert error.to_record()["hint"] == "Member hint."
+    assert error.hint == "Member hint."
 
 
 def test_area_base_catches_its_subclasses() -> None:

@@ -21,7 +21,7 @@ Invariants
 ----------
 - A ``tool_use`` id is ``"toolu_" + uuid4().hex``, fixed when the reply is built. So
   each reply object is sent once: reusing one (``[reply] * 2``) would repeat its
-  ``tool_use`` id, which rule 5 of ``message_validation`` rejects.
+  ``tool_use`` id, which rule 4 of ``message_validation`` rejects.
 - The stop reason is ``"tool_use"`` when a ``tool_use`` block exists, otherwise
   ``"end_turn"``, except for ``refusal_reply`` and ``max_tokens_reply``.
 - ``complete_message`` returns plain, JSON-ready dicts and never mutates its input.

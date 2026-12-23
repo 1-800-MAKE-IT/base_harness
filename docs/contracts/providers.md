@@ -38,7 +38,8 @@ class ModelProvider(Protocol):
 
 ### `model_pricing.py` (=)
 `ModelPrice` with `cost_of(usage)`, and `PriceTable` with `price_for` and `cost_of`,
-unchanged. **Delete** `PriceTable.cost_of_usage_by_model` and its test. Costs now reach
+unchanged. **Delete** `PriceTable.cost_of_usage_by_model` and its test, and the table's
+repeated-model check: `provider_settings.py` alone owns the unique-price rule. Costs now reach
 the metrics per call, through `ModelCallCompleted.estimated_cost`.
 
 ### `anthropic_provider.py` (~, target 70 lines)
@@ -49,7 +50,9 @@ A `base_url` of `None` is passed as is: the SDK then resolves its own endpoint, 
 as when the argument is omitted. The same holds for both Bedrock clients.
 - `provider_name` is `"anthropic"`.
 - `native_model_identifier` is the identity.
-- `translate_provider_error` returns `None`.
+- `translate_provider_error` returns `None`. With no credential configured at all, the SDK
+  raises its own `TypeError` at the first request; it stays raw, like any other wrong
+  configuration.
 - `__aexit__` awaits `client.close()`.
 - **Delete** `_require_credentials` and every lifecycle check.
 
@@ -103,7 +106,8 @@ Delete every file in `tests/unit/providers/` except the four rewritten here.
 - `test_providers_bedrock_provider.py`: 3 tests.
   - mantle and runtime build the right client classes (parametrised);
   - the native id comes from the prefix, or from an override;
-  - the missing-credentials `RuntimeError` translates to `ModelAuthenticationError`.
+  - the missing-credentials `RuntimeError`, a `ClientError` and a `BotoCoreError`
+    (parametrised) translate to `ModelAuthenticationError`, without the original text.
 - `tests/integration/providers/test_providers_fake_server_round_trip.py`: keep. One
   `messages.create` round trip per surface against `FakeClaudeServer`. WP-L5 has already
   adapted it to the new testing API. WP-L3b changes only its provider assertions:

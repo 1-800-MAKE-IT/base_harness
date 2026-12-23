@@ -3,13 +3,13 @@
 Contract under test
 -------------------
 ``message_violations(body)`` returns ``()`` for a valid history (string and block
-content, parallel tool calls answered in one user message, nested tool_result text),
+content, parallel tool calls answered in one user message, nested tool_result text,
+consecutive user messages),
 and exactly one sentence for a history that breaks exactly one rule:
 1. the conversation ends with an assistant message;
-2. two user messages in a row;
-3. an empty text block;
-4. a ``tool_use`` left unanswered in the next message;
-5. a ``tool_use`` id reused in a later turn.
+2. an empty text block;
+3. a ``tool_use`` left unanswered in the next message;
+4. a ``tool_use`` id reused in a later turn.
 
 These tests are pure: no server, no HTTP.
 """
@@ -60,24 +60,24 @@ CASES = [
         id="rule-1-ends-with-assistant",
     ),
     pytest.param(
-        [USER_TEXT, {"role": "user", "content": "Again."}],
-        ("alternate",),
-        id="rule-2-consecutive-users",
+        [USER_TEXT, PARALLEL_CALLS, BOTH_RESULTS, {"role": "user", "content": "Again."}],
+        (),
+        id="valid-consecutive-users",
     ),
     pytest.param(
         [USER_TEXT, {"role": "assistant", "content": [{"type": "text", "text": ""}]}, USER_TEXT],
         ("empty text",),
-        id="rule-3-empty-text-block",
+        id="rule-2-empty-text-block",
     ),
     pytest.param(
         [USER_TEXT, PARALLEL_CALLS, FIRST_RESULT_ONLY],
         ("'toolu_2'",),
-        id="rule-4-unanswered-tool-use",
+        id="rule-3-unanswered-tool-use",
     ),
     pytest.param(
         [USER_TEXT, REPEATED_CALL, FIRST_RESULT_ONLY, REPEATED_CALL, FIRST_RESULT_ONLY],
         ("more than once",),
-        id="rule-5-reused-tool-use-id",
+        id="rule-4-reused-tool-use-id",
     ),
 ]
 

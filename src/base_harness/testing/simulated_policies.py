@@ -7,9 +7,6 @@ Contract
   SimulatedReply``. The server calls it from its handler threads.
 - ``ScriptedPolicy(replies)``: one reply per request, in order. Once the script is
   exhausted it raises ``AssertionError("script exhausted")``.
-- ``RulePolicy(rules)``: ``rules`` are ``(predicate, reply_builder)`` pairs; the first
-  rule whose predicate is true answers with ``reply_builder(request)``. No match raises
-  ``AssertionError``.
 - ``RoutedPolicy(routes)``: ``routes`` maps a marker to a policy; the first route (in
   mapping order) whose marker is a substring of ``request.system_text`` answers. No
   match raises ``AssertionError``.
@@ -26,7 +23,7 @@ Invariants
 - Policies never mutate the request.
 """
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from typing import Protocol
 
 from base_harness.testing.recorded_request import RecordedRequest
@@ -60,32 +57,6 @@ class ScriptedPolicy:
             raise AssertionError("script exhausted")
 
         return reply
-
-
-# ---- Rule based -------------------------------------------------------------------------
-
-
-class RulePolicy:
-    """Answers with the reply builder of the first rule whose predicate matches."""
-
-    def __init__(
-        self,
-        rules: Sequence[
-            tuple[
-                Callable[[RecordedRequest], bool],
-                Callable[[RecordedRequest], SimulatedReply],
-            ]
-        ],
-    ) -> None:
-        self._rules = tuple(rules)
-
-    def respond(self, request: RecordedRequest) -> SimulatedReply:
-        """Apply the first matching rule."""
-        for predicate, reply_builder in self._rules:
-            if predicate(request):
-                return reply_builder(request)
-
-        raise AssertionError(f"none of the {len(self._rules)} rule(s) matched the request")
 
 
 # ---- Routed by system prompt marker -----------------------------------------------------

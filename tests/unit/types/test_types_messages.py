@@ -5,20 +5,19 @@ Contract under test
 - ``user_text_message`` builds a user message with one text block.
 - ``tool_result_block`` builds a ``tool_result`` block with string content and an
   explicit ``is_error``.
-- ``user_tool_results_message`` puts every result in ONE user message, in order, with
-  an optional trailing text block, in a new content list; no results raise
-  ``ToolError`` (the API rejects an empty user message).
-- ``text_of_message`` joins text blocks (dicts or SDK models), skips other blocks, and
+- ``user_tool_results_message`` puts every result in ONE user message, in order, in a
+  new content list; no results raise ``ToolError`` (the API rejects an empty user
+  message).
+- ``text_of_message`` joins text blocks, skips other blocks, and
   returns string content unchanged.
 - The ``ContentBlockParameter`` alias is usable at runtime.
 
-These tests use plain dicts and real ``anthropic.types`` models only.
+These tests use plain dicts only.
 """
 
 import types as standard_types
 
 import pytest
-from anthropic.types import Message, TextBlock, ToolUseBlock, Usage
 
 from base_harness.errors import ToolError
 from base_harness.types import (
@@ -69,21 +68,9 @@ def test_tool_results_go_in_one_message_in_order() -> None:
     assert message["content"] is not blocks
 
 
-def test_tool_results_message_with_trailing_text() -> None:
-    first = tool_result_block(ToolCallIdentifier("toolu_1"), "one", is_error=False)
-
-    message = user_tool_results_message([first], trailing_text="Call emit_output next.")
-
-    assert message == {
-        "role": "user",
-        "content": [first, {"type": "text", "text": "Call emit_output next."}],
-    }
-
-
-@pytest.mark.parametrize("trailing_text", [None, "Call emit_output next."])
-def test_tool_results_message_without_results_is_rejected(trailing_text: str | None) -> None:
+def test_tool_results_message_without_results_is_rejected() -> None:
     with pytest.raises(ToolError) as caught:
-        user_tool_results_message([], trailing_text=trailing_text)
+        user_tool_results_message([])
 
     assert type(caught.value) is ToolError
     assert "at least one tool_result block" in caught.value.message
@@ -116,25 +103,6 @@ def test_text_of_message_without_text_is_empty() -> None:
     first = tool_result_block(ToolCallIdentifier("toolu_1"), "one", is_error=False)
 
     assert text_of_message(user_tool_results_message([first])) == ""
-
-
-def test_text_of_message_reads_sdk_models() -> None:
-    sdk_message = Message(
-        id="msg_1",
-        type="message",
-        role="assistant",
-        model="anthropic.claude-opus-5-5",
-        content=[
-            TextBlock(type="text", text="Hello "),
-            ToolUseBlock(type="tool_use", id="toolu_1", name="calculator", input={}),
-            TextBlock(type="text", text="world"),
-        ],
-        stop_reason="tool_use",
-        stop_sequence=None,
-        usage=Usage(input_tokens=1, output_tokens=1),
-    )
-
-    assert text_of_message(sdk_message.to_param()) == "Hello world"
 
 
 def test_content_block_parameter_is_a_runtime_union() -> None:

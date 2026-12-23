@@ -42,7 +42,7 @@ class SkillNotFoundError(SkillError):
 
 
 class SkillFormatError(SkillError):
-    """A ``SKILL.md`` file is malformed (frontmatter or encoding)."""
+    """A ``SKILL.md`` file has missing or invalid frontmatter."""
 
     error_code = ErrorCode.SKILL_FORMAT_INVALID
     default_hint = (

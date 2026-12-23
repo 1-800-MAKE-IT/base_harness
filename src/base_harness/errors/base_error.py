@@ -1,4 +1,4 @@
-"""The root of the error hierarchy: ``HarnessError``, plus ``ErrorRecord`` for logs and events.
+"""The root of the error hierarchy: ``HarnessError``.
 
 Contract
 --------
@@ -24,10 +24,6 @@ Public names:
     then ``Hint: <hint>`` when a hint exists, then one ``  <name>: <value>`` entry per
     detail, in insertion order. A multi-line value continues on lines indented by four
     spaces, so every entry stays visibly one detail.
-  - ``to_record() -> ErrorRecord`` gives a plain dict for logs and events.
-- ``ErrorRecord``: TypedDict ``{error_code, error_type, message, hint, details}``. The
-  code is the plain string value, the type is the class name, and every detail value is
-  stringified with ``str()``.
 
 Invariants:
 - Subclasses only set ``error_code``, ``default_hint`` and ``recoverable_by_model``;
@@ -49,23 +45,10 @@ that at their boundaries) and never logs.
 from collections.abc import Callable, Mapping
 from enum import StrEnum
 from types import MappingProxyType
-from typing import Any, ClassVar, TypedDict
+from typing import Any, ClassVar
 
 # Attributes that __init__ sets from its arguments; __reduce__ passes them as arguments.
 _CONSTRUCTOR_ATTRIBUTE_NAMES = frozenset({"message", "hint", "details"})
-
-# ---- Log record shape ----
-
-
-class ErrorRecord(TypedDict):
-    """A plain, JSON-ready description of a ``HarnessError`` for logs and events."""
-
-    error_code: str
-    error_type: str
-    message: str
-    hint: str | None
-    details: dict[str, str]
-
 
 # ---- Base error ----
 
@@ -142,24 +125,6 @@ class HarnessError(Exception):
             lines.extend(f"    {continuation_line}" for continuation_line in value_lines[1:])
 
         return "\n".join(lines)
-
-    def to_record(self) -> ErrorRecord:
-        """Return a plain dict describing this error, with every detail stringified.
-
-        Returns:
-            An ``ErrorRecord`` safe to serialise as JSON.
-        """
-        stringified_details = {
-            detail_name: str(detail_value) for detail_name, detail_value in self.details.items()
-        }
-
-        return ErrorRecord(
-            error_code=str(self.error_code),
-            error_type=type(self).__name__,
-            message=self.message,
-            hint=self.hint,
-            details=stringified_details,
-        )
 
 
 # ---- Unpickling ----

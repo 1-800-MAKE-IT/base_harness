@@ -73,7 +73,7 @@ class StructuredOutputRejected:
 
 @dataclass(frozen=True, slots=True)
 class StructuredOutputAccepted:
-    """The emitted output was accepted as the invocation's result."""
+    """The emitted output passed validation; a gate may still reject it."""
 
     scope: EventScope
     occurred_at: float

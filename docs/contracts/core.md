@@ -49,7 +49,7 @@ refusal ends the call; there is no refusal fallback, L6): `recoverable_by_model 
 | `tool_errors.py` | `~` Delete `ToolDefinitionError`, `ToolConfigurationError`, `ToolTimeoutError` and `ToolFailureLimitExceededError`. `ToolExecutionError.default_hint` is model-facing, because its text goes to the model: `"Fix the arguments or try another approach, then call the tool again."` (set with WP-N2, which also drops the stale "used internally and in events" wording from the module docstring). |
 | `agent_errors.py` | `~` Delete `AgentConfigurationError`, `GateError`, `DelegationError`, `ThreadIdMutationError` and `RunContextError`. |
 | `structured_output_errors.py`, `checkpoint_errors.py` | **delete** |
-| `__init__.py` | `~` Re-export exactly the 26 classes, `HarnessError`, `ErrorRecord`, `ErrorCode`, `ERROR_CATALOGUE`, `ErrorCatalogueEntry` and `describe_error_catalogue`. |
+| `__init__.py` | `~` Re-export exactly the 26 classes, `HarnessError`, `ErrorCode`, `ERROR_CATALOGUE`, `ErrorCatalogueEntry` and `describe_error_catalogue`. |
 
 ### Tests (`tests/unit/errors/`)
 - Keep `test_errors_base_error.py`, `test_errors_copying_and_pickling.py` and
@@ -120,6 +120,8 @@ The docstring states:
   The values always come from already-validated settings.
 - Every `Field(default=ImmutableMapping())` becomes `Field(default_factory=ImmutableMapping)`.
 - (The architecture test rule that banned `model_copy(update=` was already deleted with WP-L3a, the first user of `model_copy(update=`.)
+- `types/`: `InvocationIdentifier`, `new_invocation_identifier` and `validate_agent_name` are
+  gone (nothing calls them), and `messages.py` / `tool_calls.py` read plain block dicts only.
 - `types/identifiers.py`: the `validate_*` functions raise `ConfigurationError` in place of
   `ConfigurationValidationError`. Its docstring sentence about "the config loaders then
   turn it into a `ConfigurationValidationError`" becomes "the `ValidationError`

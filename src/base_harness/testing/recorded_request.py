@@ -25,8 +25,7 @@ Read-only properties, for writing assertions and policy rules:
 Invariants
 ----------
 - The properties trust the body's shape: the server validates it before any policy
-  reads it (unless ``validate_protocol`` is off, which only the validators' own tests
-  use).
+  reads it.
 
 This module does no HTTP and no validation.
 """

@@ -11,15 +11,36 @@ Contract under test
   ``snapshot(run)`` is empty), while the process totals keep its events.
 - ``summary_lines()`` gives one exact line per model, sorted by model id, then the
   ``total:`` line, with ``cost $<four decimals>`` or ``cost unknown``.
+- Every event type reaches its own counters, checked on one whole snapshot;
+  ``AgentRunFinished.usage`` adds nothing (it repeats the model calls).
 """
 
-from base_harness.observability import EventScope, MetricsRegistry, ModelCallCompleted
+from base_harness.observability import (
+    AgentRunFinished,
+    EventScope,
+    GateVerdictIssued,
+    MetricsRegistry,
+    MetricsSnapshot,
+    ModelCallCompleted,
+    ModelCallFailed,
+    StructuredOutputAccepted,
+    StructuredOutputRejected,
+    ToolCallCompleted,
+)
+from base_harness.observability.metrics_snapshot import (
+    AgentMetrics,
+    ModelMetrics,
+    OutputMetrics,
+    ToolMetrics,
+)
 from base_harness.types import (
     AgentName,
     ModelIdentifier,
     RunIdentifier,
     ThreadId,
     TokenUsage,
+    ToolCallIdentifier,
+    ToolName,
 )
 
 RUN_A = RunIdentifier("run-a")
@@ -98,4 +119,56 @@ def test_summary_lines_for_one_priced_and_one_unpriced_model() -> None:
         "claude-opus-5-5: 1 calls, 4000 input tokens (3000 cache reads), 200 output tokens, "
         "cost $0.1250",
         "total: 2 calls, 4010 input tokens (3000 cache reads), 205 output tokens, cost unknown",
+    )
+
+
+def test_each_event_type_reaches_its_own_counters() -> None:
+    scope = EventScope(ThreadId("thread-1"), RUN_A, (AgentName("analyst"),))
+    call = ToolCallIdentifier("toolu_1")
+    registry = MetricsRegistry()
+
+    for event in (
+        completed(RUN_A, OPUS, FIRST_USAGE, 0.25),
+        ModelCallFailed(scope, 0.0, OPUS, "anthropic", "model.overloaded", 3.0),
+        ToolCallCompleted(scope, 0.0, ToolName("add"), call, True, 0.5, "3"),
+        ToolCallCompleted(scope, 0.0, ToolName("add"), call, False, 0.25, "Failed."),
+        StructuredOutputRejected(scope, 0.0, "Fix it."),
+        StructuredOutputAccepted(scope, 0.0, "Answer"),
+        StructuredOutputAccepted(scope, 0.0, "Answer"),
+        GateVerdictIssued(scope, 0.0, False, "Recount.", ()),
+        GateVerdictIssued(scope, 0.0, False, "Recount.", ()),
+        GateVerdictIssued(scope, 0.0, True, "", ()),
+        AgentRunFinished(scope, 0.0, "succeeded", 1, FIRST_USAGE, 4.0, None),
+        AgentRunFinished(scope, 0.0, "failed", 0, FIRST_USAGE, 4.0, "model.overloaded"),
+    ):
+        registry.record(event)
+
+    assert registry.snapshot() == MetricsSnapshot(
+        total_usage=FIRST_USAGE,
+        models={
+            OPUS: ModelMetrics(
+                usage=FIRST_USAGE,
+                call_count=2,
+                failure_count=1,
+                latency_total_seconds=4.0,
+                latency_maximum_seconds=3.0,
+                estimated_cost=0.25,
+            )
+        },
+        agents={
+            "analyst": AgentMetrics(
+                usage=FIRST_USAGE,
+                run_count=2,
+                failed_run_count=1,
+                model_call_count=2,
+                model_failure_count=1,
+                tool_call_count=2,
+                tool_failure_count=1,
+            )
+        },
+        tools={"add": ToolMetrics(call_count=2, failure_count=1, duration_total_seconds=0.75)},
+        outputs=OutputMetrics(
+            rejected_count=1, accepted_count=2, gate_approved_count=1, gate_rejected_count=2
+        ),
+        total_estimated_cost=0.25,
     )

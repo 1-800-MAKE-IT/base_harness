@@ -5,8 +5,7 @@ Contract
 This package re-exports, from its modules:
 - ``identifiers.py``: the ``NewType`` identifiers (``ThreadId``, ``AgentName``,
   ``ToolName``, ``ToolCallIdentifier``, ``ModelIdentifier``, ``PromptName``,
-  ``SkillName``, ``RunIdentifier``, ``InvocationIdentifier``), ``new_thread_id``,
-  ``new_run_identifier``, ``new_invocation_identifier``, ``validate_agent_name``,
+  ``SkillName``, ``RunIdentifier``), ``new_thread_id``, ``new_run_identifier``,
   ``validate_tool_name``, ``validate_model_identifier`` and the Pydantic field aliases
   ``AgentNameField``, ``ToolNameField`` and ``ModelIdentifierField``.
 - ``usage.py``: ``TokenUsage`` and ``TokenUsageDict``.
@@ -26,7 +25,6 @@ from base_harness.types.enumerations import EffortLevel, TraceVerbosity
 from base_harness.types.identifiers import (
     AgentName,
     AgentNameField,
-    InvocationIdentifier,
     ModelIdentifier,
     ModelIdentifierField,
     PromptName,
@@ -36,10 +34,8 @@ from base_harness.types.identifiers import (
     ToolCallIdentifier,
     ToolName,
     ToolNameField,
-    new_invocation_identifier,
     new_run_identifier,
     new_thread_id,
-    validate_agent_name,
     validate_model_identifier,
     validate_tool_name,
 )
@@ -62,7 +58,6 @@ __all__ = [
     "ConversationMessage",
     "EffortLevel",
     "ImmutableMapping",
-    "InvocationIdentifier",
     "ModelIdentifier",
     "ModelIdentifierField",
     "PromptName",
@@ -76,7 +71,6 @@ __all__ = [
     "ToolName",
     "ToolNameField",
     "TraceVerbosity",
-    "new_invocation_identifier",
     "new_run_identifier",
     "new_thread_id",
     "text_of_message",
@@ -84,7 +78,6 @@ __all__ = [
     "tool_result_block",
     "user_text_message",
     "user_tool_results_message",
-    "validate_agent_name",
     "validate_model_identifier",
     "validate_tool_name",
 ]

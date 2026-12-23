@@ -64,8 +64,7 @@ Read-only properties (the request-inspection helpers move here):
 `RequestJournal`, thread-safe with one lock:
 - `record_request(request)`, `record_failure(description: str)`;
 - `requests -> tuple[RecordedRequest, ...]`, `failures -> tuple[str, ...]`;
-- `assert_no_failures()` raises `AssertionError` listing the failures;
-- `clear()`.
+- `assert_no_failures()` raises `AssertionError` listing the failures.
 
 ## Scripted replies
 
@@ -117,8 +116,6 @@ def complete_message(response: SimulatedResponse, *, model: str) -> dict[str, ob
 - `class SimulatedModelPolicy(Protocol): def respond(self, request: RecordedRequest) -> SimulatedReply`.
 - `ScriptedPolicy(replies: Sequence[SimulatedReply])` gives one reply per request, in
   order. When the script is exhausted it raises `AssertionError("script exhausted")`.
-- `RulePolicy(rules: Sequence[tuple[Callable[[RecordedRequest], bool], Callable[[RecordedRequest], SimulatedReply]]])`
-  uses the first matching rule. No match raises `AssertionError`.
 - `RoutedPolicy(routes: Mapping[str, SimulatedModelPolicy])` delegates to the first route
   whose key is a substring of `request.system_text`. No match raises `AssertionError`.
 
@@ -128,12 +125,14 @@ def complete_message(response: SimulatedResponse, *, model: str) -> dict[str, ob
 `message_violations(body: Mapping[str, object]) -> tuple[str, ...]` returns one sentence
 per broken rule:
 1. `messages` is a non-empty list, and the first and the last message have role `user`.
-2. Roles alternate `user`/`assistant`.
-3. Every message has non-empty content, and no text block has empty text.
-4. Every `tool_use` id in an assistant message is answered by exactly one `tool_result`
+2. Every message has non-empty content, and no text block has empty text.
+3. Every `tool_use` id in an assistant message is answered by exactly one `tool_result`
    in the next message. Those `tool_result` blocks come first in that message, and every
    `tool_result` answers a `tool_use` of the message immediately before it.
-5. `tool_use` ids are unique across the conversation.
+4. `tool_use` ids are unique across the conversation.
+
+Consecutive messages of one role are valid: the API combines them into a single turn (API
+reference, `messages`).
 
 Each validator reports the first offence per rule. The empty-text rule also covers text
 blocks nested in a `tool_result`.
@@ -178,14 +177,13 @@ blocks nested in a `tool_result`.
 ```python
 class FakeClaudeHttpServer(ThreadingHTTPServer):
     daemon_threads = True
-    def __init__(self, policy: SimulatedModelPolicy, journal: RequestJournal, *, validate_protocol: bool) -> None
-        # super().__init__(("127.0.0.1", 0), FakeClaudeRequestHandler), then stores the three values
-        # as the public attributes policy, journal and validate_protocol.
+    def __init__(self, policy: SimulatedModelPolicy, journal: RequestJournal) -> None
+        # super().__init__(("127.0.0.1", 0), FakeClaudeRequestHandler), then stores both
+        # as the public attributes policy and journal.
 ```
 `class FakeClaudeRequestHandler(BaseHTTPRequestHandler)` with
 `protocol_version = "HTTP/1.1"`.
-- It reads `policy`, `journal` and `validate_protocol` through
-  `cast(FakeClaudeHttpServer, self.server)`.
+- It reads `policy` and `journal` through `cast(FakeClaudeHttpServer, self.server)`.
 - `log_message` is silenced.
 
 `do_POST` does these steps in order:
@@ -199,7 +197,7 @@ class FakeClaudeHttpServer(ThreadingHTTPServer):
    in `policy.respond`, or while building the answer, gives 500 with the header
    `x-should-retry: false` (the SDK never retries a test bug), and a journal failure
    with the exception text. Inside the `try`:
-   1. If `validate_protocol` is set, it computes
+   1. It computes
       `message_violations(body) + request_violations({**body, "model": request.model_identifier})`.
       The bedrock-runtime body carries no `model`, so the path id fills it in; on the
       other surfaces this changes nothing. A non-empty result gives 400
@@ -220,7 +218,7 @@ class FakeClaudeHttpServer(ThreadingHTTPServer):
 ### `fake_claude_server.py` (R, target 90 lines)
 ```python
 class FakeClaudeServer:
-    def __init__(self, policy: SimulatedModelPolicy, *, validate_protocol: bool = True) -> None
+    def __init__(self, policy: SimulatedModelPolicy) -> None
     def __enter__(self) -> Self   # ThreadingHTTPServer(("127.0.0.1", 0), FakeClaudeRequestHandler) on a daemon thread
     def __exit__(self, *exception_details: object) -> None   # shutdown() then server_close()
     @property
@@ -229,8 +227,8 @@ class FakeClaudeServer:
     def port(self) -> int
     def base_url_for(self, surface: ClaudeSurface) -> str
 ```
-- `__init__` creates the `RequestJournal` and stores the policy and the flag.
-- `__enter__` builds `FakeClaudeHttpServer(policy, journal, validate_protocol=...)`, then
+- `__init__` creates the `RequestJournal` and stores the policy.
+- `__enter__` builds `FakeClaudeHttpServer(policy, journal)`, then
   starts `serve_forever(poll_interval=0.05)` on a daemon `threading.Thread`, so each
   exit takes about 50 ms.
 - `__exit__` calls `shutdown()`, then `server_close()`, then joins the thread.
@@ -240,7 +238,6 @@ class FakeClaudeServer:
   briefly after `__exit__`; joining them could deadlock, so it is documented, not handled.
 - No other checks: for example, reading `port` before `__enter__` fails with the raw
   `AttributeError`.
-- `validate_protocol=False` exists only for testing the validators' own failure paths.
 
 ### Unchanged and trimmed
 - `environment.py` is unchanged (`applied_fake_credentials`, the safety net).
@@ -249,8 +246,8 @@ class FakeClaudeServer:
 
 ### `__init__.py` (R)
 Re-export: `FakeClaudeServer`, `ClaudeSurface`, `RecordedRequest`, `RequestJournal`,
-`SimulatedModelPolicy`, `SimulatedReply`, `ScriptedPolicy`, `RulePolicy`,
-`RoutedPolicy`, `SimulatedResponse`, `SimulatedError`, `text_reply`, `tool_use_reply`,
+`SimulatedModelPolicy`, `SimulatedReply`, `ScriptedPolicy`, `RoutedPolicy`,
+`SimulatedResponse`, `SimulatedError`, `text_reply`, `tool_use_reply`,
 `multi_tool_use_reply`, `emit_output_reply`, `refusal_reply`, `max_tokens_reply`,
 `rate_limited`, `overloaded`, `authentication_failed`, `invalid_request`, `not_found`
 and `applied_fake_credentials`.
