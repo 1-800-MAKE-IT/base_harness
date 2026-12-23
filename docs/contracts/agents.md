@@ -135,17 +135,22 @@ the **last** `max_characters` characters, prefixed with
 - `gate: Gate | None`;
 - `dependencies: AgentDependencies`.
 
-Plus a helper:
-`scope_of(context: RunContext) -> EventScope` returns
-`EventScope(context.thread_id, context.run_identifier, context.agent_path)`.
+Plus two helpers:
+- `scope_of(context: RunContext) -> EventScope` returns
+  `EventScope(context.thread_id, context.run_identifier, context.agent_path)`;
+- `effective_max_model_calls(settings: AgentSettings, context: RunContext) -> int` returns
+  the run's `max_model_calls` override for this agent if it is not `None`, otherwise
+  `settings.max_model_calls`. It is the only place that decides the call cap.
+
+Every node builder returns `Callable[..., Awaitable[dict[str, object]]]`: LangGraph's
+`add_node` protocols name their parameters, so mypy rejects a positional `Callable`.
 
 ### `model_node.py` (+, target 80 lines)
 `build_model_node(parts) -> async node(state: AgentState, config: RunnableConfig) -> dict`
 does these steps in order:
 1. `context = read_run_context(config)` and
    `overrides = context.run_settings.overrides_for(parts.settings.name)`.
-2. `max_calls` is `overrides.max_model_calls` if it is not `None`, otherwise
-   `parts.settings.max_model_calls`. If `state["model_call_count"] >= max_calls`, raise
+2. `max_calls = effective_max_model_calls(parts.settings, context)`. If `state["model_call_count"] >= max_calls`, raise
    `AgentIterationLimitError(f"{name} reached its cap of {max_calls} model calls.", hint="Raise max_model_calls, or simplify the task.")`.
 3. `model_settings = parts.settings.model.model_copy(update=<model_identifier and effort from overrides, each only if not None>)`.
 4. `response = await parts.dependencies.model_client.call(ModelRequest(scope_of(context), model_settings, parts.system_prompt.text, tuple(state["messages"]), parts.tool_parameters, context.budget))`.
@@ -170,7 +175,8 @@ message:
 3. Exactly one `emit_output`, alone: `validate_tool_arguments(arguments, parts.output_model)`.
    - Invalid (feedback string): emit `StructuredOutputRejected(feedback_preview=preview(feedback))`,
      and return one user message with `tool_result_block(id, feedback, is_error=True)`.
-   - Valid: `output_json = model.model_dump(mode="json")`, and emit
+   - Valid: `output_json = model.model_dump(mode="json", by_alias=True, round_trip=True)`, the
+     form the same model accepts back (aliases kept, computed fields left out), and emit
      `StructuredOutputAccepted(output_model_name=parts.output_model.__name__)`. Then:
      - if `parts.gate` is set and `not state["gate_has_run"]`, return
        `{"candidate_output": output_json}`;
@@ -201,12 +207,11 @@ message:
    - `"candidate_output": None`;
    - `"gate_has_run": True`.
    The gate call does not count towards `max_model_calls`.
-7. If approved, it adds
-   `"messages": [user_tool_results_message([tool_result_block(emit_call.tool_call_identifier, ACCEPTED_TEXT, is_error=False)])]`
-   and `"output": state["candidate_output"]`.
-8. If rejected, it adds the same one-block message with the text
-   `f"A reviewer rejected this output. Feedback: {verdict.feedback}\nRevise your work and call emit_output again."`
-   and `is_error=True`.
+7. `result_text` is `ACCEPTED_TEXT` if approved (and the update adds
+   `"output": state["candidate_output"]`); if rejected it is
+   `f"A reviewer rejected this output. Feedback: {verdict.feedback}\nRevise your work and call emit_output again."`.
+8. In both cases the update adds
+   `"messages": [user_tool_results_message([tool_result_block(emit_call.tool_call_identifier, result_text, is_error=not verdict.approved)])]`.
 
 ### `graph_builder.py` (+, target 70 lines)
 - Node names: `CALL_MODEL = "call_model"`, `EXECUTE_TOOLS = "execute_tools"`,
@@ -246,7 +251,7 @@ The constructor builds everything once:
 6. `self._graph = build_agent_graph(LoopParts(...))`.
 
 `run` does these steps in order:
-1. It computes the effective `max_calls` from the overrides, as in the model node.
+1. `max_calls = effective_max_model_calls(settings, read_run_context(config))`.
 2. `child = child_runnable_config(config, agent_name=settings.name, recursion_limit=recursion_limit_for(max_calls))`,
    then `scope = scope_of(read_run_context(child))`.
 3. It emits `AgentRunStarted`, with:
@@ -254,13 +259,13 @@ The constructor builds everything once:
    - `task_preview=events.preview(task)`;
    - `prompt_version_labels=(system_prompt.version_label,)`;
    - `run_label=context.run_settings.run_label` and `run_tags=context.run_settings.tags`.
-4. `final = await self._graph.ainvoke(initial_agent_state(task), child)`. On any
-   exception it emits `AgentRunFinished`, then re-raises unchanged. That event has
+4. `final = await self._graph.ainvoke(initial_agent_state(task), child)`, then
+   `output = output_model.model_validate_json(json.dumps(final["output"]), strict=True)`, in
+   one `try`. On any `Exception` it emits `AgentRunFinished`, then re-raises unchanged. That event has
    `outcome="failed"`, `model_call_count=0`, `usage=TokenUsage()`, the duration, and
    `error_code`, which is `str(error.error_code)` for a `HarnessError` and
    `type(error).__name__` otherwise. The duration is measured from just before `ainvoke`.
-5. `output = output_model.model_validate_json(json.dumps(final["output"]), strict=True)`.
-6. It emits `AgentRunFinished` with `outcome="succeeded"`, the count, the usage and the
+5. It emits `AgentRunFinished` with `outcome="succeeded"`, the count, the usage and the
    duration. It returns `AgentResult(name, output, final["output"], TokenUsage.from_dict(final["usage"]), final["model_call_count"])`.
 
 ### The three agent classes (+, each target 50 lines)
@@ -292,7 +297,8 @@ Each has `name`, `description` and `run`, and delegates to its `AgentLoop`.
   4. Success gives `ToolOutcome(json.dumps(result.output_json, sort_keys=True), is_error=False)`.
 
 ### `workflow_node.py` (+, target 50 lines)
-`agent_workflow_node[StateT](agent: Agent, *, task_from_state: Callable[[StateT], str], update_from_result: Callable[[AgentResult[Any]], dict[str, object]]) -> Callable[[StateT, RunnableConfig], Awaitable[dict[str, object]]]`.
+`agent_workflow_node[StateT](agent: Agent, *, task_from_state: Callable[[StateT], str], update_from_result: Callable[[AgentResult[Any]], dict[str, object]]) -> Callable[..., Awaitable[dict[str, object]]]`
+(typed like the node builders, so `add_node` accepts it).
 The node runs `agent.run(task_from_state(state), config)` and returns
 `update_from_result(result)`.
 
@@ -340,12 +346,14 @@ can act on. Reply with the verdict JSON only.
 | File | Tests |
 |---|---|
 | `unit/agents/test_agents_transcript.py` | 1: the block rendering, plus truncation keeping the tail. |
-| `unit/agents/test_agents_routing.py` | 1, parametrised: the routes after tools and after the gate. |
-| `integration/agents/test_agents_react.py` | 6: emit on the first call; an invalid emit then a valid one (feedback is an `is_error` result in the journal); a text-only reply, then the reminder, then emit; a tool call then emit (one results message; the agent selects one skill and the tool call is `load_skill`, so the test checks the skills index in the system prompt, `load_skill` in the tool list and the skill body in the `tool_result`: the end-to-end test of skills); emit alongside a tool (emit-alone error); the call cap raises `AgentIterationLimitError`. |
-| `integration/agents/test_agents_gated.py` | 2, with the verifier routed by its system-prompt marker and answering `text_reply(<verdict JSON>)`: (1) approved on the first review, where the verifier request has no tools, one user message and `output_config.format` set; (2) rejected, then the revised emit goes straight to END, so the gate ran exactly once. |
-| `integration/agents/test_agents_supervisor.py` | 3: a delegation returns the subagent JSON as a tool result, and the subagent's requests never contain the supervisor's messages; a subagent `AgentIterationLimitError` becomes an error tool result; every event of the run shares one `thread_id`, with agent paths `(supervisor,)` and `(supervisor, subagent)`. |
+| `integration/agents/conftest.py` | Shared fixtures: the dependencies opener on the fake server, the recorded events, the root config and the settings factory. |
+| `integration/agents/test_agents_react.py` | 6: emit on the first call; an invalid emit then a valid one (feedback is an `is_error` result in the journal, and the usage of both calls is summed); a text-only or an empty reply (parametrised), then the reminder, then emit; a tool call then emit (one results message; the agent selects one skill and the tool call is `load_skill`, so the test checks the skills index in the system prompt, `load_skill` in the tool list and the skill body in the `tool_result`: the end-to-end test of skills); emit alongside a tool (emit-alone error); the call cap raises `AgentIterationLimitError`. |
+| `integration/agents/test_agents_gated.py` | 2, with the verifier routed by its system-prompt marker and answering `text_reply(<verdict JSON>)`: (1) approved on the first review, where the verifier request has no tools, one user message, `output_config.format` set, the gate's own model id and the exact review text; (2) rejected, then a text reply, then the revised emit goes straight to END, so the gate ran exactly once. |
+| `integration/agents/test_agents_supervisor.py` | 3: a subagent refusal, which is not recoverable, ends the whole run; a delegation returns the subagent JSON as a tool result, and the subagent's requests never contain the supervisor's messages; a subagent `AgentIterationLimitError` becomes an error tool result, and the subagent's failed `AgentRunFinished` carries its code. |
+| `integration/agents/test_agents_supervisor_gated.py` | 1: a supervisor over a `GatedReactAgent` (the brief's fourth agent): the exact ordered events with their agent paths `(supervisor,)` and `(supervisor, subagent)`, all on one `thread_id`. |
+| `integration/agents/test_agents_output_round_trip.py` | 1: an output model with an aliased and a computed field survives emit, state and the final validation. |
 | `integration/agents/test_agents_workflow_node.py` | 1: a two-node parent graph with an SQLite checkpointer runs two agents and stores their outputs. |
-| `integration/agents/test_agents_overrides.py` | 1: `RunSettings` overrides change the model id seen on the wire for one agent only. |
+| `integration/agents/test_agents_overrides.py` | 1: `RunSettings` overrides change the model id, the effort and the call cap of one agent only. |
 
 ---
 
