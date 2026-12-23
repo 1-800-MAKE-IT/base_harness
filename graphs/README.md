@@ -1,4 +1,22 @@
 # base-harness-graphs
 
-Example three-stage LangGraph workflow built from `base-harness` agents, with a Click CLI
-(`harness-graphs`). Completed in WP9.
+An example three-stage LangGraph workflow built from `base-harness` agents. It answers a
+question about a small sales database:
+
+| Stage | Agent |
+|---|---|
+| plan | `ReactAgent` |
+| analyse | `SupervisorAgent` over a `ReactAgent` subagent with the `sqlite_query` tool and a skill |
+| report | `GatedReactAgent`: one verifier call reviews the report before it is accepted |
+
+```
+uv run harness-graphs create-sample-database sales.sqlite
+uv run harness-graphs run "Which region sold the most units?" \
+    --provider-config graphs/configs/providers/anthropic.yaml --database sales.sqlite
+```
+
+`run` calls the real model and costs money. Use `bedrock.yaml` for Amazon Bedrock. `--model`
+overrides the model of every agent for one run.
+
+Start reading at `src/harness_graphs/composition.py` (the agents, built in code), then
+`configs/sales_analysis.yaml` (their settings).

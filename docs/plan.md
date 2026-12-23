@@ -281,7 +281,8 @@ proportionate: one adversarial review plus one verification round per work packa
 | Whole-library review of L1–L5 | done, fixes committed | this commit's two parents | unpriced calls refused before paying; API key kept out of tracebacks; uncalled code cut; metrics covered |
 | N4 agents, library templates | committed, G2 done | this commit | the four agents; one call-cap rule; output stored in the form its model accepts back |
 | N5 composition | committed; reviewed together with N6 | this commit | `open_harness`, `RuntimeSettings` |
-| N6 graphs → N7 evals | next; contracts closed | | |
+| N6 graphs | committed; adversarial review with N5 and N7 | this commit | the example workflow and its CLI |
+| N7 evals | next; contract closed | | |
 
 ## 8. Decision log (append-only)
 
