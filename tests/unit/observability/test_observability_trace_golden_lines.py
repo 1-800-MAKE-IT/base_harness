@@ -55,7 +55,6 @@ NESTED = EventScope(THREAD, RUN, (AgentName("supervisor"), AgentName("analyst"))
 OPUS = ModelIdentifier("claude-opus-5-5")
 QUERY = ToolName("sqlite_query")
 AGENT_LABELS = ("analyst_system@v3#abcdef123456",)
-GATE_LABELS = ("gate_verifier_system@v1#aaa", "gate_review@v2#bbb")
 RUN_USAGE = TokenUsage(input_tokens=300, output_tokens=1100, cache_read_input_tokens=4900)
 CALL_USAGE = TokenUsage(
     input_tokens=300,
@@ -69,7 +68,7 @@ ENTERING = "> Entering agent analyst (gated_react) [thread 3f2a…]"
 ROOT_RUN_PARTS = " label: nightly tags: sales, eu"
 PROMPTS = " prompts: analyst_system@v3#abcdef123456"
 FINISHED = "< Finished agent analyst: succeeded | 4 model calls | in 5200 / out 1100 | 12.4 s"
-GATE = "Gate: REJECTED prompts: gate_verifier_system@v1#aaa, gate_review@v2#bbb"
+GATE = "Gate: REJECTED"
 MODEL_LINE = (
     "Model: claude-opus-5-5 via anthropic | in 1275 (cache read 900, write 75) | out 340 | "
     "2.31 s | stop tool_use"
@@ -82,7 +81,8 @@ TOOL_ERROR = "Tool error `calculator` (1 ms)"
 GOLDEN_CASES: list[tuple[HarnessEvent, tuple[str, ...]]] = [
     (
         AgentRunStarted(
-            ROOT, 0.0, "gated_react", "Analyse the sales", AGENT_LABELS, "nightly", ("sales", "eu")
+            ROOT, 0.0, "gated_react", "Analyse the sales", AGENT_LABELS, None, "nightly",
+            ("sales", "eu"),
         ),
         (ENTERING + ROOT_RUN_PARTS + PROMPTS, "  Task: Analyse the sales"),
     ),
@@ -99,7 +99,7 @@ GOLDEN_CASES: list[tuple[HarnessEvent, tuple[str, ...]]] = [
         ("  Output accepted: AnalysisReport",),
     ),
     (
-        GateVerdictIssued(ROOT, 0.0, False, "Cite the totals.", GATE_LABELS),
+        GateVerdictIssued(ROOT, 0.0, False, "Cite the totals."),
         (f"  {GATE} - Cite the totals.",),
     ),
     (

@@ -62,6 +62,7 @@ async def test_an_opened_harness_runs_an_agent_and_feeds_every_sink(tmp_path: Pa
             provided_tool_configurations={},
             prompt_directories=(),
             skills_directory=None,
+            git_commit="abc123",
         ) as harness:
             agent = ReactAgent(
                 agent_settings, output_model=Answer, dependencies=harness.agent_dependencies
@@ -85,4 +86,5 @@ async def test_an_opened_harness_runs_an_agent_and_feeds_every_sink(tmp_path: Pa
         "structured_output_accepted",
         "agent_run_finished",
     ]
+    assert events[0]["git_commit"] == result.git_commit == "abc123"
     assert client.is_closed()

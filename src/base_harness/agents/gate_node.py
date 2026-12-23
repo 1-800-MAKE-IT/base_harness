@@ -16,7 +16,7 @@ Public name:
   4. ``GateVerdict.model_validate_json(<reply text>, strict=True)``; a
      ``ValidationError`` raises ``ModelResponseInvalidError("The gate verdict did not
      match its schema.")`` from it (structured outputs should make this impossible);
-  5. emits ``GateVerdictIssued`` with both prompt version labels;
+  5. emits ``GateVerdictIssued``;
   6. the update always holds the summed ``usage``, ``"candidate_output": None`` and
      ``"gate_has_run": True``; the gate call does not count towards ``max_model_calls``;
   7. approved: it adds ``"output": state["candidate_output"]``;
@@ -114,7 +114,6 @@ def build_gate_node(
                 occurred_at=time.time(),
                 approved=verdict.approved,
                 feedback_preview=events.preview(verdict.feedback),
-                prompt_version_labels=(gate.system_prompt.version_label, review.version_label),
             )
         )
 

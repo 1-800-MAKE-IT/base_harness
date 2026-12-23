@@ -8,8 +8,9 @@ Public names:
   - ``feedback: str``: concrete fixes when not approved; may be empty when approved.
   Its ``model_json_schema()`` is the request's ``output_config.format`` schema.
 - ``Gate``: a frozen, slotted dataclass ``{settings: GateSettings, system_prompt:
-  RenderedPrompt}``. ``GatedReactAgent`` builds it, rendering ``system_prompt`` once
-  with the reviewed agent's ``agent_name`` and ``description``.
+  RenderedPrompt, prompt_version_labels: tuple[str, ...]}``. ``GatedReactAgent`` builds it,
+  rendering ``system_prompt`` once with the reviewed agent's ``agent_name`` and
+  ``description``. The labels are those of the system and the review prompt.
 
 Invariants: the verifier is one single model call, not an agent: no tools, no loop and
 no retry; run overrides never apply to it.
@@ -42,7 +43,8 @@ class GateVerdict(HarnessDataModel):
 
 @dataclass(frozen=True, slots=True)
 class Gate:
-    """A gated agent's verifier: its settings and its rendered system prompt."""
+    """A gated agent's verifier: its settings, rendered system prompt and prompt versions."""
 
     settings: GateSettings
     system_prompt: RenderedPrompt
+    prompt_version_labels: tuple[str, ...]

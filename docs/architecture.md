@@ -95,8 +95,9 @@ agent_path}`, and pass them to one `EventDispatcher`. It fans each event out to:
   results, structured-output rejections and gate verdicts;
 - `JsonlEventSink`: one JSON object per event, for production analysis.
 
-A failing sink is logged and never raised. Prompt version labels reach the trace and
-the JSONL through `AgentRunStarted` and `GateVerdictIssued`.
+A failing sink is logged and never raised. `AgentRunStarted` carries the version labels of
+every prompt the agent uses (trace, JSONL, metrics) and the git commit (JSONL). Both are also on
+each `AgentResult`.
 
 ## 6. Prompts, versioning and skills
 - **Templates** are `<name>.md.j2` files, with fragments in `fragments/`. They are

@@ -4,12 +4,12 @@ Contract
 --------
 Public names (frozen, slotted dataclasses; re-exported by ``events.py``, which is the
 module callers import from):
-- Agent runs: ``AgentRunStarted`` (with the prompt version labels, and the run's
+- Agent runs: ``AgentRunStarted`` (with the version labels of every prompt the agent uses,
+  its gate's included, the application's ``git_commit`` when known, and the run's
   ``run_label`` and ``run_tags``) and ``AgentRunFinished``. ``outcome`` is
   ``"succeeded"`` or ``"failed"``, with ``error_code`` set on failure.
 - Structured output: ``StructuredOutputRejected`` and ``StructuredOutputAccepted``.
-- Gates: ``GateVerdictIssued``, with the verifier's system and review prompt version
-  labels.
+- Gates: ``GateVerdictIssued``.
 
 Every event starts with ``scope: EventScope`` and ``occurred_at: float`` (wall-clock
 seconds, set by the emitter); ``EventScope`` comes from ``event_scope.py``.
@@ -42,6 +42,7 @@ class AgentRunStarted:
     agent_kind: Literal["react", "gated_react", "supervisor"]
     task_preview: str
     prompt_version_labels: tuple[str, ...]
+    git_commit: str | None
     run_label: str | None
     run_tags: tuple[str, ...]
 
@@ -91,4 +92,3 @@ class GateVerdictIssued:
     occurred_at: float
     approved: bool
     feedback_preview: str
-    prompt_version_labels: tuple[str, ...]

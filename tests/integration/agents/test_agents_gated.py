@@ -121,6 +121,11 @@ async def test_an_approved_first_review_ends_the_run_after_one_verifier_call(
     }
     assert (result.output, result.model_call_count) == (Answer(total=3), 1)
     assert result.usage == TokenUsage(input_tokens=20, output_tokens=10)
+    assert [label.split("@")[0] for label in result.prompt_version_labels] == [
+        "react_agent_system",
+        "gate_verifier_system",
+        "gate_review",
+    ]
 
 
 async def test_a_rejection_is_fed_back_and_the_revised_emit_skips_the_gate(

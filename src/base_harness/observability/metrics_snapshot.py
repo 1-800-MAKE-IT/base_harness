@@ -17,6 +17,7 @@ Public names (all strict, frozen ``HarnessDataModel``s, built by ``MetricsAccumu
   ``agents`` (keyed by agent path joined with ``/``) and ``tools`` (keyed by tool name),
   each a ``FrozenMapping``; ``outputs``; ``total_estimated_cost``: the sum over the
   models, ``None`` if any model's cost is ``None``, and ``0.0`` with no models.
+  ``prompt_version_labels``: every prompt version the agents used, sorted, once each.
   ``summary_lines() -> tuple[str, ...]`` is the CLI summary and the only formatter: one
   line per model, sorted by model id, then one ``total:`` line, each giving the calls,
   total input tokens (with cache reads), output tokens and ``cost $0.1234`` or
@@ -87,6 +88,7 @@ class MetricsSnapshot(HarnessDataModel):
     tools: FrozenMapping[str, ToolMetrics]
     outputs: OutputMetrics
     total_estimated_cost: float | None
+    prompt_version_labels: tuple[str, ...]
 
     def summary_lines(self) -> tuple[str, ...]:
         """Return one line per model, sorted by model id, then one total line."""

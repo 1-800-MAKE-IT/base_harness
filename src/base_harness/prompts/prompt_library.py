@@ -16,9 +16,10 @@ Public names:
     2. renders it with ``**variables``; any ``jinja2.TemplateError`` (an
        ``UndefinedError`` under ``StrictUndefined`` included) becomes
        ``PromptRenderError`` (details ``name``), with the cause chained;
-    3. computes ``template_fingerprint`` with the same environment;
-    4. labels it with ``version_label_for``, using the entry for ``name`` in the
-       manifest of the directory holding the template (``None`` without one).
+    3. labels it with ``version_label(name)``.
+  - ``version_label(name) -> str``: ``version_label_for`` the template's fingerprint and
+    the entry for ``name`` in the manifest of the directory holding it (``None`` without
+    one). It needs no variables, and raises ``PromptNotFoundError`` as ``render`` does.
 - ``default_prompt_directory() -> Path``: the packaged ``base_harness/prompt_templates``
   directory, through ``importlib.resources.files``.
 
@@ -70,22 +71,7 @@ class PromptLibrary:
             PromptNotFoundError: No directory holds ``<name>.md.j2``.
             PromptRenderError: Rendering failed, or the template has a dynamic include.
         """
-        template_name = f"{name}{TEMPLATE_SUFFIX}"
-
-        # ---- 1. Find the template ----
-
-        try:
-            template = self._environment.get_template(template_name)
-        except jinja2.TemplateNotFound as error:
-            raise PromptNotFoundError(
-                f"No prompt directory holds the template {template_name}.",
-                details={
-                    "name": name,
-                    "directories": ", ".join(str(directory) for directory in self._directories),
-                },
-            ) from error
-
-        # ---- 2. Render it ----
+        template = self._template(name)
 
         try:
             text = template.render(**variables)
@@ -96,21 +82,33 @@ class PromptLibrary:
                 details={"name": name},
             ) from error
 
-        # ---- 3. Fingerprint it ----
+        return RenderedPrompt(name=name, text=text, version_label=self.version_label(name))
 
-        fingerprint = template_fingerprint(self._environment, template_name)
-
-        # ---- 4. Label it from the manifest of the directory holding it ----
+    def version_label(self, name: PromptName) -> str:
+        """Return the version label of the root template ``name`` without rendering it."""
+        template = self._template(name)
+        fingerprint = template_fingerprint(self._environment, f"{name}{TEMPLATE_SUFFIX}")
 
         # FileSystemLoader always sets the filename and normalises it, so resolve both sides.
         template_directory = Path(cast(str, template.filename)).resolve().parent
         entry = self._manifests[template_directory].prompts.get(name)
 
-        return RenderedPrompt(
-            name=name,
-            text=text,
-            version_label=version_label_for(name, entry, fingerprint),
-        )
+        return version_label_for(name, entry, fingerprint)
+
+    def _template(self, name: PromptName) -> jinja2.Template:
+        """Return the root template ``name`` from the first directory that holds it."""
+        template_name = f"{name}{TEMPLATE_SUFFIX}"
+
+        try:
+            return self._environment.get_template(template_name)
+        except jinja2.TemplateNotFound as error:
+            raise PromptNotFoundError(
+                f"No prompt directory holds the template {template_name}.",
+                details={
+                    "name": name,
+                    "directories": ", ".join(str(directory) for directory in self._directories),
+                },
+            ) from error
 
 
 # ---- Packaged templates ----

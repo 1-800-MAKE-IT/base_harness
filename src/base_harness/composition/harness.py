@@ -9,13 +9,15 @@ Public names:
   - ``root_config(*, thread_id, run_settings) -> RunnableConfig``: the root config of a
     new run, with a fresh run identifier and a fresh budget from ``settings.run_budget``.
 - ``open_harness(settings, provider_settings, *, tool_definitions,
-  provided_tool_configurations, prompt_directories, skills_directory)``: an async context
-  manager. In order, inside one ``AsyncExitStack``, it configures process logging, builds
-  the metrics registry, the event sinks (trace, metrics, and JSONL when a path is set) and
-  the dispatcher, opens the provider, then the checkpointer, and yields the ``Harness``.
+  provided_tool_configurations, prompt_directories, skills_directory, git_commit)``: an
+  async context manager. In order, inside one ``AsyncExitStack``, it configures process
+  logging, builds the metrics registry, the event sinks (trace, metrics, and JSONL when a
+  path is set) and the dispatcher, opens the provider, then the checkpointer, and yields
+  the ``Harness``.
   - ``tool_definitions`` are added to the library's own ``LIBRARY_TOOLS``;
   - ``prompt_directories`` are searched before the library's default directory;
-  - ``skills_directory`` of ``None`` means no skills.
+  - ``skills_directory`` of ``None`` means no skills;
+  - ``git_commit`` is the application's commit (``prompts.git_commit_of``), or ``None``.
 
 Invariants: everything opened is closed in reverse order, also when a later step or the
 body raises. Errors of the pieces propagate unchanged.
@@ -88,6 +90,7 @@ async def open_harness(
     provided_tool_configurations: Mapping[ToolName, BaseModel],
     prompt_directories: Sequence[Path],
     skills_directory: Path | None,
+    git_commit: str | None,
 ) -> AsyncIterator[Harness]:
     """Open every collaborator, yield the ``Harness``, and close them in reverse order."""
     async with AsyncExitStack() as stack:
@@ -125,6 +128,7 @@ async def open_harness(
                 else load_skill_catalogue(skills_directory)
             ),
             events=events,
+            git_commit=git_commit,
         )
 
         yield Harness(settings, metrics, checkpointer, agent_dependencies)

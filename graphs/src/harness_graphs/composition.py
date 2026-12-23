@@ -40,6 +40,7 @@ from base_harness.agents import (
 )
 from base_harness.composition import Harness, open_harness
 from base_harness.observability import MetricsSnapshot
+from base_harness.prompts import git_commit_of
 from base_harness.providers import ProviderSettings
 from base_harness.runtime import RunSettings, read_run_context
 from base_harness.tool_library import SqliteQueryConfiguration
@@ -101,6 +102,7 @@ async def open_sales_analysis(
         },
         prompt_directories=[*extra_prompt_directories, graphs_prompt_directory()],
         skills_directory=graphs_skills_directory(),
+        git_commit=git_commit_of(Path(__file__).parent),
     ) as harness:
         planner, analyst, reporter = build_agents(settings, harness.agent_dependencies)
 

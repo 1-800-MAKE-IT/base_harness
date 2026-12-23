@@ -29,6 +29,9 @@ Public names:
   and returns the names, sorted, whose planned entry differs from the committed one.
 - ``stale_prompts(directory) -> tuple[PromptName, ...]``: the names, sorted, whose
   working-tree entry differs from the plan (missing, different or extra). Read-only.
+- ``git_commit_of(directory) -> str | None``: the commit checked out in the repository
+  holding ``directory``, with ``-dirty`` when tracked files have changed since. ``None``
+  outside a repository or where git is not installed, as in a deployed container.
 
 Errors: ``PromptManifestError`` for an invalid manifest, ``PromptRenderError`` for a
 dynamic include; Jinja errors in a template are raised raw, ``TemplateNotFound`` for an
@@ -38,6 +41,7 @@ This module does NOT parse command lines or print (``versioning_cli`` does).
 """
 
 import os
+import shutil
 import subprocess
 from collections.abc import Mapping
 from pathlib import Path
@@ -55,6 +59,9 @@ from base_harness.prompts.version_manifest import (
     write_manifest,
 )
 from base_harness.types import PromptName
+
+# Excluding every tag makes ``git describe`` always answer with the full commit hash.
+_FULL_HASH_OPTIONS = ("--always", "--dirty", "--abbrev=40", "--exclude=*")
 
 # ---- Working tree ----
 
@@ -84,13 +91,7 @@ def current_fingerprints(directory: Path) -> dict[PromptName, str]:
 
 def committed_manifest(directory: Path) -> PromptVersionManifest:
     """Return the manifest of ``directory`` committed at ``HEAD`` (empty when there is none)."""
-    # Git sets GIT_DIR for hooks; in a linked worktree it would make -C resolve ./ against
-    # the wrong root, so git finds the repository from the directory instead.
-    git_environment = {
-        name: value
-        for name, value in os.environ.items()
-        if name not in ("GIT_DIR", "GIT_WORK_TREE")
-    }
+    git_environment = _git_environment()
 
     # A repository git cannot open must crash: read as empty, it would reset every version.
     subprocess.run(
@@ -168,3 +169,31 @@ def _differing_names(
     return tuple(
         sorted(name for name in names if planned.prompts.get(name) != other.prompts.get(name))
     )
+
+
+# ---- Git ----
+
+
+def git_commit_of(directory: Path) -> str | None:
+    """Return the commit checked out at ``directory``, or ``None`` when there is none to read."""
+    if shutil.which("git") is None:
+        return None
+
+    completed = subprocess.run(
+        ["git", "-C", str(directory), "describe", *_FULL_HASH_OPTIONS],
+        capture_output=True,
+        check=False,
+        env=_git_environment(),
+    )
+
+    return completed.stdout.decode("utf-8").strip() if completed.returncode == 0 else None
+
+
+def _git_environment() -> dict[str, str]:
+    # Git sets GIT_DIR for hooks; in a linked worktree it would make -C resolve ./ against
+    # the wrong root, so git finds the repository from the directory instead.
+    return {
+        name: value
+        for name, value in os.environ.items()
+        if name not in ("GIT_DIR", "GIT_WORK_TREE")
+    }

@@ -23,6 +23,7 @@ TEMPLATE_SUFFIX: Final = ".md.j2"
 class PromptLibrary:
     def __init__(self, directories: Sequence[Path]) -> None
     def render(self, name: PromptName, variables: Mapping[str, object]) -> RenderedPrompt
+    def version_label(self, name: PromptName) -> str
 
 def default_prompt_directory() -> Path   # base_harness/prompt_templates (importlib.resources.files)
 ```
@@ -38,12 +39,14 @@ def default_prompt_directory() -> Path   # base_harness/prompt_templates (import
   2. Renders it with `**variables`. `jinja2.UndefinedError` and
      `jinja2.TemplateError` become `PromptRenderError` (details: `name`), with the cause
      chained.
-  3. Computes `template_fingerprint(environment, template_name)`.
-  4. Builds the label with `version_label_for(name, entry, fingerprint)`, where `entry`
+  3. Returns `RenderedPrompt` with `version_label(name)`.
+- `version_label` needs no variables, so a prompt's version is known before it is rendered:
+  1. Gets the template as `render` does, with the same error.
+  2. Computes `template_fingerprint(environment, template_name)`.
+  3. Returns `version_label_for(name, entry, fingerprint)`, where `entry`
      comes from the manifest of the directory holding the template, looked up with
      `Path(template.filename).resolve().parent`. Jinja normalises the filename, so both
      sides are resolved. `entry` is `None` when that manifest has no entry for `name`.
-  5. Returns `RenderedPrompt`.
 
 ### `rendered_prompt.py` (~)
 - `@dataclass(frozen=True, slots=True) class RenderedPrompt{name: PromptName, text: str, version_label: str}`.
@@ -86,6 +89,7 @@ def committed_manifest(directory: Path) -> PromptVersionManifest     # see below
 def planned_manifest(committed: PromptVersionManifest, fingerprints: Mapping[PromptName, str]) -> PromptVersionManifest
 def record(directory: Path) -> tuple[PromptName, ...]                # writes the plan; returns names whose entry changed
 def stale_prompts(directory: Path) -> tuple[PromptName, ...]         # names whose working-tree entry differs from the plan
+def git_commit_of(directory: Path) -> str | None                     # see below
 ```
 - `committed_manifest` runs
   `subprocess.run(["git", "-C", str(directory), "show", f"HEAD:./{MANIFEST_FILE_NAME}"], capture_output=True, check=False, env=<os.environ without GIT_DIR and GIT_WORK_TREE>)`.
@@ -109,6 +113,10 @@ def stale_prompts(directory: Path) -> tuple[PromptName, ...]         # names who
   the working tree.
 - `stale_prompts` compares that plan with `read_manifest(d)`: missing, different or
   extra entries are stale.
+- `git_commit_of` returns the output of
+  `git -C <directory> describe --always --dirty --abbrev=40 --exclude=*`, run without
+  `GIT_DIR` and `GIT_WORK_TREE`: the full hash, plus `-dirty` when tracked files changed.
+  It is `None` when git is not installed or fails: a deployed application has neither.
 
 ### `versioning_cli.py` (R, target 70 lines)
 `main(argv: Sequence[str] | None = None) -> int` uses `argparse`, with two subcommands.
@@ -132,7 +140,7 @@ Keep `__init__.py`. Add `prompt_versions.json` holding exactly
 ### `__init__.py` (R)
 Re-export `PromptLibrary`, `RenderedPrompt`, `TEMPLATE_SUFFIX`, `default_prompt_directory`,
 `PromptVersionEntry`, `PromptVersionManifest`, `MANIFEST_FILE_NAME`, `read_manifest`,
-`template_fingerprint`, `record` and `stale_prompts`.
+`template_fingerprint`, `record`, `stale_prompts` and `git_commit_of`.
 
 **Delete:** `prompt_metadata.py`, `template_text.py`, `template_sources.py`,
 `template_loader.py`, `root_prompts.py`, `prompt_directory.py`, `git_repository.py`,
@@ -151,7 +159,7 @@ Delete their other fixtures and helpers.
 | `unit/prompts/test_prompts_prompt_library.py` | 4: render with a label (parametrised: unversioned, versioned, `+dirty`); app directory wins over default, and a template found only in the default directory takes its label from the default directory's manifest; unknown name raises `PromptNotFoundError`; missing variable raises `PromptRenderError`. |
 | `unit/prompts/test_prompts_fingerprinting.py` | 2: changing a fragment included through another fragment (two levels deep) changes the fingerprint; CRLF and LF give the same fingerprint (the text-mode `FileSystemLoader` already normalises line endings, so this pins that behaviour and needs no code of ours). |
 | `unit/prompts/test_prompts_versioning.py` | 2: `planned_manifest` rules (parametrised: unchanged, changed, new, removed kept); the manifest round-trips through `serialise_manifest`/`parse_manifest_text`. |
-| `integration/prompts/test_prompts_versioning_commands.py` | 4: outside a repository `record` raises `CalledProcessError` and writes nothing; then, in a temporary git repository: `record` gives v1 and `check` passes; after a template edit `check` fails, `record` gives v2, a second edit and `record` before committing still give v2 (planned against HEAD), and after a commit `check` passes; the CLI exit codes. |
+| `integration/prompts/test_prompts_versioning_commands.py` | 5: `git_commit_of` gives the hash, `-dirty` after an edit and `None` outside a repository; outside a repository `record` raises `CalledProcessError` and writes nothing; then, in a temporary git repository: `record` gives v1 and `check` passes; after a template edit `check` fails, `record` gives v2, a second edit and `record` before committing still give v2 (planned against HEAD), and after a commit `check` passes; the CLI exit codes. |
 | `integration/prompts/test_prompts_repository_manifests.py` | 1: `stale_prompts` is empty for every directory named in `.githooks/pre-commit`. |
 
 ---

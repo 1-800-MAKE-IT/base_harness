@@ -7,7 +7,8 @@ Public name:
   output_model, dependencies)``: an ``Agent`` over one ``AgentLoop`` with
   ``agent_kind="gated_react"``. It builds ``Gate(gate_settings, prompts.render(
   gate_settings.system_prompt, {"agent_name": settings.name, "description":
-  settings.description}))`` once and passes it to the loop.
+  settings.description}), <the version labels of its two prompts>)`` once and passes it to
+  the loop.
   - ``name -> AgentName`` and ``description -> str`` (properties): from ``settings``;
   - ``async run(task, config) -> AgentResult[OutputT]``: delegates to the loop.
 
@@ -47,13 +48,19 @@ class GatedReactAgent[OutputT: BaseModel]:
             {"agent_name": settings.name, "description": settings.description},
         )
 
+        review_version_label = dependencies.prompts.version_label(gate_settings.review_prompt)
+
         self._settings = settings
         self._loop = AgentLoop(
             settings=settings,
             agent_kind="gated_react",
             output_model=output_model,
             dependencies=dependencies,
-            gate=Gate(gate_settings, verifier_system_prompt),
+            gate=Gate(
+                gate_settings,
+                verifier_system_prompt,
+                (verifier_system_prompt.version_label, review_version_label),
+            ),
         )
 
     @property

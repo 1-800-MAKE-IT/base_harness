@@ -13,6 +13,7 @@ Public names (internal to ``observability``; not re-exported by the package):
       tool, and one tool call (and failure) to the agent path.
     - ``AgentRunFinished``: one run (and one failed run on failure) to the agent path,
       and **no usage**, which repeats the model calls beneath it.
+    - ``AgentRunStarted``: its prompt version labels.
     - Output rejections, accepted outputs and gate verdicts. Other events add nothing.
       Agent paths are joined with ``/``; an empty path is not counted per agent.
   - ``snapshot() -> MetricsSnapshot``: an immutable copy of every counter, with
@@ -28,6 +29,7 @@ from dataclasses import dataclass, field, fields
 from base_harness.config import HarnessDataModel
 from base_harness.observability.events import (
     AgentRunFinished,
+    AgentRunStarted,
     GateVerdictIssued,
     HarnessEvent,
     ModelCallCompleted,
@@ -96,6 +98,7 @@ class MetricsAccumulator:
     agents: dict[str, _AgentCounters] = field(default_factory=dict)
     tools: dict[str, _ToolCounters] = field(default_factory=dict)
     outputs: _OutputCounters = field(default_factory=_OutputCounters)
+    prompt_version_labels: set[str] = field(default_factory=set)
 
     def record(self, event: HarnessEvent) -> None:
         """Add one event to the counters (see the module contract for each type)."""
@@ -115,6 +118,8 @@ class MetricsAccumulator:
                 tool.duration_total_seconds += event.duration_seconds
                 agent.tool_call_count += 1
                 agent.tool_failure_count += failure_count
+            case AgentRunStarted():
+                self.prompt_version_labels.update(event.prompt_version_labels)
             case AgentRunFinished():
                 agent.run_count += 1
                 agent.failed_run_count += 0 if event.outcome == "succeeded" else 1
@@ -160,6 +165,7 @@ class MetricsAccumulator:
             tools={key: _frozen(ToolMetrics, counters) for key, counters in self.tools.items()},
             outputs=_frozen(OutputMetrics, self.outputs),
             total_estimated_cost=_total_cost(models.values()),
+            prompt_version_labels=tuple(sorted(self.prompt_version_labels)),
         )
 
 

@@ -4,7 +4,7 @@ Contract
 --------
 Layer 3: imports only ``base_harness.errors``, ``base_harness.types``,
 ``base_harness.config``, ``jinja2`` and the standard library (the versioning tools run
-the read-only ``git show`` command).
+read-only ``git`` commands).
 
 Templates are ``<name>.md.j2`` files directly in a prompts directory, with no
 frontmatter; fragments live in ``<directory>/fragments/`` and are pulled in with
@@ -20,7 +20,7 @@ This package re-exports, from its modules:
 - ``version_manifest.py``: ``PromptVersionEntry``, ``PromptVersionManifest``,
   ``MANIFEST_FILE_NAME`` and ``read_manifest``.
 - ``fingerprinting.py``: ``template_fingerprint``.
-- ``versioning.py``: ``record`` and ``stale_prompts``.
+- ``versioning.py``: ``record``, ``stale_prompts`` and ``git_commit_of``.
 
 Not re-exported: ``versioning_cli`` (the ``base-harness-prompts`` console script,
 ``main``) and the modules' other helpers. Nothing here holds module-level mutable state.
@@ -39,7 +39,7 @@ from base_harness.prompts.version_manifest import (
     PromptVersionManifest,
     read_manifest,
 )
-from base_harness.prompts.versioning import record, stale_prompts
+from base_harness.prompts.versioning import git_commit_of, record, stale_prompts
 
 __all__ = [
     "MANIFEST_FILE_NAME",
@@ -49,6 +49,7 @@ __all__ = [
     "PromptVersionManifest",
     "RenderedPrompt",
     "default_prompt_directory",
+    "git_commit_of",
     "read_manifest",
     "record",
     "stale_prompts",

@@ -27,11 +27,11 @@ Frozen dataclasses. Every event's first two fields are `scope: EventScope` and
 
 | Event | Fields after `scope, occurred_at` |
 |---|---|
-| `AgentRunStarted` | `agent_kind: Literal["react", "gated_react", "supervisor"]`, `task_preview: str`, `prompt_version_labels: tuple[str, ...]`, `run_label: str \| None`, `run_tags: tuple[str, ...]` |
+| `AgentRunStarted` | `agent_kind: Literal["react", "gated_react", "supervisor"]`, `task_preview: str`, `prompt_version_labels: tuple[str, ...]` (every prompt the agent uses, its gate's included), `git_commit: str \| None`, `run_label: str \| None`, `run_tags: tuple[str, ...]` |
 | `AgentRunFinished` | `outcome: Literal["succeeded", "failed"]`, `model_call_count: int`, `usage: TokenUsage`, `duration_seconds: float`, `error_code: str \| None` |
 | `StructuredOutputRejected` | `feedback_preview: str` |
 | `StructuredOutputAccepted` | `output_model_name: str` |
-| `GateVerdictIssued` | `approved: bool`, `feedback_preview: str`, `prompt_version_labels: tuple[str, ...]` (the verifier's system and review prompts) |
+| `GateVerdictIssued` | `approved: bool`, `feedback_preview: str` |
 | `ModelCallStarted` | `model_identifier: ModelIdentifier`, `provider_name: str`, `message_count: int` |
 | `ModelCallCompleted` | `model_identifier`, `provider_name`, `usage: TokenUsage`, `estimated_cost: float \| None`, `latency_seconds: float`, `stop_reason: str`, `text_preview: str`, `tool_call_names: tuple[ToolName, ...]`, `request_identifier: str \| None` |
 | `ModelCallFailed` | `model_identifier`, `provider_name`, `error_code: str`, `latency_seconds: float` |
@@ -73,7 +73,7 @@ Exactly these changes:
 - it words the 10 kept events only, and removes every mention of invocations, retries,
   fallbacks, delegation events, thinking previews and attempt numbers;
 - the `GateVerdictIssued` line text becomes
-  `f"Gate: {verdict}{_listed('prompts', event.prompt_version_labels)}"`, with the
+  `f"Gate: {verdict}"`, with the
   feedback preview attached as before.
 
 ### `trace_formatting.py` (~, target 60 lines)
@@ -109,6 +109,8 @@ as landed, with exactly these changes:
   `None if either is None else total + cost`.
 - **Add** `MetricsSnapshot.total_estimated_cost: float | None`: the sum over the models,
   `None` if any model's cost is `None`, and `0.0` with no models.
+- **Add** `MetricsSnapshot.prompt_version_labels: tuple[str, ...]`: the labels of every
+  `AgentRunStarted`, sorted, once each.
 - **Add** `MetricsSnapshot.summary_lines() -> tuple[str, ...]`, the CLI summary and the
   only formatter (graphs and evals use it). It returns one line per model, sorted by
   model id, then one total line:

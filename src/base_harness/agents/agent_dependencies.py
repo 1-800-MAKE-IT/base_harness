@@ -10,7 +10,8 @@ Public name:
   - ``provided_tool_configurations: Mapping[ToolName, BaseModel]``: run-time tool
     configurations built by the composition root;
   - ``skills: Mapping[SkillName, Skill]``: the skills catalogue agents select from;
-  - ``events: EventDispatcher``: where every agent event goes.
+  - ``events: EventDispatcher``: where every agent event goes;
+  - ``git_commit: str | None``: the application's commit, reported with every result.
 
 Inputs and outputs: the composition root builds one value and passes it to every agent
 constructor (dependency injection, no globals).
@@ -43,3 +44,4 @@ class AgentDependencies:
     provided_tool_configurations: Mapping[ToolName, BaseModel]
     skills: Mapping[SkillName, Skill]
     events: EventDispatcher
+    git_commit: str | None

@@ -8,7 +8,7 @@ extra_tools=(), gate=None)``. The constructor builds, once and in order: the bou
 ``LoadSkillTool`` when any are selected (an unknown name raises ``SkillNotFoundError``);
 the ``extra_tools`` (a repeated name, or a tool named ``emit_output``, raises
 ``DuplicateToolError``); the tool parameters sorted by name, ``emit_output`` last; the
-system prompt; and the compiled graph.
+system prompt; the prompt version labels; and the compiled graph.
 
 ``async run(task, config) -> AgentResult[OutputT]`` derives the child config (with
 ``recursion_limit_for`` the effective ``max_calls``), emits ``AgentRunStarted``, streams
@@ -113,9 +113,11 @@ class AgentLoop[OutputT: BaseModel]:
         }
         system_prompt = dependencies.prompts.render(settings.system_prompt, prompt_variables)
 
-        # ---- 6. The compiled graph ----
+        # ---- 6. The compiled graph and the versions of every prompt this agent uses ----
         self._agent_kind = agent_kind
         self._output_model = output_model
+        gate_labels = gate.prompt_version_labels if gate is not None else ()
+        self._prompt_version_labels = (system_prompt.version_label, *gate_labels)
         self._parts = LoopParts(
             settings=settings,
             output_model=output_model,
@@ -129,15 +131,13 @@ class AgentLoop[OutputT: BaseModel]:
 
     async def run(self, task: str, config: RunnableConfig) -> AgentResult[OutputT]:
         """Run one invocation on ``task`` and return its validated result (see the contract)."""
-        settings = self._parts.settings
-        events = self._parts.dependencies.events
+        settings, dependencies = self._parts.settings, self._parts.dependencies
+        events = dependencies.events
         agent_name = AgentName(settings.name)
 
-        # ---- 1. The effective call cap ----
+        # ---- 1 and 2. The effective call cap, the child config and its event scope ----
         context = read_run_context(config)
         max_calls = effective_max_model_calls(settings, context)
-
-        # ---- 2. The child config and its event scope ----
         child = child_runnable_config(
             config, agent_name=agent_name, recursion_limit=recursion_limit_for(max_calls)
         )
@@ -150,7 +150,8 @@ class AgentLoop[OutputT: BaseModel]:
                 occurred_at=time.time(),
                 agent_kind=self._agent_kind,
                 task_preview=events.preview(task),
-                prompt_version_labels=(self._parts.system_prompt.version_label,),
+                prompt_version_labels=self._prompt_version_labels,
+                git_commit=dependencies.git_commit,
                 run_label=context.run_settings.run_label,
                 run_tags=context.run_settings.tags,
             )
@@ -188,6 +189,12 @@ class AgentLoop[OutputT: BaseModel]:
                 )
             )
 
-        output_json = cast(dict[str, object], final["output"])
-
-        return AgentResult(agent_name, output, output_json, usage, final["model_call_count"])
+        return AgentResult(
+            agent_name,
+            output,
+            cast(dict[str, object], final["output"]),
+            usage,
+            final["model_call_count"],
+            self._prompt_version_labels,
+            dependencies.git_commit,
+        )

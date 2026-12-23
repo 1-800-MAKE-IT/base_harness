@@ -17,6 +17,7 @@ Contract under test
 
 from base_harness.observability import (
     AgentRunFinished,
+    AgentRunStarted,
     EventScope,
     GateVerdictIssued,
     MetricsRegistry,
@@ -135,9 +136,11 @@ def test_each_event_type_reaches_its_own_counters() -> None:
         StructuredOutputRejected(scope, 0.0, "Fix it."),
         StructuredOutputAccepted(scope, 0.0, "Answer"),
         StructuredOutputAccepted(scope, 0.0, "Answer"),
-        GateVerdictIssued(scope, 0.0, False, "Recount.", ()),
-        GateVerdictIssued(scope, 0.0, False, "Recount.", ()),
-        GateVerdictIssued(scope, 0.0, True, "", ()),
+        GateVerdictIssued(scope, 0.0, False, "Recount."),
+        GateVerdictIssued(scope, 0.0, False, "Recount."),
+        GateVerdictIssued(scope, 0.0, True, ""),
+        AgentRunStarted(scope, 0.0, "react", "Count.", ("b@v1", "a@v1"), None, None, ()),
+        AgentRunStarted(scope, 0.0, "react", "Count.", ("b@v1",), None, None, ()),
         AgentRunFinished(scope, 0.0, "succeeded", 1, FIRST_USAGE, 4.0, None),
         AgentRunFinished(scope, 0.0, "failed", 0, FIRST_USAGE, 4.0, "model.overloaded"),
     ):
@@ -171,4 +174,5 @@ def test_each_event_type_reaches_its_own_counters() -> None:
             rejected_count=1, accepted_count=2, gate_approved_count=1, gate_rejected_count=2
         ),
         total_estimated_cost=0.25,
+        prompt_version_labels=("a@v1", "b@v1"),
     )

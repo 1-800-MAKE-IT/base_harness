@@ -11,7 +11,9 @@ In a temporary git repository, with ``HEAD``'s committed manifest as the only re
 - the CLI exits 1 from ``check`` while a manifest is stale, 0 from ``record``, and 0
   from ``check`` once the manifest is current;
 - in a directory git cannot read (here, outside any repository) ``record`` raises git's
-  ``CalledProcessError`` and writes nothing, so no version is ever reset.
+  ``CalledProcessError`` and writes nothing, so no version is ever reset;
+- ``git_commit_of`` gives ``HEAD``'s hash, plus ``-dirty`` after an edit, and ``None``
+  outside a repository.
 
 Real repositories under ``tmp_path``; the CLI runs in process.
 """
@@ -22,7 +24,7 @@ from pathlib import Path
 
 import pytest
 
-from base_harness.prompts import read_manifest, record, stale_prompts
+from base_harness.prompts import git_commit_of, read_manifest, record, stale_prompts
 from base_harness.prompts.versioning_cli import main
 from base_harness.types import PromptName
 
@@ -93,3 +95,18 @@ def test_a_directory_git_cannot_read_crashes_instead_of_resetting_versions(tmp_p
         record(tmp_path)
 
     assert not (tmp_path / "prompt_versions.json").exists()
+
+
+def test_the_git_commit_marks_uncommitted_edits_and_is_none_outside_a_repository(
+    repository_root: Path, write_files: FileWriter, git: GitCommand, commit: Committer
+) -> None:
+    write_files(GREETING_FILES)
+    git("add", ".")
+    commit("Add the greeting.")
+    committed = git("rev-parse", "HEAD").strip()
+
+    assert git_commit_of(repository_root / "app") == committed
+
+    write_files({SIGN_OFF: "Bye.\n"})
+    assert git_commit_of(repository_root / "app") == f"{committed}-dirty"
+    assert git_commit_of(repository_root.parent) is None

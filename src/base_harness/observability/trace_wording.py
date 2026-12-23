@@ -25,8 +25,7 @@ Public names (internal to ``observability``; ``trace_formatting.py`` is the user
   - ``Invoking`` (arguments as the preview), then ``Tool result`` or ``Tool error`` with
     the duration in milliseconds.
   - ``Output rejected`` (feedback as the preview); ``Output accepted`` is full-only;
-    ``Gate: APPROVED`` or ``Gate: REJECTED``, with ``prompts: <labels>`` when present
-    and the feedback as the preview.
+    ``Gate: APPROVED`` or ``Gate: REJECTED``, with the feedback as the preview.
 
 Previews arrive already truncated (``EventDispatcher.preview``); this module never
 shortens them. It does NOT apply verbosity or indentation (``trace_formatting`` does)
@@ -191,5 +190,5 @@ def _describe_output(event: _OutputEvent) -> tuple[TraceLine, ...]:
             return (TraceLine(f"Output accepted: {event.output_model_name}", full_only=True),)
         case events.GateVerdictIssued():
             verdict = "APPROVED" if event.approved else "REJECTED"
-            gate = f"Gate: {verdict}{_listed('prompts', event.prompt_version_labels)}"
+            gate = f"Gate: {verdict}"
             return (TraceLine(gate, event.feedback_preview, separator=" - "),)

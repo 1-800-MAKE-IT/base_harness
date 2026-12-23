@@ -38,7 +38,7 @@ def test_lines_are_logged_at_info_with_their_outcome_attribute(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     sink = TraceLoggingSink(TraceVerbosity.FULL)
-    rejected = GateVerdictIssued(SCOPE, 0.0, False, "Cite the totals.", ())
+    rejected = GateVerdictIssued(SCOPE, 0.0, False, "Cite the totals.")
     invoking = ToolCallStarted(SCOPE, 0.0, ToolName("calculator"), ToolCallIdentifier("t"), "")
 
     with caplog.at_level(logging.INFO, logger=TRACE_LOGGER_NAME):

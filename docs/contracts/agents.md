@@ -78,7 +78,9 @@ class GateSettings(HarnessSettings):
 - `output: OutputT`;
 - `output_json: dict[str, object]`;
 - `usage: TokenUsage` (own calls only; per-run totals are in `MetricsRegistry`);
-- `model_call_count: int`.
+- `model_call_count: int`;
+- `prompt_version_labels: tuple[str, ...]` (the system prompt's, then the gate's);
+- `git_commit: str | None`.
 
 ### `agent_protocol.py` (+, target 30 lines)
 ```python
@@ -97,7 +99,8 @@ class Agent(Protocol):
 - `tool_registry: ToolRegistry`;
 - `provided_tool_configurations: Mapping[ToolName, BaseModel]`;
 - `skills: Mapping[SkillName, Skill]`;
-- `events: EventDispatcher`.
+- `events: EventDispatcher`;
+- `git_commit: str | None` (the application's commit).
 
 ### `emit_output.py` (+, target 40 lines)
 - `EMIT_OUTPUT_TOOL_NAME: Final = ToolName("emit_output")`.
@@ -201,7 +204,7 @@ message:
    A `ValidationError` raises `ModelResponseInvalidError("The gate verdict did not match its schema.")`
    from it. This should not happen: structured outputs constrain the reply to the
    schema.
-5. Emit `GateVerdictIssued(approved=verdict.approved, feedback_preview=preview(verdict.feedback), prompt_version_labels=(gate.system_prompt.version_label, review.version_label))`.
+5. Emit `GateVerdictIssued(approved=verdict.approved, feedback_preview=preview(verdict.feedback))`.
 6. The update always includes:
    - `"usage": (TokenUsage.from_dict(state["usage"]) + response.usage).to_dict()`;
    - `"candidate_output": None`;
@@ -257,7 +260,8 @@ The constructor builds everything once:
 3. It emits `AgentRunStarted`, with:
    - `agent_kind`;
    - `task_preview=events.preview(task)`;
-   - `prompt_version_labels=(system_prompt.version_label,)`;
+   - `prompt_version_labels`: the system prompt's label, then `gate.prompt_version_labels`;
+   - `git_commit=dependencies.git_commit`;
    - `run_label=context.run_settings.run_label` and `run_tags=context.run_settings.tags`.
 4. `final` starts as `initial_agent_state(task)` and becomes each state of
    `self._graph.astream(final, child, stream_mode="values")` in turn, then
@@ -267,7 +271,7 @@ The constructor builds everything once:
    the duration from just before the stream, and `error_code`: `None` on success,
    `str(error.error_code)` for a `HarnessError`, otherwise `type(error).__name__`. A model
    call that itself failed is not in `final`; it has its own event.
-6. It returns `AgentResult(name, output, final["output"], TokenUsage.from_dict(final["usage"]), final["model_call_count"])`.
+6. It returns `AgentResult(name, output, final["output"], TokenUsage.from_dict(final["usage"]), final["model_call_count"], <the labels of step 3>, dependencies.git_commit)`.
 
 ### The three agent classes (+, each target 50 lines)
 Each has `name`, `description` and `run`, and delegates to its `AgentLoop`.
@@ -386,7 +390,8 @@ async def open_harness(settings: RuntimeSettings, provider_settings: ProviderSet
                        tool_definitions: Sequence[ToolDefinition],
                        provided_tool_configurations: Mapping[ToolName, BaseModel],
                        prompt_directories: Sequence[Path],
-                       skills_directory: Path | None) -> AsyncIterator[Harness]
+                       skills_directory: Path | None,
+                       git_commit: str | None) -> AsyncIterator[Harness]
 ```
 `open_harness` does these steps in order, inside one `AsyncExitStack`:
 1. `configure_logging(settings.logging)`.
@@ -406,7 +411,7 @@ async def open_harness(settings: RuntimeSettings, provider_settings: ProviderSet
    - the provided configurations;
    - `load_skill_catalogue(skills_directory)`, or an empty `ImmutableMapping` when it is
      `None`;
-   - `events`.
+   - `events` and `git_commit`.
 8. It yields the `Harness`.
 
 ### `__init__.py` (+)

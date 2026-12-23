@@ -91,7 +91,8 @@ async def run_sales_analysis(*, question: str, settings: WorkflowSettings, provi
    - `provided_tool_configurations={ToolName("sqlite_query"): SqliteQueryConfiguration(database_path=database_path)}`
      (a run-time value, so it comes from the CLI and not from the YAML);
    - `prompt_directories=[*extra_prompt_directories, graphs_prompt_directory()]`;
-   - `skills_directory=graphs_skills_directory()`.
+   - `skills_directory=graphs_skills_directory()`;
+   - `git_commit=git_commit_of(Path(__file__).parent)`.
 2. It yields `harness` and
    `build_sales_analysis_workflow(..., checkpointer=harness.checkpointer)` over `build_agents`.
 

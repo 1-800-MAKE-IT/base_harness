@@ -9,8 +9,8 @@ Contract
   the server's anthropic surface (``max_retries=0``, so a refused request fails at once)
   and yields ``AgentDependencies`` with a real ``ClaudeModelClient``, the library's
   default prompt directory, a ``ToolRegistry`` of ``tool_definitions``, no provided
-  tool configurations, ``skills``, and a dispatcher whose one sink appends to
-  ``recorded_events``.
+  tool configurations, ``skills``, the commit ``"abc123"``, and a dispatcher whose one
+  sink appends to ``recorded_events``.
 - ``root_config`` -> ``RunnableConfig``: a fresh run on thread ``"thread-1"`` with the
   default ``RunSettings`` and run budget.
 - ``agent_settings`` -> ``(name, **fields) -> AgentSettings``: the model
@@ -82,6 +82,7 @@ def open_agent_dependencies(
                 provided_tool_configurations={},
                 skills=skills,
                 events=events,
+                git_commit="abc123",
             )
 
     return open_dependencies
