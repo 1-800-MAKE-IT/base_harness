@@ -11,10 +11,11 @@ the ``extra_tools`` (a repeated name, or a tool named ``emit_output``, raises
 system prompt; and the compiled graph.
 
 ``async run(task, config) -> AgentResult[OutputT]`` derives the child config (with
-``recursion_limit_for`` the effective ``max_calls``), emits ``AgentRunStarted``, invokes
-the graph on ``initial_agent_state(task)``, validates ``final["output"]`` strictly with
-``output_model`` (an exception from either emits a failed ``AgentRunFinished`` and is
-re-raised unchanged), emits a succeeded ``AgentRunFinished`` and returns the result.
+``recursion_limit_for`` the effective ``max_calls``), emits ``AgentRunStarted``, streams
+the graph's states from ``initial_agent_state(task)`` and validates the last one's
+``output`` strictly with ``output_model``. It then emits ``AgentRunFinished``, succeeded or
+failed, with the calls and usage of the last state, and returns the result or re-raises the
+error unchanged. A call that itself failed is not in that state; it has its own event.
 
 This module does NOT define nodes, routes or the public agent classes.
 """
@@ -22,7 +23,7 @@ This module does NOT define nodes, routes or the public agent classes.
 import json
 import time
 from collections.abc import Sequence
-from typing import Literal
+from typing import Literal, cast
 
 from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel
@@ -30,7 +31,7 @@ from pydantic import BaseModel
 from base_harness.agents.agent_dependencies import AgentDependencies
 from base_harness.agents.agent_result import AgentResult
 from base_harness.agents.agent_settings import AgentSettings
-from base_harness.agents.agent_state import initial_agent_state
+from base_harness.agents.agent_state import AgentState, initial_agent_state
 from base_harness.agents.emit_output import EMIT_OUTPUT_TOOL_NAME, emit_output_tool_parameter
 from base_harness.agents.gate import Gate
 from base_harness.agents.graph_builder import build_agent_graph, recursion_limit_for
@@ -155,43 +156,38 @@ class AgentLoop[OutputT: BaseModel]:
             )
         )
 
-        # ---- 4. The graph and its validated output; a failure is reported, then re-raised ----
+        # ---- 4. The graph and its validated output; Finished is emitted either way ----
         started_at = time.perf_counter()
+        error_code: str | None = None
+        final = initial_agent_state(task)
 
         try:
-            final = await self._graph.ainvoke(initial_agent_state(task), child)
+            # Each streamed state replaces the last, so a failed run still knows what it used.
+            async for state in self._graph.astream(final, child, stream_mode="values"):
+                final = cast(AgentState, state)
+
             output = self._output_model.model_validate_json(
                 json.dumps(final["output"]), strict=True
             )
-        except Exception as error:
+        except BaseException as error:
             error_code = (
                 str(error.error_code) if isinstance(error, HarnessError) else type(error).__name__
             )
+            raise
+        finally:
+            usage = TokenUsage.from_dict(final["usage"])
             events.emit(
                 AgentRunFinished(
                     scope=scope,
                     occurred_at=time.time(),
-                    outcome="failed",
-                    model_call_count=0,
-                    usage=TokenUsage(),
+                    outcome="succeeded" if error_code is None else "failed",
+                    model_call_count=final["model_call_count"],
+                    usage=usage,
                     duration_seconds=time.perf_counter() - started_at,
                     error_code=error_code,
                 )
             )
-            raise
 
-        # ---- 5. Finished ----
-        usage = TokenUsage.from_dict(final["usage"])
-        events.emit(
-            AgentRunFinished(
-                scope=scope,
-                occurred_at=time.time(),
-                outcome="succeeded",
-                model_call_count=final["model_call_count"],
-                usage=usage,
-                duration_seconds=time.perf_counter() - started_at,
-                error_code=None,
-            )
-        )
+        output_json = cast(dict[str, object], final["output"])
 
-        return AgentResult(agent_name, output, final["output"], usage, final["model_call_count"])
+        return AgentResult(agent_name, output, output_json, usage, final["model_call_count"])

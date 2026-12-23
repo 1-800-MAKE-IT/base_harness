@@ -259,14 +259,15 @@ The constructor builds everything once:
    - `task_preview=events.preview(task)`;
    - `prompt_version_labels=(system_prompt.version_label,)`;
    - `run_label=context.run_settings.run_label` and `run_tags=context.run_settings.tags`.
-4. `final = await self._graph.ainvoke(initial_agent_state(task), child)`, then
+4. `final` starts as `initial_agent_state(task)` and becomes each state of
+   `self._graph.astream(final, child, stream_mode="values")` in turn, then
    `output = output_model.model_validate_json(json.dumps(final["output"]), strict=True)`, in
-   one `try`. On any `Exception` it emits `AgentRunFinished`, then re-raises unchanged. That event has
-   `outcome="failed"`, `model_call_count=0`, `usage=TokenUsage()`, the duration, and
-   `error_code`, which is `str(error.error_code)` for a `HarnessError` and
-   `type(error).__name__` otherwise. The duration is measured from just before `ainvoke`.
-5. It emits `AgentRunFinished` with `outcome="succeeded"`, the count, the usage and the
-   duration. It returns `AgentResult(name, output, final["output"], TokenUsage.from_dict(final["usage"]), final["model_call_count"])`.
+   one `try`. Any exception, a cancellation included, is re-raised unchanged.
+5. A `finally` emits the one `AgentRunFinished`: `outcome`, `final`'s call count and usage,
+   the duration from just before the stream, and `error_code`: `None` on success,
+   `str(error.error_code)` for a `HarnessError`, otherwise `type(error).__name__`. A model
+   call that itself failed is not in `final`; it has its own event.
+6. It returns `AgentResult(name, output, final["output"], TokenUsage.from_dict(final["usage"]), final["model_call_count"])`.
 
 ### The three agent classes (+, each target 50 lines)
 Each has `name`, `description` and `run`, and delegates to its `AgentLoop`.
@@ -349,7 +350,7 @@ can act on. Reply with the verdict JSON only.
 | `integration/agents/conftest.py` | Shared fixtures: the dependencies opener on the fake server, the recorded events, the root config and the settings factory. |
 | `integration/agents/test_agents_react.py` | 6: emit on the first call; an invalid emit then a valid one (feedback is an `is_error` result in the journal, and the usage of both calls is summed); a text-only or an empty reply (parametrised), then the reminder, then emit; a tool call then emit (one results message; the agent selects one skill and the tool call is `load_skill`, so the test checks the skills index in the system prompt, `load_skill` in the tool list and the skill body in the `tool_result`: the end-to-end test of skills); emit alongside a tool (emit-alone error); the call cap raises `AgentIterationLimitError`. |
 | `integration/agents/test_agents_gated.py` | 2, with the verifier routed by its system-prompt marker and answering `text_reply(<verdict JSON>)`: (1) approved on the first review, where the verifier request has no tools, one user message, `output_config.format` set, the gate's own model id and the exact review text; (2) rejected, then a text reply, then the revised emit goes straight to END, so the gate ran exactly once. |
-| `integration/agents/test_agents_supervisor.py` | 3: a subagent refusal, which is not recoverable, ends the whole run; a delegation returns the subagent JSON as a tool result, and the subagent's requests never contain the supervisor's messages; a subagent `AgentIterationLimitError` becomes an error tool result, and the subagent's failed `AgentRunFinished` carries its code. |
+| `integration/agents/test_agents_supervisor.py` | 3: a subagent refusal, which is not recoverable, ends the whole run; a delegation returns the subagent JSON as a tool result, and the subagent's requests never contain the supervisor's messages; a subagent `AgentIterationLimitError` becomes an error tool result, and the subagent's failed `AgentRunFinished` carries its code and the usage of its calls. |
 | `integration/agents/test_agents_supervisor_gated.py` | 1: a supervisor over a `GatedReactAgent` (the brief's fourth agent): the exact ordered events with their agent paths `(supervisor,)` and `(supervisor, subagent)`, all on one `thread_id`. |
 | `integration/agents/test_agents_output_round_trip.py` | 1: an output model with an aliased and a computed field survives emit, state and the final validation. |
 | `integration/agents/test_agents_workflow_node.py` | 1: a two-node parent graph with an SQLite checkpointer runs two agents and stores their outputs. |

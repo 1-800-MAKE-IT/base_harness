@@ -37,6 +37,7 @@ from base_harness.testing import (
     text_reply,
     tool_use_reply,
 )
+from base_harness.types import TokenUsage
 
 type DependenciesOpener = Callable[..., AbstractAsyncContextManager[AgentDependencies]]
 type SettingsFactory = Callable[..., AgentSettings]
@@ -147,6 +148,8 @@ async def test_a_subagent_iteration_limit_becomes_an_error_tool_result(
     ]
     assert failed.scope.agent_path == ("supervisor", "researcher")
     assert failed.error_code == AgentIterationLimitError.error_code
+    assert failed.model_call_count == 1
+    assert failed.usage == TokenUsage(input_tokens=10, output_tokens=5)
 
 
 async def test_an_unrecoverable_subagent_error_ends_the_whole_run(
