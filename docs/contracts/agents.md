@@ -416,4 +416,9 @@ Re-exports `RuntimeSettings`, `Harness` and `open_harness`.
 ### Tests
 `integration/composition/test_composition_harness.py` has 1 test: `open_harness` against
 `FakeClaudeServer` (anthropic settings with the fake `base_url`) runs a `ReactAgent` under
-`root_config`, and `metrics.finish_run(run_id)` reports its usage.
+`root_config`, `metrics.finish_run(run_id)` reports its usage, and the JSONL file set in the
+settings holds the run's events.
+
+`open_harness` configures process logging, so every test that calls it uses the fixture
+`restored_logging`. It moves unchanged from `test_observability_logging_configuration.py` to
+the root `conftest.py` (not autouse there), its one owner.

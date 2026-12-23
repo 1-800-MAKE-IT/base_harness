@@ -280,7 +280,8 @@ proportionate: one adversarial review plus one verification round per work packa
 | N1 models | committed, G2 done | 5f7660e | `ClaudeModelClient.call`; usage recorded after the completed event; TTL-correct cache writes |
 | Whole-library review of L1–L5 | done, fixes committed | this commit's two parents | unpriced calls refused before paying; API key kept out of tracebacks; uncalled code cut; metrics covered |
 | N4 agents, library templates | committed, G2 done | this commit | the four agents; one call-cap rule; output stored in the form its model accepts back |
-| N5 composition → N6 graphs → N7 evals | next; contracts closed (c1c4501 and later) | | |
+| N5 composition | committed; reviewed together with N6 | this commit | `open_harness`, `RuntimeSettings` |
+| N6 graphs → N7 evals | next; contracts closed | | |
 
 ## 8. Decision log (append-only)
 

@@ -26,6 +26,9 @@ from ``BASE_HARNESS_LIVE_TESTS``, before any fixture runs:
 The ``live`` marker (registered in ``pyproject.toml``) marks a test that calls a real
 provider, the Anthropic API or Amazon Bedrock.
 
+``restored_logging`` (used by every test that calls ``configure_logging`` or
+``open_harness``) restores the root handlers and the changed log levels afterwards.
+
 Invariants
 ----------
 - This file sits at the repository root, the pytest rootdir, so it applies to all three
@@ -34,11 +37,13 @@ Invariants
 - Never weaken it: package conftests may add fixtures, never remove the safety net.
 """
 
+import logging
 import os
 from collections.abc import Iterator
 
 import pytest
 
+from base_harness.observability import TRACE_LOGGER_NAME, LoggingSettings
 from base_harness.testing import applied_fake_credentials
 
 LIVE_TESTS_VARIABLE = "BASE_HARNESS_LIVE_TESTS"
@@ -90,3 +95,26 @@ def fake_credentials_for_the_session(
 
     with applied_fake_credentials(anthropic_config_directory=empty_config_directory):
         yield
+
+
+# ---- Logging -------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def restored_logging() -> Iterator[None]:
+    """Undo what ``configure_logging`` changes: its handlers and the log levels it sets."""
+    root_logger = logging.getLogger()
+    watched_names = (TRACE_LOGGER_NAME, *LoggingSettings().quiet_loggers)
+    watched_loggers = [root_logger, *(logging.getLogger(name) for name in watched_names)]
+    saved_handlers = list(root_logger.handlers)
+    saved_levels = [(logger, logger.level) for logger in watched_loggers]
+
+    yield
+
+    for handler in list(root_logger.handlers):
+        if handler not in saved_handlers:
+            root_logger.removeHandler(handler)
+            handler.close()
+
+    for logger, level in saved_levels:
+        logger.setLevel(level)

@@ -9,12 +9,11 @@ Contract under test
   ``use_colour=True``, and is bare with ``use_colour=False``.
 
 The tests use the real console and file handlers on the real root logger (the console
-output is read through ``capsys``); an autouse fixture restores the handlers and
-levels afterwards.
+output is read through ``capsys``); the root ``conftest.py`` fixture ``restored_logging``
+restores the handlers and levels afterwards.
 """
 
 import logging
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -26,24 +25,7 @@ from base_harness.observability import (
     configure_logging,
 )
 
-WATCHED_LOGGER_NAMES = (TRACE_LOGGER_NAME, *LoggingSettings().quiet_loggers)
-
-
-@pytest.fixture(autouse=True)
-def restored_logging() -> Iterator[None]:
-    root_logger = logging.getLogger()
-    watched_loggers = [root_logger, *(logging.getLogger(name) for name in WATCHED_LOGGER_NAMES)]
-    saved_handlers = list(root_logger.handlers)
-    saved_levels = [(logger, logger.level) for logger in watched_loggers]
-
-    yield
-
-    for handler in list(root_logger.handlers):
-        if handler not in saved_handlers:
-            root_logger.removeHandler(handler)
-            handler.close()
-    for logger, level in saved_levels:
-        logger.setLevel(level)
+pytestmark = pytest.mark.usefixtures("restored_logging")
 
 
 def test_reconfiguring_keeps_one_own_handler_of_each_kind_and_foreign_handlers(
