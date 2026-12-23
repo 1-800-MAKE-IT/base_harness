@@ -21,9 +21,7 @@ One engine, `AgentLoop`, runs every agent: call the model, run its tools, repeat
 3. Construct it in the composition root:
 
    ```python
-   sql_analyst = ReactAgent(
-       settings.sql_analyst, output_model=SqlFindings, dependencies=dependencies
-   )
+   sql_analyst = ReactAgent(settings.sql_analyst, output_model=SqlFindings, dependencies=dependencies)
    analyst = SupervisorAgent(
        settings.analyst, subagents=[sql_analyst], output_model=Analysis, dependencies=dependencies
    )
