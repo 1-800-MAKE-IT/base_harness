@@ -157,4 +157,5 @@ exits with code 2 (`raise SystemExit(2) from error`). Every other exception prop
 - `test_evals_cli.py` has 1 test, with the root fixture `restored_logging`: `CliRunner` with `FakeClaudeServer` (a `RoutedPolicy`
   over the workflow agents and the judge marker) and a 2-case suite, where one scores 4, the pass mark,
   and one scores 2. It checks that the exit code is 3, the report lines are printed and
-  the JSON file is written, with the prompt versions and the git commit.
+  the JSON file is written, with the prompt versions and the git commit, and that each case's workflow
+  and judge share one thread.

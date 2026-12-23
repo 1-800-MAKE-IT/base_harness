@@ -9,6 +9,7 @@ reads the report the workflow wrote for that case.
 """
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -108,6 +109,12 @@ def test_run_scores_each_case_and_fails_the_suite_on_a_low_score(tmp_path: Path)
         "reasoning": "Wrong.",
         "report": report("Second"),
     }
+
+    # One thread per case, shared by its workflow and its judge.
+    threads = re.findall(r"> Entering agent \w+ .*?\[thread (\w+)", result.stderr)
+    assert len(threads) == 8
+    assert len(set(threads[:4])) == len(set(threads[4:])) == 1
+    assert threads[0] != threads[4]
 
     judge_requests = [r for r in server.journal.requests if "You are judge." in r.system_text]
     assert '"title": "Second"' in json.dumps(judge_requests[1].messages).replace('\\"', '"')

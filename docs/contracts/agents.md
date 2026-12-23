@@ -260,7 +260,8 @@ The constructor builds everything once:
 3. It emits `AgentRunStarted`, with:
    - `agent_kind`;
    - `task_preview=events.preview(task)`;
-   - `prompt_version_labels`: the system prompt's label, then `gate.prompt_version_labels`;
+   - `prompt_version_labels`: the system prompt's label, then for a gated agent the gate's
+     `system_prompt.version_label` and `prompts.version_label(gate.settings.review_prompt)`;
    - `git_commit=dependencies.git_commit`;
    - `run_label=context.run_settings.run_label` and `run_tags=context.run_settings.tags`.
 4. `final` starts as `initial_agent_state(task)` and becomes each state of
@@ -269,8 +270,9 @@ The constructor builds everything once:
    one `try`. Any exception, a cancellation included, is re-raised unchanged.
 5. A `finally` emits the one `AgentRunFinished`: `outcome`, `final`'s call count and usage,
    the duration from just before the stream, and `error_code`: `None` on success,
-   `str(error.error_code)` for a `HarnessError`, otherwise `type(error).__name__`. A model
-   call that itself failed is not in `final`; it has its own event.
+   `str(error.error_code)` for a `HarnessError`, otherwise `type(error).__name__`. The call
+   that ended a failed run, even a billed one such as a refusal, is not in `final`: its own
+   model-call event has its usage.
 6. It returns `AgentResult(name, output, final["output"], TokenUsage.from_dict(final["usage"]), final["model_call_count"], <the labels of step 3>, dependencies.git_commit)`.
 
 ### The three agent classes (+, each target 50 lines)
@@ -353,6 +355,7 @@ can act on. Reply with the verdict JSON only.
 | `unit/agents/test_agents_transcript.py` | 1: the block rendering, plus truncation keeping the tail. |
 | `integration/agents/conftest.py` | Shared fixtures: the dependencies opener on the fake server, the recorded events, the root config and the settings factory. |
 | `integration/agents/test_agents_react.py` | 6: emit on the first call; an invalid emit then a valid one (feedback is an `is_error` result in the journal, and the usage of both calls is summed); a text-only or an empty reply (parametrised), then the reminder, then emit; a tool call then emit (one results message; the agent selects one skill and the tool call is `load_skill`, so the test checks the skills index in the system prompt, `load_skill` in the tool list and the skill body in the `tool_result`: the end-to-end test of skills); emit alongside a tool (emit-alone error); the call cap raises `AgentIterationLimitError`. |
+| `integration/agents/test_agents_cancellation.py` | 1: a run cancelled during its second call finishes as failed, with the first call's usage. |
 | `integration/agents/test_agents_gated.py` | 2, with the verifier routed by its system-prompt marker and answering `text_reply(<verdict JSON>)`: (1) approved on the first review, where the verifier request has no tools, one user message, `output_config.format` set, the gate's own model id and the exact review text; (2) rejected, then a text reply, then the revised emit goes straight to END, so the gate ran exactly once. |
 | `integration/agents/test_agents_supervisor.py` | 3: a subagent refusal, which is not recoverable, ends the whole run; a delegation returns the subagent JSON as a tool result, and the subagent's requests never contain the supervisor's messages; a subagent `AgentIterationLimitError` becomes an error tool result, and the subagent's failed `AgentRunFinished` carries its code and the usage of its calls. |
 | `integration/agents/test_agents_supervisor_gated.py` | 1: a supervisor over a `GatedReactAgent` (the brief's fourth agent): the exact ordered events with their agent paths `(supervisor,)` and `(supervisor, subagent)`, all on one `thread_id`. |

@@ -10,12 +10,11 @@ the ``extra_tools`` (a repeated name, or a tool named ``emit_output``, raises
 ``DuplicateToolError``); the tool parameters sorted by name, ``emit_output`` last; the
 system prompt; the prompt version labels; and the compiled graph.
 
-``async run(task, config) -> AgentResult[OutputT]`` derives the child config (with
-``recursion_limit_for`` the effective ``max_calls``), emits ``AgentRunStarted``, streams
-the graph's states from ``initial_agent_state(task)`` and validates the last one's
-``output`` strictly with ``output_model``. It then emits ``AgentRunFinished``, succeeded or
-failed, with the calls and usage of the last state, and returns the result or re-raises the
-error unchanged. A call that itself failed is not in that state; it has its own event.
+``async run(task, config) -> AgentResult[OutputT]`` derives the child config, emits
+``AgentRunStarted``, streams the graph's states from ``initial_agent_state(task)``, validates
+the last one's ``output`` strictly, emits ``AgentRunFinished`` with that state's calls and
+usage, and returns the result or re-raises the error unchanged. The call that ended a failed
+run, even a billed one such as a refusal, is counted only in its own model-call event.
 
 This module does NOT define nodes, routes or the public agent classes.
 """
@@ -65,7 +64,6 @@ class AgentLoop[OutputT: BaseModel]:
             dependencies.tool_registry,
             provided_configurations=dependencies.provided_tool_configurations,
         )
-        tools: list[AgentTool] = list(bound_tools)
 
         # ---- 2. The selected skills, and load_skill when there are any ----
         skills: list[Skill] = []
@@ -79,13 +77,12 @@ class AgentLoop[OutputT: BaseModel]:
 
             skills.append(dependencies.skills[skill_name])
 
-        if skills:
-            tools.append(LoadSkillTool(skills))
+        skill_tools: list[AgentTool] = [LoadSkillTool(skills)] if skills else []
 
         # ---- 3. The extra tools; names are unique and emit_output is reserved ----
         tools_by_name: dict[ToolName, AgentTool] = {}
 
-        for tool in [*tools, *extra_tools]:
+        for tool in [*bound_tools, *skill_tools, *extra_tools]:
             if tool.name == EMIT_OUTPUT_TOOL_NAME:
                 raise DuplicateToolError(
                     f"The tool name '{EMIT_OUTPUT_TOOL_NAME}' is reserved for the output."
@@ -116,8 +113,11 @@ class AgentLoop[OutputT: BaseModel]:
         # ---- 6. The compiled graph and the versions of every prompt this agent uses ----
         self._agent_kind = agent_kind
         self._output_model = output_model
-        gate_labels = gate.prompt_version_labels if gate is not None else ()
-        self._prompt_version_labels = (system_prompt.version_label, *gate_labels)
+        self._prompt_version_labels: tuple[str, ...] = (system_prompt.version_label,)
+
+        if gate is not None:
+            review_label = dependencies.prompts.version_label(gate.settings.review_prompt)
+            self._prompt_version_labels += (gate.system_prompt.version_label, review_label)
         self._parts = LoopParts(
             settings=settings,
             output_model=output_model,

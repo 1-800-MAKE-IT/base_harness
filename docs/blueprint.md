@@ -117,8 +117,8 @@ Deleted packages and ideas, for the record:
    - `WorkflowSettings`, packaged, with `load_packaged_settings`;
    - `ProviderSettingsDocument`, from `--provider-config PATH`, with `load_settings`.
 2. `async with open_harness(settings.runtime, provider_settings, tool_definitions=...,
-   provided_tool_configurations=..., prompt_directories=..., skills_directory=...) as
-   harness` (composition) does these steps in order:
+   provided_tool_configurations=..., prompt_directories=..., skills_directory=...,
+   git_commit=...) as harness` (composition) does these steps in order:
    1. configures logging;
    2. builds the provider (`build_model_provider`);
    3. builds the `MetricsRegistry` and the `EventDispatcher` with its sinks: trace,
