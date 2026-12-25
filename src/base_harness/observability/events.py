@@ -20,8 +20,7 @@ Invariants (shared by every event):
 - Model identifiers in events are the neutral ids that were requested, and every
   model-call event names the ``provider_name`` that served it.
 - Every ``*_preview`` field was made by the emitter with ``EventDispatcher.preview``.
-  Prompt version labels reach the logs through ``AgentRunStarted`` and
-  ``GateVerdictIssued``.
+  Prompt version labels reach the logs through ``AgentRunStarted``.
 
 This module does NOT emit, format or aggregate events, and raises nothing.
 """

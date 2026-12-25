@@ -50,6 +50,7 @@ from base_harness.types import (
 THREAD = ThreadId("3f2a9c0d")
 RUN = RunIdentifier("run-1")
 ROOT = EventScope(THREAD, RUN, (AgentName("analyst"),))
+SHORT_THREAD = EventScope(ThreadId("t-1"), RUN, (AgentName("analyst"),))
 NESTED = EventScope(THREAD, RUN, (AgentName("supervisor"), AgentName("analyst")))
 
 OPUS = ModelIdentifier("claude-opus-5-5")
@@ -103,13 +104,13 @@ GOLDEN_CASES: list[tuple[HarnessEvent, tuple[str, ...]]] = [
         (f"  {GATE} - Cite the totals.",),
     ),
     (
-        ModelCallStarted(ROOT, 0.0, OPUS, "anthropic", 3),
+        ModelCallStarted(ROOT, 0.0, OPUS, "anthropic"),
         (),
     ),
     (
         ModelCallCompleted(
             ROOT, 0.0, OPUS, "anthropic", CALL_USAGE, 0.0123, 2.314, "tool_use",
-            "Let me query.", (QUERY,), "req_1",
+            "Let me query.", "req_1",
         ),
         ("  Text: Let me query.", f"  {MODEL_LINE}"),
     ),
@@ -129,12 +130,27 @@ GOLDEN_CASES: list[tuple[HarnessEvent, tuple[str, ...]]] = [
         (f"  {TOOL_ERROR}: calculator failed: ZeroDivisionError",),
     ),
 ]
+
+# The other wording of an event above.
+VARIANT_CASES: list[tuple[HarnessEvent, tuple[str, ...]]] = [
+    (
+        AgentRunStarted(SHORT_THREAD, 0.0, "react", "", (), None, None, ()),
+        ("> Entering agent analyst (react) [thread t-1]",),
+    ),
+    (
+        AgentRunFinished(ROOT, 0.0, "failed", 1, TokenUsage.ZERO, 1.0, "agent.failed"),
+        ("< Finished agent analyst: failed (agent.failed) | 1 model calls | in 0 / out 0 | 1.0 s",),
+    ),
+    (GateVerdictIssued(ROOT, 0.0, True, ""), ("  Gate: APPROVED",)),
+    (
+        ToolCallCompleted(ROOT, 0.0, QUERY, ToolCallIdentifier("toolu_3"), True, 0.02, "188"),
+        ("  Tool result `sqlite_query` (20 ms): 188",),
+    ),
+]
 # fmt: on
 
-CASE_IDENTIFIERS = [type(event).__name__ for event, _ in GOLDEN_CASES]
 
-
-@pytest.mark.parametrize(("event", "golden_lines"), GOLDEN_CASES, ids=CASE_IDENTIFIERS)
+@pytest.mark.parametrize(("event", "golden_lines"), [*GOLDEN_CASES, *VARIANT_CASES])
 def test_full_verbosity_gives_the_golden_lines(
     event: HarnessEvent, golden_lines: tuple[str, ...]
 ) -> None:

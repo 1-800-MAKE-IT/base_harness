@@ -5,9 +5,10 @@ Contract under test
 - ``emit`` calls every sink's ``handle`` with each event, in the given order.
 - A sink that raises is logged with ``logger.exception`` on the
   ``base_harness.observability`` logger; the other sinks still receive the event and
-  ``emit`` does not raise.
+  ``emit`` does not raise. A ``KeyboardInterrupt`` is not swallowed.
 - ``preview`` returns a single-line preview truncated to ``max_preview_characters``
-  (ending in ``"…"``), and serialises a mapping with
+  (ending in ``"…"``), without unprintable characters (terminal escape codes, lone
+  surrogates), and serialises a mapping with
   ``json.dumps(sort_keys=True, default=str, ensure_ascii=False)`` before truncating it.
 
 The sinks are small recording classes, and the log is captured by pytest's real
@@ -45,8 +46,11 @@ class RecordingSink:
 
 
 class RaisingSink:
-    def handle(self, event: HarnessEvent) -> None:
-        raise RuntimeError(f"sink broke on {type(event).__name__}")
+    def __init__(self, error: BaseException) -> None:
+        self._error = error
+
+    def handle(self, _: HarnessEvent) -> None:
+        raise self._error
 
 
 # ---- Tests ----
@@ -75,7 +79,11 @@ def test_failing_sink_is_logged_and_the_others_still_run(
 ) -> None:
     received: list[tuple[str, HarnessEvent]] = []
     dispatcher = EventDispatcher(
-        [RecordingSink("before", received), RaisingSink(), RecordingSink("after", received)],
+        [
+            RecordingSink("before", received),
+            RaisingSink(RuntimeError()),
+            RecordingSink("after", received),
+        ],
         max_preview_characters=400,
     )
 
@@ -92,10 +100,17 @@ def test_failing_sink_is_logged_and_the_others_still_run(
     assert "structured_output_accepted" in record.getMessage()
 
 
+def test_an_interrupt_is_not_swallowed() -> None:
+    with pytest.raises(KeyboardInterrupt):
+        EventDispatcher([RaisingSink(KeyboardInterrupt())], max_preview_characters=1).emit(ACCEPTED)
+
+
 def test_preview_truncates_text_and_serialises_a_mapping() -> None:
     dispatcher = EventDispatcher([], max_preview_characters=12)
 
-    assert dispatcher.preview("short") == "short"
+    assert dispatcher.preview("exactly 12 c") == "exactly 12 c"
+    assert dispatcher.preview("cut at the space") == "cut at the…"
+    assert dispatcher.preview("\x1b[2J\ud800 red") == "[2J red"
     assert dispatcher.preview("Analyse  the\nsales figures") == "Analyse the…"
     assert dispatcher.preview({"query": "SELECT 1", "limit": 5}) == '{"limit": 5…'
     assert (

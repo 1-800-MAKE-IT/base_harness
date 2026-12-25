@@ -4,7 +4,7 @@ Contract
 --------
 Public names:
 - ``TRACE_LOGGER_NAME = "base_harness.trace"``: the logger this sink writes to, and the
-  logger ``configure_logging`` gives a bare ``%(message)s`` console format.
+  logger ``configured_logging`` gives a bare ``%(message)s`` console format.
 - ``TraceOutcome = Literal["success", "failure", "warning"]`` and
   ``TRACE_OUTCOME_ATTRIBUTE = "trace_outcome"``: the log-record attribute that carries
   the outcome of a trace line's event.
@@ -20,7 +20,7 @@ Public names:
 Errors: none of its own; the dispatcher logs and isolates anything that raises.
 
 Invariants: messages never contain ANSI codes: colour is a console concern, applied
-only by the console formatter of ``configure_logging``. The sink holds only immutable
+only by the console formatter of ``configured_logging``. The sink holds only immutable
 configuration and a logger, which is thread-safe, so the sink is thread-safe.
 
 This module does NOT configure handlers or formatters (``logging_configuration.py``).

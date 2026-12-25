@@ -39,7 +39,6 @@ class ModelCallStarted:
     occurred_at: float
     model_identifier: ModelIdentifier
     provider_name: str
-    message_count: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +54,6 @@ class ModelCallCompleted:
     latency_seconds: float
     stop_reason: str | None
     text_preview: str
-    tool_call_names: tuple[ToolName, ...]
     request_identifier: str | None
 
 

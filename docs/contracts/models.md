@@ -96,7 +96,7 @@ Clocks: every event's `occurred_at` is `time.time()`. Latency is measured with
 1. `request.budget.reserve_model_call(is_priced=provider.price_table.price_for(settings.model_identifier) is not None)`.
    It may raise `ModelBudgetExceededError`, or `ConfigurationError` for an unpriced model
    under a cost cap. Nothing is sent and no event is emitted in either case.
-2. It emits `ModelCallStarted` (`message_count=len(request.messages)`).
+2. It emits `ModelCallStarted`.
 3. `parameters = build_request_parameters(request, native_model_identifier=provider.native_model_identifier(settings.model_identifier))`.
 4. `async with provider.messages.stream(**parameters) as stream: message = await stream.get_final_message()`
    (always streaming, one code path). On an exception it translates the error; if the
@@ -118,7 +118,6 @@ Clocks: every event's `occurred_at` is `time.time()`. Latency is measured with
    and `assistant_message = {"role": "assistant", "content": content}`.
 8. It emits `ModelCallCompleted`, with:
    - `text_preview=events.preview(text_of_message(assistant_message))`;
-   - `tool_call_names`;
    - `request_identifier=stream.request_id`.
 
    Then `request.budget.record_usage(usage, cost)`.

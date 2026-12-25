@@ -15,7 +15,7 @@ Public names (internal to ``observability``; not re-exported by the package):
       and **no usage**, which repeats the model calls beneath it.
     - ``AgentRunStarted``: its prompt version labels.
     - Output rejections, accepted outputs and gate verdicts. Other events add nothing.
-      Agent paths are joined with ``/``; an empty path is not counted per agent.
+      Agent paths are joined with ``/``.
   - ``snapshot() -> MetricsSnapshot``: an immutable copy of every counter, with
     ``total_estimated_cost`` summed over the models by the same rule.
 
@@ -102,10 +102,7 @@ class MetricsAccumulator:
 
     def record(self, event: HarnessEvent) -> None:
         """Add one event to the counters (see the module contract for each type)."""
-        agent_path = event.scope.agent_path
-        agent = _AgentCounters()  # thrown away when the event has no agent path
-        if agent_path:
-            agent = self.agents.setdefault("/".join(agent_path), agent)
+        agent = self.agents.setdefault("/".join(event.scope.agent_path), _AgentCounters())
 
         match event:
             case ModelCallCompleted() | ModelCallFailed():

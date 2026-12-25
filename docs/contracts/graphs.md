@@ -207,7 +207,7 @@ No randomness.
 ### Tests (`graphs/tests/`)
 - `test_graphs_sample_database.py` has 1 test: the row counts are 8 and 48, and a known
   quantity matches the formula.
-- `test_graphs_cli.py` has 2 tests. Both use the root fixture `restored_logging`, `CliRunner` with `FakeClaudeServer` and a
+- `test_graphs_cli.py` has 2 tests. Both use `CliRunner` with `FakeClaudeServer` and a
   `RoutedPolicy` keyed by each agent's system-prompt marker (`You are <name>.`), and a
   provider config file pointing at the fake `base_url`:
   1. `run` exits 0, prints the report and the summary lines, and the journal shows a

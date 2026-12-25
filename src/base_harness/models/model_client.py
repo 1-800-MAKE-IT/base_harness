@@ -5,7 +5,7 @@ Contract
 ``class ClaudeModelClient(provider: ModelProvider, events: EventDispatcher)``:
 - ``async call(request: ModelRequest) -> ModelResponse`` does these steps in order:
   1. reserves the call in the budget, which may raise before anything is sent;
-  2. emits ``ModelCallStarted`` (``message_count=len(request.messages)``);
+  2. emits ``ModelCallStarted``;
   3. ``build_request_parameters`` for the provider's native id of the model;
   4. ``async with provider.messages.stream(**parameters) as stream`` and
      ``await stream.get_final_message()`` (always streaming). An exception is
@@ -85,7 +85,6 @@ class ClaudeModelClient:
                 occurred_at=time.time(),
                 model_identifier=model_identifier,
                 provider_name=provider_name,
-                message_count=len(request.messages),
             )
         )
 
@@ -168,7 +167,6 @@ class ClaudeModelClient:
                 latency_seconds=latency_seconds,
                 stop_reason=message.stop_reason,
                 text_preview=self._events.preview(text_of_message(assistant_message)),
-                tool_call_names=tuple(tool_call.tool_name for tool_call in tool_calls),
                 request_identifier=stream.request_id,
             )
         )

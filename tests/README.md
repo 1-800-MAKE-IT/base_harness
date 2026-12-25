@@ -13,5 +13,4 @@ rejects protocol mistakes. `integration/composition/test_composition_harness.py`
 complete example.
 
 The root `conftest.py` replaces all credentials with fake ones, so no test can reach a real
-provider. Never weaken it. A test that calls `open_harness` or `configure_logging` uses its
-`restored_logging` fixture.
+provider. Never weaken it.

@@ -12,7 +12,6 @@ import json
 import re
 from pathlib import Path
 
-import pytest
 from click.testing import CliRunner
 
 from base_harness.prompts import git_commit_of
@@ -66,7 +65,6 @@ def scripted_model() -> RoutedPolicy:
     )
 
 
-@pytest.mark.usefixtures("restored_logging")
 def test_run_scores_each_case_and_fails_the_suite_on_a_low_score(tmp_path: Path) -> None:
     suite_path, provider_path = tmp_path / "suite.yaml", tmp_path / "provider.yaml"
     database_path, output_path = tmp_path / "sales.sqlite", tmp_path / "report.json"

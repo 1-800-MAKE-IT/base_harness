@@ -11,9 +11,9 @@ Public names:
 - ``open_harness(settings, provider_settings, *, tool_definitions,
   provided_tool_configurations, prompt_directories, skills_directory, git_commit)``: an
   async context manager. In order, inside one ``AsyncExitStack``, it configures process
-  logging, builds the metrics registry, the event sinks (trace, metrics, and JSONL when a
-  path is set) and the dispatcher, opens the provider, then the checkpointer, and yields
-  the ``Harness``.
+  logging (until the block ends), builds the metrics registry, the event sinks (trace,
+  metrics, and JSONL when a path is set) and the dispatcher, opens the provider, then the
+  checkpointer, and yields the ``Harness``.
   - ``tool_definitions`` are added to the library's own ``LIBRARY_TOOLS``;
   - ``prompt_directories`` are searched before the library's default directory;
   - ``skills_directory`` of ``None`` means no skills;
@@ -46,7 +46,7 @@ from base_harness.observability import (
     MetricsRegistry,
     MetricsSink,
     TraceLoggingSink,
-    configure_logging,
+    configured_logging,
 )
 from base_harness.prompts import PromptLibrary, default_prompt_directory
 from base_harness.providers import ProviderSettings, build_model_provider
@@ -95,7 +95,7 @@ async def open_harness(
     """Open every collaborator, yield the ``Harness``, and close them in reverse order."""
     async with AsyncExitStack() as stack:
         # ---- 1. Logging and metrics ----
-        configure_logging(settings.logging)
+        stack.enter_context(configured_logging(settings.logging))
         metrics = MetricsRegistry()
 
         # ---- 2. The event sinks and their dispatcher ----

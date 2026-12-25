@@ -17,8 +17,6 @@ Public names:
 Errors:
 - ``ConfigurationError`` (with the path in ``details``) when the directory or file
   cannot be created or opened, and when ``handle`` is called after ``close()``.
-- ``ValueError`` from ``json`` for a non-finite float (never written as invalid JSON);
-  the dispatcher logs and isolates it.
 
 Invariants: the file is only appended to, never truncated; each line is complete JSON.
 
@@ -57,7 +55,7 @@ class JsonlEventSink:
     def handle(self, event: HarnessEvent) -> None:
         """Append ``event`` as one JSON line and flush it."""
         record = {"event": event_name(event), **dataclasses.asdict(event)}
-        line = json.dumps(record, sort_keys=True, ensure_ascii=False, allow_nan=False)
+        line = json.dumps(record, sort_keys=True, ensure_ascii=False)
 
         with self._lock:
             if self._file.closed:

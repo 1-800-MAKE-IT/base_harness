@@ -7,7 +7,8 @@ Public names:
   - ``thread_id: ThreadId``: the LangGraph thread of the run (the same for every agent
     in a run);
   - ``run_identifier: RunIdentifier``: the run;
-  - ``agent_path: tuple[AgentName, ...]``: the nested agents, outermost first.
+  - ``agent_path: tuple[AgentName, ...]``: the nested agents, outermost first; never
+    empty, because only agents emit events.
 
 Inputs and outputs: emitters build a scope for every event (``agent_events.py`` and
 ``call_events.py``); sinks read it.

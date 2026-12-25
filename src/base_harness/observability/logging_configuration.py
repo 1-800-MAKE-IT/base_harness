@@ -1,4 +1,4 @@
-"""Process logging: settings, an idempotent ``configure_logging`` and the console formatter.
+"""Process logging: settings, the ``configured_logging`` block and the console formatter.
 
 Contract
 --------
@@ -10,29 +10,32 @@ Public names:
   handler) and ``quiet_loggers: tuple[str, ...]`` (default the HTTP and SDK loggers
   below; each is set to WARNING). These fields are the only definition of the logging
   defaults.
-- ``configure_logging(settings) -> None``:
-  - sets the root logger to ``level`` and every quiet logger to WARNING;
-  - installs one console handler (stderr) on the root logger with ``ConsoleFormatter``:
-    bare (and, with ``use_colour``, coloured) trace lines, the text format
+- ``configured_logging(settings)``: a context manager. While its block runs:
+  - the root logger has ``level`` and every quiet logger has WARNING;
+  - the root logger has one more console handler (stderr) with ``ConsoleFormatter``: bare
+    (and, with ``use_colour``, coloured) trace lines, the text format
     ``%(asctime)s %(levelname)s %(name)s: %(message)s`` for other records;
-  - installs a file handler for ``log_file_path`` when set (UTF-8, appending, every
-    record in the text format, trace lines included, never coloured).
-  It is idempotent: it first removes and closes only the handlers it installed
-  itself, recognised by their names, and never touches other handlers.
+  - and, when ``log_file_path`` is set, a file handler (UTF-8, appending, every record in
+    the text format, trace lines included, never coloured).
+  At the end its handlers are closed and removed and every level is as before; other
+  handlers are never touched. Logging is process-wide, so two overlapping blocks each
+  print every line.
 - ``ConsoleFormatter(record_formatter, *, use_colour: bool)``: trace records (logger
-  ``base_harness.trace`` or a child) as their bare message; every other record through
+  ``base_harness.trace``) as their bare message; every other record through
   ``record_formatter``. With ``use_colour``, a trace record carrying a ``trace_outcome``
   is wrapped in ANSI colour: green for ``success``, red for ``failure``, yellow for
   ``warning``.
 
 Errors: ``ConfigurationError`` (with the path in ``details``) when the log file or its
-directory cannot be opened.
+directory cannot be opened; nothing has changed then.
 
-This module does NOT emit trace lines (``trace_sink.py`` does) and is called only by
+This module does NOT emit trace lines (``trace_sink.py`` does) and is used only by
 composition roots, never by library internals.
 """
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 
@@ -44,8 +47,6 @@ from base_harness.observability.trace_sink import TRACE_LOGGER_NAME, TRACE_OUTCO
 
 type LogLevelName = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
 
-_CONSOLE_HANDLER_NAME = "base_harness.console"
-_FILE_HANDLER_NAME = "base_harness.file"
 _TEXT_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 _RESET = "\x1b[0m"
 
@@ -72,36 +73,49 @@ class LoggingSettings(HarnessSettings):
 # ---- Configuration ----
 
 
-def configure_logging(settings: LoggingSettings) -> None:
-    """Install (or reinstall) the library's handlers and levels; see the module contract.
+@contextmanager
+def configured_logging(settings: LoggingSettings) -> Iterator[None]:
+    """Log as ``settings`` say until the block ends; see the module contract.
 
     Raises:
         ConfigurationError: The log file cannot be opened.
     """
-    root_logger = logging.getLogger()
-
-    for handler in list(root_logger.handlers):
-        if handler.get_name() in (_CONSOLE_HANDLER_NAME, _FILE_HANDLER_NAME):
-            root_logger.removeHandler(handler)
-            handler.close()
-
-    root_logger.setLevel(settings.level)
-
-    for logger_name in settings.quiet_loggers:
-        logging.getLogger(logger_name).setLevel(logging.WARNING)
-
+    # ---- 1. The handlers ----
     record_formatter = logging.Formatter(_TEXT_FORMAT)
 
     console_handler = logging.StreamHandler()
-    console_handler.set_name(_CONSOLE_HANDLER_NAME)
     console_handler.setFormatter(ConsoleFormatter(record_formatter, use_colour=settings.use_colour))
-    root_logger.addHandler(console_handler)
+    handlers: list[logging.Handler] = [console_handler]
 
     if settings.log_file_path is not None:
         file_handler = _open_file_handler(settings.log_file_path)
-        file_handler.set_name(_FILE_HANDLER_NAME)
         file_handler.setFormatter(record_formatter)
-        root_logger.addHandler(file_handler)
+        handlers.append(file_handler)
+
+    # ---- 2. Install them, and set the levels ----
+    root_logger = logging.getLogger()
+    quiet_loggers = [logging.getLogger(name) for name in settings.quiet_loggers]
+    levels_before = [(logger, logger.level) for logger in (root_logger, *quiet_loggers)]
+
+    root_logger.setLevel(settings.level)
+
+    for quiet_logger in quiet_loggers:
+        quiet_logger.setLevel(logging.WARNING)
+
+    for handler in handlers:
+        root_logger.addHandler(handler)
+
+    try:
+        yield
+
+    # ---- 3. Undo both ----
+    finally:
+        for handler in handlers:
+            root_logger.removeHandler(handler)
+            handler.close()
+
+        for logger, level in levels_before:
+            logger.setLevel(level)
 
 
 def _open_file_handler(path: Path) -> logging.FileHandler:
@@ -130,11 +144,7 @@ class ConsoleFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         """Format one record for the console (see the module contract)."""
-        is_trace = record.name == TRACE_LOGGER_NAME or record.name.startswith(
-            TRACE_LOGGER_NAME + "."
-        )
-
-        if not is_trace:
+        if record.name != TRACE_LOGGER_NAME:
             return self._record_formatter.format(record)
 
         message = super().format(record)

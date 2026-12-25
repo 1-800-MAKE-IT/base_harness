@@ -12,7 +12,6 @@ one script per agent, routed by its system prompt's ``You are <name>.`` marker:
 import json
 from pathlib import Path
 
-import pytest
 from click.testing import CliRunner, Result
 
 from base_harness.testing import (
@@ -27,8 +26,6 @@ from base_harness.testing import (
 )
 from harness_graphs.cli import main
 from harness_graphs.sample_database import create_sample_database
-
-pytestmark = pytest.mark.usefixtures("restored_logging")
 
 QUESTION = "Which region sold the most units?"
 SQL = "SELECT region, sum(quantity) AS units FROM sales GROUP BY region ORDER BY units DESC LIMIT 1"

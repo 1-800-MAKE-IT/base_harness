@@ -13,7 +13,7 @@ Public names (internal to ``observability``; ``trace_formatting.py`` is the user
   ``failed (<error code>)``.
 - ``describe_event(event) -> tuple[TraceLine, ...]``: the lines of one event:
   - ``> Entering agent <name> (<kind>) [thread 3f2a…]`` (four characters of the thread),
-    then, on the root agent's line only (an agent path of at most one entry), the run's
+    then, on the root agent's line only (an agent path of one entry), the run's
     ``label: <run label>`` and ``tags: <tags>``, then ``prompts: <labels>``; each part
     only when present. Its ``Task:`` preview is full-only.
   - ``< Finished agent`` gives the outcome, the model call count, the total input and
@@ -99,8 +99,7 @@ def describe_event(event: events.HarnessEvent) -> tuple[TraceLine, ...]:
 
 
 def _describe_agent_run(event: _AgentRunEvent) -> tuple[TraceLine, ...]:
-    agent_path = event.scope.agent_path
-    agent_name = agent_path[-1] if agent_path else "(unscoped)"
+    agent_name = event.scope.agent_path[-1]
 
     if isinstance(event, events.AgentRunFinished):
         outcome = outcome_text(event.outcome == "succeeded", event.error_code)
@@ -123,7 +122,7 @@ def _entering_text(event: events.AgentRunStarted, agent_name: str) -> str:
     ellipsis = "…" if len(thread_id) > _THREAD_PREVIEW_CHARACTERS else ""
     thread = f" [thread {thread_id[:_THREAD_PREVIEW_CHARACTERS]}{ellipsis}]"
 
-    is_root = len(event.scope.agent_path) <= 1
+    is_root = len(event.scope.agent_path) == 1
     run_label = f" label: {event.run_label}" if is_root and event.run_label is not None else ""
     run_tags = _listed("tags", event.run_tags if is_root else ())
     prompts = _listed("prompts", event.prompt_version_labels)

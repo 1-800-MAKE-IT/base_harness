@@ -17,7 +17,7 @@ This package re-exports exactly, from its modules:
   ``metrics_snapshot.py``: ``MetricsSnapshot``, ``ModelMetrics``, ``AgentMetrics``,
   ``ToolMetrics`` and ``OutputMetrics``.
 - ``jsonl_event_sink.py``: ``JsonlEventSink``.
-- ``logging_configuration.py``: ``LoggingSettings`` and ``configure_logging``.
+- ``logging_configuration.py``: ``LoggingSettings`` and ``configured_logging``.
 - ``observability_settings.py``: ``ObservabilitySettings``.
 Internal, not re-exported: ``trace_wording.py``, ``trace_formatting.py`` and
 ``metrics_accumulator.py``.
@@ -46,7 +46,7 @@ from base_harness.observability.events import (
     event_name,
 )
 from base_harness.observability.jsonl_event_sink import JsonlEventSink
-from base_harness.observability.logging_configuration import LoggingSettings, configure_logging
+from base_harness.observability.logging_configuration import LoggingSettings, configured_logging
 from base_harness.observability.metrics_registry import MetricsRegistry
 from base_harness.observability.metrics_sink import MetricsSink
 from base_harness.observability.metrics_snapshot import (
@@ -93,6 +93,6 @@ __all__ = [
     "ToolMetrics",
     "TraceLoggingSink",
     "TraceOutcome",
-    "configure_logging",
+    "configured_logging",
     "event_name",
 ]

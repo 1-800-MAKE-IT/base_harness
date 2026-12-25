@@ -62,7 +62,7 @@ def completed(
 
     return ModelCallCompleted(
         scope, 0.0, model_identifier, "anthropic", usage, estimated_cost, 1.0, "end_turn", "",
-        (), None,
+        None,
     )  # fmt: skip
 
 
@@ -125,12 +125,14 @@ def test_summary_lines_for_one_priced_and_one_unpriced_model() -> None:
 
 def test_each_event_type_reaches_its_own_counters() -> None:
     scope = EventScope(ThreadId("thread-1"), RUN_A, (AgentName("analyst"),))
+    nested_scope = EventScope(scope.thread_id, RUN_A, (AgentName("lead"), AgentName("analyst")))
     call = ToolCallIdentifier("toolu_1")
     registry = MetricsRegistry()
 
     for event in (
-        completed(RUN_A, OPUS, FIRST_USAGE, 0.25),
         ModelCallFailed(scope, 0.0, OPUS, "anthropic", "model.overloaded", 3.0),
+        completed(RUN_A, OPUS, FIRST_USAGE, 0.25),
+        AgentRunFinished(nested_scope, 0.0, "succeeded", 0, TokenUsage.ZERO, 1.0, None),
         ToolCallCompleted(scope, 0.0, ToolName("add"), call, True, 0.5, "3"),
         ToolCallCompleted(scope, 0.0, ToolName("add"), call, False, 0.25, "Failed."),
         StructuredOutputRejected(scope, 0.0, "Fix it."),
@@ -167,7 +169,16 @@ def test_each_event_type_reaches_its_own_counters() -> None:
                 model_failure_count=1,
                 tool_call_count=2,
                 tool_failure_count=1,
-            )
+            ),
+            "lead/analyst": AgentMetrics(
+                usage=TokenUsage.ZERO,
+                run_count=1,
+                failed_run_count=0,
+                model_call_count=0,
+                model_failure_count=0,
+                tool_call_count=0,
+                tool_failure_count=0,
+            ),
         },
         tools={"add": ToolMetrics(call_count=2, failure_count=1, duration_total_seconds=0.75)},
         outputs=OutputMetrics(

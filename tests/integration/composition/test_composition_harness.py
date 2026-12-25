@@ -6,10 +6,11 @@ Against ``FakeClaudeServer``, ``open_harness`` yields a ``Harness`` whose
 ``agent_dependencies`` construct a working ``ReactAgent``. A run under ``root_config``
 reaches every configured sink: ``metrics.finish_run`` reports the run's usage, and the
 JSONL file holds its events. ``root_config`` applies the configured run budget, and closing
-the harness closes the provider's SDK client.
+the harness closes the provider's SDK client and undoes its logging.
 """
 
 import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -36,9 +37,9 @@ class Answer(HarnessDataModel):
     total: int
 
 
-@pytest.mark.usefixtures("restored_logging")
 async def test_an_opened_harness_runs_an_agent_and_feeds_every_sink(tmp_path: Path) -> None:
     event_path = tmp_path / "events.jsonl"
+    handlers_before = list(logging.getLogger().handlers)
     settings = RuntimeSettings(
         observability=ObservabilitySettings(jsonl_event_path=event_path),
         checkpointer=CheckpointerSettings(kind=CheckpointerKind.NONE),
@@ -88,3 +89,4 @@ async def test_an_opened_harness_runs_an_agent_and_feeds_every_sink(tmp_path: Pa
     ]
     assert events[0]["git_commit"] == result.git_commit == "abc123"
     assert client.is_closed()
+    assert logging.getLogger().handlers == handlers_before

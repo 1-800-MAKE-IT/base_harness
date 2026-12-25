@@ -15,7 +15,7 @@ Verbosity:
   (``text + separator + preview + closing``). Previews were truncated once, at
   emission (``EventDispatcher.preview``), so they are never shortened here.
 
-Layout: indentation is two spaces per level of ``max(len(scope.agent_path) - 1, 0)``.
+Layout: indentation is two spaces per level of ``len(scope.agent_path) - 1``.
 Agent boundaries (``> Entering agent ...``, ``< Finished agent ...``) start at that
 indentation; every other line is indented two spaces more, so a subagent's lines nest
 inside its supervisor's.
@@ -37,7 +37,7 @@ def format_trace_lines(event: HarnessEvent, *, verbosity: TraceVerbosity) -> tup
         return ()
 
     full = verbosity is TraceVerbosity.FULL
-    scope_indentation = _INDENT * max(len(event.scope.agent_path) - 1, 0)
+    scope_indentation = _INDENT * (len(event.scope.agent_path) - 1)
 
     rendered_lines: list[str] = []
 

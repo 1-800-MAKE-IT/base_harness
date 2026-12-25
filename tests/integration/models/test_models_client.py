@@ -119,7 +119,7 @@ async def test_a_text_reply_gives_usage_cost_the_ledger_record_and_both_events()
     assert (response.usage, response.tool_calls, response.stop_reason) == (usage, (), "end_turn")
     assert (ledger.model_call_count, ledger.usage, ledger.estimated_cost) == (1, usage, cost)
     started, completed = sink
-    assert started == ModelCallStarted(SCOPE, started.occurred_at, NEUTRAL_MODEL, "anthropic", 1)
+    assert started == ModelCallStarted(SCOPE, started.occurred_at, NEUTRAL_MODEL, "anthropic")
     assert isinstance(completed, ModelCallCompleted)
     assert (completed.model_identifier, completed.usage) == (NEUTRAL_MODEL, usage)
     assert (completed.estimated_cost, completed.text_preview) == (cost, "Hi.")
@@ -136,7 +136,7 @@ async def test_a_tool_use_reply_gives_tool_calls_for_a_complete_request() -> Non
     assert (tool_call.tool_name, dict(tool_call.arguments)) == ("lookup", {"term": "cache"})
     completed = sink[-1]
     assert isinstance(completed, ModelCallCompleted)
-    assert (completed.stop_reason, completed.tool_call_names) == ("tool_use", ("lookup",))
+    assert completed.stop_reason == "tool_use"
 
     [sent] = server.journal.requests
     marker = {"type": "ephemeral", "ttl": "5m"}

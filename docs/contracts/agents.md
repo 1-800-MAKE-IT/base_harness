@@ -397,7 +397,7 @@ async def open_harness(settings: RuntimeSettings, provider_settings: ProviderSet
                        git_commit: str | None) -> AsyncIterator[Harness]
 ```
 `open_harness` does these steps in order, inside one `AsyncExitStack`:
-1. `configure_logging(settings.logging)`.
+1. `stack.enter_context(configured_logging(settings.logging))`: undone when the block ends.
 2. `metrics = MetricsRegistry()`.
 3. The sinks are
    `[TraceLoggingSink(settings.observability.trace_verbosity), MetricsSink(metrics)]`, plus
@@ -425,8 +425,4 @@ Re-exports `RuntimeSettings`, `Harness` and `open_harness`.
 `FakeClaudeServer` (anthropic settings with the fake `base_url`) runs a `ReactAgent` under
 `root_config`, `metrics.finish_run(run_id)` reports its usage, and the JSONL file set in the
 settings holds the run's events. The configured run budget stops a second model call, and
-the provider's SDK client is closed once the block ends.
-
-`open_harness` configures process logging, so every test that calls it uses the fixture
-`restored_logging`. It moves unchanged from `test_observability_logging_configuration.py` to
-the root `conftest.py` (not autouse there), its one owner.
+the provider's SDK client is closed and process logging undone once the block ends.
