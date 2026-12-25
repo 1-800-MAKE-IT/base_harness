@@ -53,7 +53,7 @@ class ModelCallCompleted:
     usage: TokenUsage
     estimated_cost: float | None
     latency_seconds: float
-    stop_reason: str
+    stop_reason: str | None
     text_preview: str
     tool_call_names: tuple[ToolName, ...]
     request_identifier: str | None

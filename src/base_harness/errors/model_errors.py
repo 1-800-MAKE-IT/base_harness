@@ -8,7 +8,7 @@ Public names (all ``HarnessError`` subclasses; each sets only ``error_code``,
   other HTTP error status (for example 402, 409, 412, 499): an unclassified API error.
 - ``ModelAuthenticationError``: HTTP 401/403, or no usable credentials for the model
   provider.
-- ``ModelNotFoundError``: HTTP 404, or a model the provider does not offer.
+- ``ModelNotFoundError``: HTTP 404: an unknown model, or one the account cannot use.
 - ``ModelRequestInvalidError``: HTTP 400, 413, 422 or 431 (the request is wrong).
 - ``ModelRateLimitError``: HTTP 429.
 - ``ModelOverloadedError``: HTTP 529 and every other status of 500 or more, and an
@@ -22,8 +22,8 @@ Public names (all ``HarnessError`` subclasses; each sets only ``error_code``,
   v1 has no automatic context management (no summarising or trimming of history).
 - ``ModelBudgetExceededError``: the next call would exceed the run budget (model calls,
   input or output tokens, or estimated cost).
-- ``ModelResponseInvalidError``: a response (or usage data) the library cannot
-  interpret, for example a negative or non-integer token count (``types/usage.py``).
+- ``ModelResponseInvalidError``: a response (or usage data) the library cannot use, for
+  example a reply cut off before its stop reason or a negative token count.
 
 Every class and default hint is provider-neutral: they hold for any model provider. The
 raisers are ``models/error_translation.py``, ``models/model_client.py``, the run budget
@@ -61,7 +61,7 @@ class ModelAuthenticationError(ModelError):
 
 
 class ModelNotFoundError(ModelError):
-    """The model does not exist or is not available (404 or an unknown model identifier)."""
+    """The provider does not know the model, or the account cannot use it (404)."""
 
     error_code = ErrorCode.MODEL_NOT_FOUND
     default_hint = "Check `model_identifier` and that your account has access to this model."
@@ -143,7 +143,7 @@ class ModelBudgetExceededError(ModelError):
 
 
 class ModelResponseInvalidError(ModelError):
-    """The model response (or its usage data) has a shape the library cannot interpret."""
+    """The model response (or its usage data) is incomplete or has an unknown shape."""
 
     error_code = ErrorCode.MODEL_RESPONSE_INVALID
-    default_hint = "Check the model identifier and the installed anthropic SDK version."
+    default_hint = "Retry; if it happens again, check the model provider's endpoint."

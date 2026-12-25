@@ -25,7 +25,7 @@ Errors:
 - ``ModelBudgetExceededError`` from ``reserve_model_call``, with details
   ``{"cap": <field name>, "limit": <limit>}`` and the error class's default hint.
 - ``ConfigurationError`` from ``reserve_model_call`` when the model has no price while a cost
-  cap is set, with the hint ``"Add the model's price to the provider settings."``.
+  cap is set; the hint names the setting that holds the prices.
 
 Invariants: there is no lock. One ledger lives in one event loop, and nothing awaits
 between a check and its update, so no other coroutine can run in between. The ledger is
@@ -57,7 +57,7 @@ class RunBudgetLedger:
         if not is_priced and self._settings.max_estimated_cost is not None:
             raise ConfigurationError(
                 "No price for this model, so the cost cap cannot be enforced.",
-                hint="Add the model's price to the provider settings.",
+                hint="Add the price of every model of the run to provider.model_prices.",
             )
 
         caps_in_check_order: tuple[tuple[str, float, float | None], ...] = (

@@ -6,8 +6,8 @@ Public name:
 - ``translate_model_error(error: Exception, provider: ModelProvider) -> HarnessError | None``
   checks in this order:
   1. ``provider.translate_provider_error(error)``, returned as is when it is an error;
-  2. ``anthropic.AuthenticationError`` or ``PermissionDeniedError`` ->
-     ``ModelAuthenticationError``;
+  2. ``anthropic.AuthenticationError``, ``PermissionDeniedError`` or ``CredentialsError``
+     (a credential source that cannot be read) -> ``ModelAuthenticationError``;
   3. ``NotFoundError`` -> ``ModelNotFoundError``;
   4. ``RateLimitError`` -> ``ModelRateLimitError``;
   5. ``InternalServerError``, which includes ``OverloadedError`` (status >= 500), or any

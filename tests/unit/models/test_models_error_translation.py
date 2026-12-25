@@ -6,10 +6,9 @@ Contract under test (``models/error_translation.py``):
   SDK class the rules name, an ``APIStatusError`` with status 200 (an error event inside
   a stream, rule 5), and a status no rule names (409), which becomes the area base
   ``ModelError`` (rule 8);
-- rule 1: the provider's own translation is returned as is (here the Bedrock provider's
-  missing-credentials ``RuntimeError``, which no SDK rule would match).
+- rule 1: the provider's own translation is returned as is, before any SDK rule.
 The SDK exceptions are built directly from ``httpx2`` requests and responses; the
-providers are the real ones, built with the safety net's fake credentials, and send no
+provider is a real one, built with the safety net's fake credentials, and sends no
 request.
 """
 
@@ -30,14 +29,9 @@ from base_harness.models import translate_model_error
 from base_harness.providers import (
     AnthropicProvider,
     AnthropicProviderSettings,
-    BedrockProvider,
-    BedrockProviderSettings,
 )
 
 REQUEST = httpx2.Request("POST", "http://127.0.0.1/v1/messages")
-
-# The exact text of the SDK's RuntimeError (anthropic/lib/aws/_auth.py).
-MISSING_AWS_CREDENTIALS_MESSAGE = "Could not resolve AWS credentials from session"
 
 
 def status_error(error_type: type[anthropic.APIStatusError], status: int) -> Exception:
@@ -98,15 +92,11 @@ async def test_each_sdk_exception_translates_by_its_rule(
     assert dict(translated.details) == {"provider_name": "anthropic"}
 
 
-async def test_the_provider_translation_wins() -> None:
-    settings = BedrockProviderSettings(
-        kind="bedrock", aws_region="us-east-1", model_identifier_prefix="anthropic."
-    )
-    error = RuntimeError(MISSING_AWS_CREDENTIALS_MESSAGE)
+async def test_the_provider_translation_wins(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider_error = ModelConnectionError("The provider's own reading.")
 
-    async with BedrockProvider(settings) as provider:
-        translated = translate_model_error(error, provider)
+    async with AnthropicProvider(AnthropicProviderSettings(kind="anthropic")) as provider:
+        monkeypatch.setattr(provider, "translate_provider_error", lambda _: provider_error)
+        translated = translate_model_error(status_error(anthropic.RateLimitError, 429), provider)
 
-    assert isinstance(translated, ModelAuthenticationError)
-    assert translated.message == "No AWS credentials were found to sign the Bedrock request."
-    assert translated.details["provider_name"] == "bedrock_mantle"
+    assert translated is provider_error

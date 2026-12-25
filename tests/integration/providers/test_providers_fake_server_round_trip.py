@@ -7,8 +7,8 @@ Contract under test (``providers``, end to end with the real SDK clients):
   ``provider.messages.create`` and one ``provider.messages.stream`` reach the
   server; the journal shows the native model id on the wire (identity, the
   ``anthropic.`` prefix, an override) and the expected authorization scheme (Bearer for
-  the API key, SigV4 scoped to ``bedrock-mantle`` or ``bedrock``, or a Bedrock bearer
-  key, which the provider lets the SDK use instead of SigV4);
+  the API key, SigV4 scoped to the region and to ``bedrock-mantle`` or ``bedrock``, or a
+  Bedrock bearer key, which the provider lets the SDK use instead of SigV4);
 - the SDK client was built with the settings' ``max_retries`` (not the SDK default)
   and timeouts.
 Credentials are the safety net's fake ones; every client targets 127.0.0.1 only.
@@ -34,6 +34,8 @@ NEUTRAL_MODEL = ModelIdentifier("claude-opus-5-5")
 RUNTIME_OVERRIDE = "us.anthropic.claude-opus-5-5-v1:0"
 # Differs from the SDK's own default (2), so the assertion proves it was passed.
 MAX_RETRIES = 4
+# Not the safety net's AWS_REGION, so the signature proves the setting is used.
+REGION = "eu-west-2"
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,7 +43,8 @@ class SurfaceCase:
     surface: ClaudeSurface
     settings_for: Callable[[str], ProviderSettings]
     wire_model: str
-    authorization_scheme: str
+    authorization_start: str
+    signed_scope: str = ""
     bearer_variable: str | None = None
 
 
@@ -49,8 +52,9 @@ def bedrock(base_url: str, **fields: object) -> BedrockProviderSettings:
     return BedrockProviderSettings.model_validate(
         {
             "kind": "bedrock",
-            "aws_region": "us-east-1",
+            "aws_region": REGION,
             "model_identifier_prefix": "anthropic.",
+            "endpoint": "mantle",
             "base_url": base_url,
             "max_retries": MAX_RETRIES,
             **fields,
@@ -72,6 +76,7 @@ CASES = [
         bedrock,
         "anthropic.claude-opus-5-5",
         "AWS4-HMAC-SHA256",
+        f"/{REGION}/bedrock-mantle/",
     ),
     SurfaceCase(
         ClaudeSurface.BEDROCK_RUNTIME,
@@ -82,6 +87,7 @@ CASES = [
         ),
         RUNTIME_OVERRIDE,
         "AWS4-HMAC-SHA256",
+        f"/{REGION}/bedrock/",
     ),
     SurfaceCase(
         ClaudeSurface.BEDROCK_MANTLE,
@@ -134,6 +140,8 @@ async def test_create_and_stream_through_the_provider(
     assert [record.streaming for record in records] == [False, True]
 
     for record in records:
-        assert record.headers["authorization"].split(" ", 1)[0] == case.authorization_scheme
+        authorization = record.headers["authorization"]
+        assert authorization.startswith(f"{case.authorization_start} ")
+        assert case.signed_scope in authorization
 
     server.journal.assert_no_failures()

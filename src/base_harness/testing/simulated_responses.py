@@ -3,7 +3,8 @@
 Contract
 --------
 - ``SimulatedResponse``: frozen dataclass ``{content, stop_reason, usage}``: what the
-  simulated model answers, without the parts the server assigns.
+  simulated model answers, without the parts the server assigns. A ``stop_reason`` of
+  ``None`` is a reply whose stream was cut off.
 - Builders, each returning a fresh ``SimulatedResponse``:
   - ``text_reply(text)``: one text block;
   - ``tool_use_reply(tool_name, arguments, *, text=None)``: an optional text block, then
@@ -34,7 +35,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 
-DEFAULT_USAGE: Mapping[str, int] = MappingProxyType(
+DEFAULT_USAGE: Mapping[str, object] = MappingProxyType(
     {
         "input_tokens": 10,
         "output_tokens": 5,
@@ -52,14 +53,14 @@ class SimulatedResponse:
     """What the simulated model answers to one request."""
 
     content: tuple[Mapping[str, object], ...]
-    stop_reason: str
-    usage: Mapping[str, int]
+    stop_reason: str | None
+    usage: Mapping[str, object]
 
 
 # ---- Builders ---------------------------------------------------------------------------
 
 
-def text_reply(text: str, *, usage: Mapping[str, int] | None = None) -> SimulatedResponse:
+def text_reply(text: str, *, usage: Mapping[str, object] | None = None) -> SimulatedResponse:
     """A reply holding one text block."""
     return _response((_text_block(text),), usage)
 
@@ -69,7 +70,7 @@ def tool_use_reply(
     arguments: Mapping[str, object],
     *,
     text: str | None = None,
-    usage: Mapping[str, int] | None = None,
+    usage: Mapping[str, object] | None = None,
 ) -> SimulatedResponse:
     """A reply calling one tool, after an optional text block."""
     text_blocks = () if text is None else (_text_block(text),)
@@ -80,7 +81,7 @@ def tool_use_reply(
 def multi_tool_use_reply(
     calls: Sequence[tuple[str, Mapping[str, object]]],
     *,
-    usage: Mapping[str, int] | None = None,
+    usage: Mapping[str, object] | None = None,
 ) -> SimulatedResponse:
     """A reply calling several tools, one ``tool_use`` block per call, in order."""
     content = tuple(_tool_use_block(tool_name, arguments) for tool_name, arguments in calls)
@@ -89,18 +90,18 @@ def multi_tool_use_reply(
 
 
 def emit_output_reply(
-    arguments: Mapping[str, object], *, usage: Mapping[str, int] | None = None
+    arguments: Mapping[str, object], *, usage: Mapping[str, object] | None = None
 ) -> SimulatedResponse:
     """A reply calling the ``emit_output`` tool with ``arguments``."""
     return tool_use_reply("emit_output", arguments, usage=usage)
 
 
-def refusal_reply(*, usage: Mapping[str, int] | None = None) -> SimulatedResponse:
+def refusal_reply(*, usage: Mapping[str, object] | None = None) -> SimulatedResponse:
     """A reply where the model refused: no content."""
     return _response((), usage, stop_reason="refusal")
 
 
-def max_tokens_reply(text: str, *, usage: Mapping[str, int] | None = None) -> SimulatedResponse:
+def max_tokens_reply(text: str, *, usage: Mapping[str, object] | None = None) -> SimulatedResponse:
     """A reply cut off at ``max_tokens`` after ``text``."""
     return _response((_text_block(text),), usage, stop_reason="max_tokens")
 
@@ -142,7 +143,7 @@ def _tool_use_block(tool_name: str, arguments: Mapping[str, object]) -> Mapping[
 
 def _response(
     content: tuple[Mapping[str, object], ...],
-    usage: Mapping[str, int] | None,
+    usage: Mapping[str, object] | None,
     *,
     stop_reason: str | None = None,
 ) -> SimulatedResponse:

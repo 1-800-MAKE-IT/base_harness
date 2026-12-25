@@ -70,7 +70,7 @@ async def test_an_opened_harness_runs_an_agent_and_feeds_every_sink(tmp_path: Pa
             config = harness.root_config(thread_id=ThreadId("thread-1"), run_settings=RunSettings())
             result = await agent.run("Count the apples.", config)
             metrics = harness.metrics.finish_run(read_run_context(config).run_identifier)
-            client = harness.agent_dependencies.model_client.provider.messages._client
+            client = harness.agent_dependencies.model_client._provider.messages._client
 
             with pytest.raises(ModelBudgetExceededError):
                 await agent.run("Count them again.", config)

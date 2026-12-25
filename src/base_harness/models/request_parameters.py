@@ -18,8 +18,8 @@ Public name:
   - ``output_config``, holding ``"effort": settings.effort.value`` when effort is set and
     ``"format": {"type": "json_schema", "schema": dict(request.output_schema)}`` when
     ``output_schema`` is set; omitted when neither is set.
-  That makes at most 2 cache markers, both on blocks: bedrock-runtime rejects the
-  top-level ``cache_control`` field (automatic caching), and block markers work everywhere.
+  That makes at most 2 cache markers, both on blocks: every endpoint accepts those, while
+  the top-level ``cache_control`` field (automatic caching) is not supported everywhere.
 
 The last message is always a user message holding blocks, as ``types.messages`` builds it.
 

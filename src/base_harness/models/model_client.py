@@ -3,7 +3,6 @@
 Contract
 --------
 ``class ClaudeModelClient(provider: ModelProvider, events: EventDispatcher)``:
-- ``provider`` (property): the injected provider.
 - ``async call(request: ModelRequest) -> ModelResponse`` does these steps in order:
   1. reserves the call in the budget, which may raise before anything is sent;
   2. emits ``ModelCallStarted`` (``message_count=len(request.messages)``);
@@ -17,7 +16,8 @@ Contract
   6-7. the cost, and the assistant message as plain block dicts;
   8. emits ``ModelCallCompleted`` (preview, tool call names, ``stream.request_id``),
      then ``request.budget.record_usage(usage, cost)``;
-  9. raises ``ModelOutputTruncatedError``, ``ModelRefusalError`` or
+  9. raises ``ModelResponseInvalidError`` for a reply cut off before its stop reason, and
+     ``ModelOutputTruncatedError``, ``ModelRefusalError`` or
      ``ModelContextWindowExceededError`` for the stop reasons that end the call;
   10. returns ``ModelResponse(message, tool calls, usage, stop_reason)``.
 
@@ -38,6 +38,7 @@ from base_harness.errors import (
     ModelContextWindowExceededError,
     ModelOutputTruncatedError,
     ModelRefusalError,
+    ModelResponseInvalidError,
 )
 from base_harness.models.error_translation import translate_model_error
 from base_harness.models.model_request import ModelRequest, ModelResponse
@@ -66,11 +67,6 @@ class ClaudeModelClient:
     def __init__(self, provider: ModelProvider, events: EventDispatcher) -> None:
         self._provider = provider
         self._events = events
-
-    @property
-    def provider(self) -> ModelProvider:
-        """The injected model provider."""
-        return self._provider
 
     async def call(self, request: ModelRequest) -> ModelResponse:
         """Make one model call for ``request``; see the module docstring for the steps."""
@@ -160,9 +156,6 @@ class ClaudeModelClient:
         assistant_message = cast(ConversationMessage, {"role": "assistant", "content": content})
         tool_calls = tool_calls_in_message(assistant_message)
 
-        # A completed stream's final message always has a stop reason.
-        stop_reason = cast(str, message.stop_reason)
-
         # ---- 8. Completed ----
         self._events.emit(
             ModelCallCompleted(
@@ -173,7 +166,7 @@ class ClaudeModelClient:
                 usage=usage,
                 estimated_cost=cost,
                 latency_seconds=latency_seconds,
-                stop_reason=stop_reason,
+                stop_reason=message.stop_reason,
                 text_preview=self._events.preview(text_of_message(assistant_message)),
                 tool_call_names=tuple(tool_call.tool_name for tool_call in tool_calls),
                 request_identifier=stream.request_id,
@@ -183,6 +176,11 @@ class ClaudeModelClient:
         request.budget.record_usage(usage, cost)
 
         # ---- 9. Stop reasons that end the call ----
+        stop_reason = message.stop_reason
+
+        if stop_reason is None:
+            raise ModelResponseInvalidError("The reply stream ended before the reply was complete.")
+
         if stop_reason == "max_tokens":
             raise ModelOutputTruncatedError(
                 f"The reply hit max_tokens ({settings.max_tokens}) before it finished."

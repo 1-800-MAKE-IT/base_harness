@@ -8,27 +8,25 @@ Contract
   ``AsyncAnthropic(base_url=settings.base_url, timeout=settings.timeouts.client_timeout(),
   max_retries=settings.max_retries)``. A ``base_url`` of ``None`` is passed as is, so
   the SDK resolves its own endpoint. The SDK resolves credentials (an API key, an auth
-  token, a profile or federation); this code never reads or handles a key. A
-  construction error of the SDK propagates raw.
+  token, a profile or federation); this code never reads or handles a key. When it
+  finds none, its ``CredentialsError`` becomes ``ModelAuthenticationError``.
 - ``messages`` is the client's ``AsyncMessages``.
 - ``native_model_identifier`` is the identity: the Anthropic API takes neutral ids.
-- ``translate_provider_error`` always returns ``None``. A request raises SDK
-  exceptions, which ``models`` translates, with one exception: missing credentials
-  (no API key, auth token, profile or federation) surface as the SDK's raw
-  ``TypeError``, raised before anything is sent.
+- ``translate_provider_error`` always returns ``None``: a request raises only SDK
+  exceptions, which ``models`` translates.
 - ``price_table`` is built from ``settings.model_prices``.
 - ``__aenter__`` returns the provider; ``__aexit__`` awaits ``client.close()``.
 
-This module does NOT retry (the SDK does), build requests or translate SDK exceptions
-(``models`` does).
+This module does NOT retry (the SDK does), build requests or translate the exceptions of
+a request (``models`` does).
 """
 
 from typing import Self
 
-from anthropic import AsyncAnthropic
+from anthropic import AsyncAnthropic, CredentialsError
 from anthropic.resources.messages import AsyncMessages
 
-from base_harness.errors import ModelError
+from base_harness.errors import ModelAuthenticationError, ModelError
 from base_harness.providers.model_pricing import PriceTable
 from base_harness.providers.provider_settings import AnthropicProviderSettings
 from base_harness.types import ModelIdentifier
@@ -41,11 +39,19 @@ class AnthropicProvider:
 
     def __init__(self, settings: AnthropicProviderSettings) -> None:
         self._price_table = PriceTable(settings.model_prices)
-        self._client = AsyncAnthropic(
-            base_url=settings.base_url,
-            timeout=settings.timeouts.client_timeout(),
-            max_retries=settings.max_retries,
-        )
+
+        try:
+            self._client = AsyncAnthropic(
+                base_url=settings.base_url,
+                timeout=settings.timeouts.client_timeout(),
+                max_retries=settings.max_retries,
+            )
+        except CredentialsError as error:
+            raise ModelAuthenticationError(
+                "No usable Anthropic credentials were found.",
+                hint="Set ANTHROPIC_API_KEY in the environment, or run `ant auth login`.",
+                details={"provider_name": self.provider_name},
+            ) from error
 
     # ---- Prices and model ids ----
 

@@ -1,31 +1,28 @@
 """Integration: ``ClaudeModelClient.call`` against ``FakeClaudeServer``, with the real SDK clients.
 
-Contract under test (``models/model_client.py``), in order: a text reply gives usage (cache
-writes split by lifetime), cost, ledger record and events; a ``tool_use`` reply gives tool calls;
-a flat-usage ``max_tokens`` reply records its cache writes under the configured lifetime, then
-raises; two rate limits are retried (``max_retries=2``), a third raises ``ModelRateLimitError``
-from the SDK error after ``ModelCallFailed``; one streamed round trip per surface, with the
-native model id on the wire. Prices are exact. ``test_models_client_failures.py`` has the
-other failures.
+Contract under test (``models/model_client.py``), in order:
+- a text reply gives usage (cache writes split by lifetime), exact cost, ledger record and events;
+- a ``tool_use`` reply gives tool calls, and the request carried the tools, thinking and both
+  cache markers;
+- two rate limits are retried (``max_retries=2``); a third raises ``ModelRateLimitError`` from the
+  SDK error, after ``ModelCallFailed``;
+- on Bedrock only the request carries the native model id, and an unpriced call has no cost.
+``test_models_client_failures.py`` has the other failures.
 """
 
 from contextlib import AbstractContextManager, nullcontext
-from typing import Any, Literal
+from typing import Any
 
 import anthropic
 import pytest
 from anthropic.types import ToolParam
 
-from base_harness.errors import (
-    ModelOutputTruncatedError,
-    ModelRateLimitError,
-)
+from base_harness.errors import ModelRateLimitError
 from base_harness.models import (
     ClaudeModelClient,
     ModelRequest,
     ModelResponse,
     ModelSettings,
-    PromptCachingSettings,
 )
 from base_harness.observability import (
     EventDispatcher,
@@ -47,7 +44,6 @@ from base_harness.testing import (
     ClaudeSurface,
     FakeClaudeServer,
     ScriptedPolicy,
-    max_tokens_reply,
     rate_limited,
     text_reply,
     tool_use_reply,
@@ -62,7 +58,6 @@ from base_harness.types import (
 )
 
 NEUTRAL_MODEL = ModelIdentifier("claude-opus-5-5")
-BEDROCK_MODEL = f"anthropic.{NEUTRAL_MODEL}"
 SCOPE = EventScope(ThreadId("thread-1"), RunIdentifier("run-1"), (AgentName("analyst"),))
 PRICE = ModelPrice(
     model_identifier=NEUTRAL_MODEL,
@@ -87,14 +82,10 @@ def anthropic_settings(server: FakeClaudeServer) -> AnthropicProviderSettings:
     )
 
 
-def model_request(
-    ledger: RunBudgetLedger, *tools: ToolParam, time_to_live: Literal["5m", "1h"] = "5m"
-) -> ModelRequest:
-    caching = PromptCachingSettings(time_to_live=time_to_live)
-    settings = ModelSettings(model_identifier=NEUTRAL_MODEL, max_tokens=64, prompt_caching=caching)
+def model_request(ledger: RunBudgetLedger, *tools: ToolParam) -> ModelRequest:
     return ModelRequest(
         scope=SCOPE,
-        settings=settings,
+        settings=ModelSettings(model_identifier=NEUTRAL_MODEL, max_tokens=64),
         system_prompt="You answer briefly.",
         messages=(user_text_message("Hello"),),
         tools=tools,
@@ -113,7 +104,7 @@ async def call_model(
 async def test_a_text_reply_gives_usage_cost_the_ledger_record_and_both_events() -> None:
     counts = {"input_tokens": 1000, "output_tokens": 200, "cache_read_input_tokens": 400}
     cache_split = {"ephemeral_5m_input_tokens": 100, "ephemeral_1h_input_tokens": 200}
-    reply_usage: Any = counts | {"cache_creation": cache_split}  # nested, like the real API
+    reply_usage = {**counts, "cache_creation": cache_split}
     sink = RecordingSink()
     ledger = RunBudgetLedger(RunBudgetSettings())
     with FakeClaudeServer(ScriptedPolicy([text_reply("Hi.", usage=reply_usage)])) as server:
@@ -132,29 +123,31 @@ async def test_a_text_reply_gives_usage_cost_the_ledger_record_and_both_events()
     assert isinstance(completed, ModelCallCompleted)
     assert (completed.model_identifier, completed.usage) == (NEUTRAL_MODEL, usage)
     assert (completed.estimated_cost, completed.text_preview) == (cost, "Hi.")
+    assert completed.latency_seconds > 0
 
 
-async def test_a_tool_use_reply_gives_tool_calls() -> None:
+async def test_a_tool_use_reply_gives_tool_calls_for_a_complete_request() -> None:
+    sink = RecordingSink()
     with FakeClaudeServer(ScriptedPolicy([tool_use_reply("lookup", {"term": "cache"})])) as server:
         request = model_request(RunBudgetLedger(RunBudgetSettings()), LOOKUP_TOOL)
-        response = await call_model(anthropic_settings(server), request, RecordingSink())
+        response = await call_model(anthropic_settings(server), request, sink)
 
     [tool_call] = response.tool_calls
     assert (tool_call.tool_name, dict(tool_call.arguments)) == ("lookup", {"term": "cache"})
+    completed = sink[-1]
+    assert isinstance(completed, ModelCallCompleted)
+    assert (completed.stop_reason, completed.tool_call_names) == ("tool_use", ("lookup",))
 
-
-async def test_a_max_tokens_reply_raises_truncated_and_still_records_usage() -> None:
-    sink = RecordingSink()
-    ledger = RunBudgetLedger(RunBudgetSettings())
-    flat_usage = {"input_tokens": 1, "output_tokens": 2, "cache_creation_input_tokens": 3}
-    policy = ScriptedPolicy([max_tokens_reply("Cut off", usage=flat_usage)])
-    with FakeClaudeServer(policy) as server, pytest.raises(ModelOutputTruncatedError) as caught:
-        await call_model(anthropic_settings(server), model_request(ledger, time_to_live="1h"), sink)
-
-    usage = TokenUsage(input_tokens=1, output_tokens=2, cache_creation_one_hour_input_tokens=3)
-    assert caught.value.message == "The reply hit max_tokens (64) before it finished."
-    assert ledger.usage == usage
-    assert [type(event) for event in sink] == [ModelCallStarted, ModelCallCompleted]
+    [sent] = server.journal.requests
+    marker = {"type": "ephemeral", "ttl": "5m"}
+    assert sent.body["tools"] == [LOOKUP_TOOL]
+    assert sent.body["thinking"] == {"type": "adaptive"}
+    assert sent.body["system"] == [
+        {"type": "text", "text": "You answer briefly.", "cache_control": marker}
+    ]
+    assert sent.body["messages"] == [
+        {"role": "user", "content": [{"type": "text", "text": "Hello", "cache_control": marker}]}
+    ]
 
 
 @pytest.mark.parametrize(
@@ -176,22 +169,24 @@ async def test_rate_limits_are_retried_by_the_sdk_then_translated(
     assert caught is None or isinstance(caught.value.__cause__, anthropic.RateLimitError)
 
 
-@pytest.mark.parametrize("surface", list(ClaudeSurface))
-async def test_one_round_trip_per_surface(surface: ClaudeSurface) -> None:
+async def test_events_carry_the_neutral_model_id_and_the_request_the_native_one() -> None:
+    sink = RecordingSink()
     with FakeClaudeServer(ScriptedPolicy([text_reply("Hi.")])) as server:
-        settings: ProviderSettings = anthropic_settings(server)
-        if surface is not ClaudeSurface.ANTHROPIC:
-            settings = BedrockProviderSettings(
-                kind="bedrock",
-                aws_region="us-east-1",
-                model_identifier_prefix="anthropic.",
-                endpoint="runtime" if surface is ClaudeSurface.BEDROCK_RUNTIME else "mantle",
-                base_url=server.base_url_for(surface),
-            )
+        settings = BedrockProviderSettings(
+            kind="bedrock",
+            aws_region="us-east-1",
+            model_identifier_prefix="global.anthropic.",
+            endpoint="runtime",
+            base_url=server.base_url_for(ClaudeSurface.BEDROCK_RUNTIME),
+        )
         request = model_request(RunBudgetLedger(RunBudgetSettings()))
-        response = await call_model(settings, request, RecordingSink())
+        response = await call_model(settings, request, sink)
 
     assert response.message == {"role": "assistant", "content": [{"type": "text", "text": "Hi."}]}
     [sent] = server.journal.requests
-    wire_model = NEUTRAL_MODEL if surface is ClaudeSurface.ANTHROPIC else BEDROCK_MODEL
-    assert (sent.surface, sent.model_identifier, sent.streaming) == (surface, wire_model, True)
+    assert (sent.model_identifier, sent.streaming) == (f"global.anthropic.{NEUTRAL_MODEL}", True)
+    started, completed = sink
+    assert isinstance(started, ModelCallStarted)
+    assert isinstance(completed, ModelCallCompleted)
+    assert started.model_identifier == completed.model_identifier == NEUTRAL_MODEL
+    assert completed.estimated_cost is None

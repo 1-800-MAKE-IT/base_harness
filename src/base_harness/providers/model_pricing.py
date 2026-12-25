@@ -23,6 +23,8 @@ Invariants:
   (``provider_settings.py``).
 - Prices are keyed by neutral ids only; wire ids never reach this module.
 - An unpriced model stays unpriced: nothing here guesses or defaults a price.
+- One price per model, whatever the prompt length. Claude Haiku 5.5 costs five times more
+  for a prompt over 100,000 tokens, so its cost is underestimated there.
 
 This module does NOT enforce budgets (``runtime.RunBudgetLedger`` does) and holds no
 price data: prices come from a provider config file.

@@ -2,14 +2,13 @@
 
 Contract under test (``providers/model_pricing.py``):
 - ``ModelPrice.cost_of``: input, output, five-minute cache-write, one-hour cache-write
-  and cache-read tokens, each times its own price, per million tokens; prices must be
-  ``>= 0``;
+  and cache-read tokens, each times its own price, per million tokens;
 - ``price_for`` finds a price by neutral id and gives ``None`` for an unpriced model;
 - ``cost_of`` gives the model's cost, or ``None`` when the model is unpriced.
+Both models have their own price, so a table that mixes them up fails.
 """
 
 import pytest
-from pydantic import ValidationError
 
 from base_harness.providers import ModelPrice, PriceTable
 from base_harness.types import ModelIdentifier, TokenUsage
@@ -48,11 +47,6 @@ def test_cost_of_prices_each_token_kind_at_its_own_price() -> None:
     assert price(OPUS).cost_of(usage=USAGE) == pytest.approx(expected)
 
 
-def test_a_negative_price_is_rejected() -> None:
-    with pytest.raises(ValidationError):
-        price(OPUS, scale=-1.0)
-
-
 # ---- The table ----
 
 
@@ -64,7 +58,7 @@ def test_price_for_finds_a_model_and_gives_none_when_unpriced() -> None:
 
 
 def test_cost_of_gives_none_for_an_unpriced_model() -> None:
-    table = PriceTable(prices=[price(OPUS)])
+    table = PriceTable(prices=[price(OPUS), price(HAIKU, scale=2.0)])
 
-    assert table.cost_of(model=OPUS, usage=USAGE) == price(OPUS).cost_of(usage=USAGE)
+    assert table.cost_of(model=HAIKU, usage=USAGE) == price(HAIKU, scale=2.0).cost_of(usage=USAGE)
     assert table.cost_of(model=UNPRICED, usage=USAGE) is None

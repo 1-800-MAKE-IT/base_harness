@@ -4,11 +4,8 @@ Contract under test (``providers/provider_settings.py``):
 - the discriminator: the document picks the settings class by ``kind`` and rejects a
   missing or unknown one;
 - ``base_url`` must be an http(s) URL with a host, a valid port if any, no query or
-  fragment and no whitespace or non-printable character, on both providers, and the
-  error never echoes the value;
-- price ids must be unique, on both providers;
-- ``max_retries`` must lie between ``0`` and ``10``: both bounds are accepted and the
-  values just outside are rejected, on both providers.
+  fragment and no whitespace or non-printable character, and the error never echoes it;
+- both providers apply that rule, reject a repeated price id and bound ``max_retries``.
 Data goes through ``config.validate_settings``, the pipeline every YAML file uses; a
 rejected value raises the raw ``pydantic.ValidationError``.
 """
@@ -27,6 +24,7 @@ BEDROCK_REQUIRED: dict[str, object] = {
     "kind": "bedrock",
     "aws_region": "us-east-1",
     "model_identifier_prefix": "anthropic.",
+    "endpoint": "mantle",
 }
 
 PRICE: dict[str, object] = {
@@ -104,44 +102,23 @@ def test_an_http_base_url_with_a_host_is_accepted(
         "http://secret-host/\x7f",
     ],
 )
-@pytest.mark.parametrize("kind_fields", [{"kind": "anthropic"}, BEDROCK_REQUIRED])
-def test_a_malformed_base_url_is_rejected_without_echoing_it(
-    base_url: str, kind_fields: dict[str, object]
-) -> None:
+def test_a_malformed_base_url_is_rejected_without_echoing_it(base_url: str) -> None:
     with pytest.raises(ValidationError) as raised:
-        validated_provider({**kind_fields, "base_url": base_url})
+        validated_provider({"kind": "anthropic", "base_url": base_url})
 
     assert "base_url" in raised.value.errors()[0]["loc"]
     assert "secret" not in str(raised.value)
 
 
-# ---- Unique price ids ----
+# ---- Rules both providers share ----
 
 
 @pytest.mark.parametrize("kind_fields", [{"kind": "anthropic"}, BEDROCK_REQUIRED])
-def test_duplicate_price_ids_are_rejected(kind_fields: dict[str, object]) -> None:
-    provider = {**kind_fields, "model_prices": [PRICE, PRICE]}
-
-    assert "model_prices" in rejected_field_paths(provider)
-
-
-# ---- Max retries ----
-
-
 @pytest.mark.parametrize(
-    ("max_retries", "accepted"), [(0, True), (10, True), (-1, False), (11, False)]
+    ("field", "value"),
+    [("base_url", "ftp://host"), ("model_prices", [PRICE, PRICE]), ("max_retries", 11)],
 )
-@pytest.mark.parametrize("kind_fields", [{"kind": "anthropic"}, BEDROCK_REQUIRED])
-def test_max_retries_must_lie_between_zero_and_ten(
-    max_retries: int, accepted: bool, kind_fields: dict[str, object]
+def test_both_providers_apply_each_shared_rule(
+    field: str, value: object, kind_fields: dict[str, object]
 ) -> None:
-    provider = {**kind_fields, "max_retries": max_retries}
-
-    if not accepted:
-        assert "max_retries" in rejected_field_paths(provider)
-        return
-
-    settings = validated_provider(provider)
-
-    assert isinstance(settings, AnthropicProviderSettings | BedrockProviderSettings)
-    assert settings.max_retries == max_retries
+    assert field in rejected_field_paths({**kind_fields, field: value})

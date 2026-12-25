@@ -8,9 +8,10 @@ Public names (all ``HarnessSettings``: strict, frozen, unknown keys rejected):
   ``client_timeout() -> anthropic.Timeout`` turns them into the SDK clients' ``timeout``.
 - ``AnthropicProviderSettings``: ``kind: Literal["anthropic"]`` (required),
   ``base_url``, ``timeouts``, ``max_retries`` and ``model_prices``.
-- ``BedrockProviderSettings``: ``kind: Literal["bedrock"]``, ``aws_region`` (non-empty)
-  and ``model_identifier_prefix`` (all three required; no fallback to ``AWS_REGION``),
-  plus ``endpoint``, ``aws_profile``, ``base_url``, ``timeouts``, ``max_retries``
+- ``BedrockProviderSettings``: ``kind: Literal["bedrock"]``, ``aws_region`` (non-empty),
+  ``model_identifier_prefix`` and ``endpoint`` (all four required: none has a value that
+  is right for every account and model; no fallback to ``AWS_REGION``), plus
+  ``aws_profile``, ``base_url``, ``timeouts``, ``max_retries``
   (the SDK's own retry count), ``model_identifier_overrides`` and ``model_prices``.
 - ``ProviderSettings``: the union of the two, discriminated by ``kind``.
 - ``ProviderSettingsDocument``: ``{provider: ProviderSettings}``, the YAML document shape.
@@ -152,11 +153,10 @@ class BedrockProviderSettings(HarnessSettings):
     model_identifier_prefix: str = Field(
         description=(
             "Prepended to a neutral id to form the Bedrock model id, for example "
-            "'anthropic.' or 'global.anthropic.'."
+            "'anthropic.' (mantle) or 'global.anthropic.' (runtime)."
         )
     )
     endpoint: Literal["mantle", "runtime"] = Field(
-        default="mantle",
         description="'mantle' (AsyncAnthropicBedrockMantle) or 'runtime' (AsyncAnthropicBedrock).",
     )
     aws_profile: str | None = Field(

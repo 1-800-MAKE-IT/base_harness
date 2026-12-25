@@ -1,11 +1,12 @@
-# Contract: `models/`, the one Claude call wrapper (WP-N1)
+# Contract: `models/`, the one Claude call wrapper
 
-Read `docs/blueprint.md` §1 first. Implement exactly this. Nothing else.
+Each module's docstring states its rules in full; this page is the public API and the behaviour
+other packages rely on.
 
 Layer 3: it imports `errors`, `types`, `config`, `runtime`, `observability`, `providers`
 and `anthropic` (types and exceptions only). It never constructs an SDK client.
 
-### `model_settings.py` (+, target 70 lines)
+### `model_settings.py`
 ```python
 class PromptCachingSettings(HarnessSettings):
     enabled: bool = Field(default=True, description="Prompt caching is on by default (brief).")
@@ -19,7 +20,7 @@ class ModelSettings(HarnessSettings):
     prompt_caching: PromptCachingSettings = Field(default_factory=PromptCachingSettings, description="Cache breakpoints.")
 ```
 
-### `model_request.py` (+, target 70 lines)
+### `model_request.py`
 ```python
 @dataclass(frozen=True, slots=True)
 class ModelRequest:
@@ -39,7 +40,7 @@ class ModelResponse:
     stop_reason: str
 ```
 
-### `request_parameters.py` (+, target 80 lines)
+### `request_parameters.py`
 `build_request_parameters(request: ModelRequest, *, native_model_identifier: str) -> dict[str, object]`
 is pure. It returns:
 - `model`: the native id; `max_tokens`;
@@ -55,10 +56,10 @@ is pure. It returns:
   `"format": {"type": "json_schema", "schema": dict(request.output_schema)}` when
   `output_schema` is set. It is omitted when neither is set.
 
-That makes at most 2 cache markers, both on blocks: bedrock-runtime rejects the top-level
-`cache_control` field (automatic caching), and block markers work on every endpoint.
+That makes at most 2 cache markers, both on blocks: every endpoint accepts those, while the
+top-level `cache_control` field (automatic caching) is not supported everywhere.
 
-### `error_translation.py` (+, target 90 lines)
+### `error_translation.py`
 `translate_model_error(error: Exception, provider: ModelProvider) -> HarnessError | None`
 checks in this order:
 1. `provider.translate_provider_error(error)`, if it returns an error;
@@ -82,12 +83,10 @@ checks in this order:
 Each message is `f"{provider.provider_name}: {error}"`, and the details are
 `{"provider_name": ...}`. The caller chains the cause with `raise ... from error`.
 
-### `model_client.py` (+, target 150 lines)
+### `model_client.py`
 ```python
 class ClaudeModelClient:
     def __init__(self, provider: ModelProvider, events: EventDispatcher) -> None
-    @property
-    def provider(self) -> ModelProvider
     async def call(self, request: ModelRequest) -> ModelResponse
 ```
 Clocks: every event's `occurred_at` is `time.time()`. Latency is measured with
@@ -124,6 +123,8 @@ Clocks: every event's `occurred_at` is `time.time()`. Latency is measured with
 
    Then `request.budget.record_usage(usage, cost)`.
 9. Stop reasons:
+   - none at all (the stream ended before the reply was complete) raises
+     `ModelResponseInvalidError("The reply stream ended before the reply was complete.")`;
    - `"max_tokens"` raises
      `ModelOutputTruncatedError(f"The reply hit max_tokens ({settings.max_tokens}) before it finished.")`;
    - `"refusal"` raises `ModelRefusalError("The model declined the request.")`;
@@ -134,51 +135,30 @@ Clocks: every event's `occurred_at` is `time.time()`. Latency is measured with
 10. It returns
     `ModelResponse(assistant_message, tool_calls_in_message(assistant_message), usage, message.stop_reason)`.
 
-Typing: `call` passes `**cast(dict[str, Any], parameters)` to `stream` (the parameters
-are a plain dict by contract); the assistant message is `cast(ConversationMessage, ...)`;
-`cast(str, message.stop_reason)` carries the comment "a completed stream's final message
-always has a stop reason". No other casts.
+A cancelled call, or one that dies on a bug, leaves `ModelCallStarted` without a partner: the
+`AgentRunFinished` of the agent around it carries the error code.
 
-### Errors edit (`~`, in this WP)
-`errors/model_errors.py` must describe what the library does:
-- the module docstring lists the statuses each class covers exactly as the translation
-  rules above say, drops the `details["timed_out"]` and refusal-details promises, and
-  names the raisers as `models/error_translation.py`, `models/model_client.py`, the run
-  budget ledger, the providers and `base_harness.types`;
-- `ModelOutputTruncatedError.default_hint` is
-  `"Raise max_tokens in the model settings, or ask for a shorter answer."`;
-- no hint or class docstring promises details the library never sets (the translated
-  errors carry only `provider_name`). The hints become:
-  - `ModelRequestInvalidError`: `"Read the API's reason in the message and fix the model settings it names."`;
-  - `ModelConnectionError`: `"Check network access to the model provider and its configured endpoint, or raise the timeout in the provider settings."`;
-  - `ModelResponseInvalidError`: `"Check the model identifier and the installed anthropic SDK version."`.
-
-### `__init__.py` (+)
+### `__init__.py`
 Re-export exactly: `PromptCachingSettings`, `ModelSettings`, `ModelRequest`,
 `ModelResponse`, `build_request_parameters`, `translate_model_error` and
 `ClaudeModelClient`.
 
 ### Tests
-- `tests/unit/models/test_models_request_parameters.py`, 3 tests:
-  - caching on gives a system marker and a top-level marker with the TTL;
-  - caching off gives no markers;
-  - tools, effort, `output_schema` (as `output_config.format`) and thinking are placed
-    correctly, and the input messages are unchanged (deep copy).
-- `tests/unit/models/test_models_error_translation.py`, 1 test parametrised over rules
-  2–8 (one case per SDK class named in rules 2–8, plus one unlisted status for rule 8),
-  plus 1 test that a provider translation wins.
+- `tests/unit/models/test_models_request_parameters.py`: caching on marks the system block and
+  the last block of the last message with the TTL, never the top level; caching off gives no
+  markers; tools, effort, `output_schema` and thinking are placed, and the input messages are
+  unchanged (deep copy).
+- `tests/unit/models/test_models_error_translation.py`: one case per SDK class named in rules
+  2-8, plus one unlisted status; the provider's own translation wins.
 - `tests/integration/models/test_models_client.py`, against `FakeClaudeServer`:
-  1. a text reply gives usage, cost (with a price), the ledger record and both events;
-  2. a tool_use reply gives `tool_calls`;
-  3. `max_tokens_reply` raises `ModelOutputTruncatedError` and still records usage
-     (its usage is flat, with no `cache_creation` split, and the test asserts the cache
-     writes land in the configured TTL's field);
-  4. parametrised: `rate_limited()` twice, then success, with `max_retries=2`, succeeds
-     (SDK retries); `rate_limited()` three times raises `ModelRateLimitError`, chained
-     `from` the SDK error, after a `ModelCallFailed` event;
-  5. one round trip per surface (parametrised over 3).
+  1. a text reply gives usage, cost, the ledger record and both events;
+  2. a tool_use reply gives `tool_calls`, and the request carried the tools, thinking and markers;
+  3. two rate limits then success; three raise `ModelRateLimitError` after `ModelCallFailed`;
+  4. on Bedrock only the request carries the native model id, and an unpriced call has no cost.
 - `tests/integration/models/test_models_client_failures.py`, against `FakeClaudeServer`:
-  1. parametrised: a refusal and a full context window raise their errors;
-  2. an API key with a trailing newline never appears in the formatted traceback;
-  3. parametrised: a reached cap, and a cost cap with an unpriced model, raise before any
-     request reaches the server and before any event.
+  1. a refusal, a full context window and a cut-off reply raise their errors, after the events
+     and the budget record;
+  2. `max_tokens` raises too, and flat cache writes land in the configured TTL's field;
+  3. an API key with a trailing newline never appears in the formatted traceback;
+  4. a reached cap, and a cost cap with an unpriced model, send nothing and emit nothing;
+  5. an exception no rule names propagates raw, without `ModelCallFailed`.

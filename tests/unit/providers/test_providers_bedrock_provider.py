@@ -2,12 +2,13 @@
 
 Contract under test (``providers/bedrock_provider.py``, ``providers/bedrock_errors.py``):
 - ``endpoint: mantle`` builds ``AsyncAnthropicBedrockMantle`` and ``endpoint: runtime``
-  builds ``AsyncAnthropicBedrock``, each with the settings' ``aws_profile``, and
-  ``async with`` closes it;
+  builds ``AsyncAnthropicBedrock``, each with the settings' region and
+  ``aws_profile``, and ``async with`` closes it;
 - ``native_model_identifier``: the override when present, else the prefix plus the id;
 - ``translate_provider_error`` turns the SDK's missing-credentials ``RuntimeError`` and
   botocore's errors into ``ModelAuthenticationError``, whose details carry the
-  per-endpoint provider name and which never quotes the original text.
+  per-endpoint provider name and which never quotes the original text; any other
+  exception gives ``None``.
 The SDK resource's private ``_client`` is the only handle on the built client. No
 request is sent: the safety net's fake AWS credentials are enough to build the client.
 """
@@ -27,6 +28,9 @@ from base_harness.types import ModelIdentifier
 
 type Endpoint = Literal["mantle", "runtime"]
 
+# Not the safety net's AWS_REGION, so the assertion proves that the setting is passed.
+REGION = "eu-west-2"
+
 # The exact text of the SDK's RuntimeError (anthropic/lib/aws/_auth.py).
 CLIENT_MISSING_CREDENTIALS_MESSAGE = "Could not resolve AWS credentials from session"
 
@@ -36,7 +40,7 @@ def bedrock_settings(
 ) -> BedrockProviderSettings:
     return BedrockProviderSettings(
         kind="bedrock",
-        aws_region="us-east-1",
+        aws_region=REGION,
         model_identifier_prefix="global.anthropic.",
         endpoint=endpoint,
         aws_profile=aws_profile,
@@ -57,7 +61,7 @@ async def test_each_endpoint_builds_its_client_class(
         client = provider.messages._client
         # Neither client class subclasses the other, so isinstance pins the exact class.
         assert isinstance(client, client_class)
-        assert client.aws_profile == "fake-profile"
+        assert (client.aws_region, client.aws_profile) == (REGION, "fake-profile")
 
     assert client.is_closed()
 
@@ -72,21 +76,27 @@ async def test_native_model_identifier_uses_the_override_else_the_prefix() -> No
 
 
 @pytest.mark.parametrize(
-    ("error", "failure_type"),
+    ("error", "failure_type", "expected_text"),
     [
-        (RuntimeError(CLIENT_MISSING_CREDENTIALS_MESSAGE), "RuntimeError"),
+        (
+            RuntimeError(CLIENT_MISSING_CREDENTIALS_MESSAGE),
+            "RuntimeError",
+            "No AWS credentials were found",
+        ),
         (
             ClientError({"Error": {"Code": "ExpiredToken", "Message": "CANARY"}}, "op"),
             "ClientError",
+            "ExpiredToken",
         ),
         (
             CredentialRetrievalError(provider="process", error_msg="CANARY"),
+            "CredentialRetrievalError",
             "CredentialRetrievalError",
         ),
     ],
 )
 async def test_each_credential_error_translates_without_its_text(
-    error: Exception, failure_type: str
+    error: Exception, failure_type: str, expected_text: str
 ) -> None:
     async with BedrockProvider(bedrock_settings()) as provider:
         translated = provider.translate_provider_error(error)
@@ -96,4 +106,11 @@ async def test_each_credential_error_translates_without_its_text(
         "provider_name": "bedrock_mantle",
         "failure_type": failure_type,
     }
+    assert expected_text in translated.message
     assert "CANARY" not in translated.render()
+
+
+@pytest.mark.parametrize("error", [RuntimeError("A bug."), ValueError("A bug.")])
+async def test_any_other_exception_is_not_translated(error: Exception) -> None:
+    async with BedrockProvider(bedrock_settings()) as provider:
+        assert provider.translate_provider_error(error) is None

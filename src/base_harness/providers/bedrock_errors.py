@@ -34,8 +34,8 @@ from base_harness.errors import ModelAuthenticationError
 
 BEDROCK_CREDENTIALS_HINT = (
     "Configure the AWS credential chain (environment variables, the shared credentials "
-    "file, SSO or an instance role), or check that aws_profile names an existing profile; "
-    "or set AWS_BEARER_TOKEN_BEDROCK to use a Bedrock API key."
+    "file, SSO or an instance role), or check that aws_profile names an existing profile. "
+    "To use a Bedrock API key, set AWS_BEARER_TOKEN_BEDROCK and leave aws_profile out."
 )
 MISSING_CREDENTIALS_RUNTIME_MESSAGE = "Could not resolve AWS credentials from session"
 
