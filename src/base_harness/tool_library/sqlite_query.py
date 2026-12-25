@@ -13,16 +13,19 @@ Public names:
 - ``run_sqlite_query(arguments, configuration) -> str``:
   - opens the database read-only through a ``file:///`` URI
     (``database_path.resolve().as_uri() + "?mode=ro"``, correct on Windows and with
-    spaces), sets ``SQLITE_LIMIT_ATTACHED`` to 0 (``mode=ro`` covers only the main
-    database, so no ``ATTACH`` and no ``VACUUM INTO``) and closes it in ``finally``;
+    spaces) and closes it in ``finally``;
+  - allows only what a ``SELECT`` needs (``set_authorizer``): ``mode=ro`` covers only the
+    main database, so ``ATTACH`` or ``VACUUM INTO`` could otherwise create files, and a
+    ``PRAGMA`` could change SQLite's limits for the whole process;
   - runs ``cursor.execute(sql)`` and ``cursor.fetchmany(max_rows + 1)``;
   - returns JSON ``{"columns": [...], "rows": [[...], ...], "truncated": bool}``: at
     most ``max_rows`` rows, ``truncated`` when more existed, and values JSON cannot
-    hold written with ``str``.
+    hold written with ``str``. The size of a single value is not limited: point the tool
+    at tables whose values fit in a prompt.
 - ``SQLITE_QUERY_TOOL``: the ``ToolDefinition`` named ``sqlite_query``.
 
-Errors: a ``sqlite3.Error`` from the query (bad SQL, a write refused by the read-only
-connection or the attach limit, more than one statement) becomes ``ToolExecutionError("SQL error:
+Errors: a ``sqlite3.Error`` from the query (bad SQL, a statement that is not allowed,
+more than one statement) becomes ``ToolExecutionError("SQL error:
 <error>")``, which goes back to the model. Opening the database is not part of the
 query: a database that cannot be opened is a setup error and propagates raw.
 
@@ -40,6 +43,16 @@ from base_harness.config import HarnessDataModel, HarnessSettings
 from base_harness.errors import ToolExecutionError
 from base_harness.tools import ToolDefinition
 from base_harness.types import ToolName
+
+# What a SELECT needs: the query itself, its columns, its functions, a recursive WITH.
+_ALLOWED_ACTIONS: Final = frozenset(
+    {
+        sqlite3.SQLITE_SELECT,
+        sqlite3.SQLITE_READ,
+        sqlite3.SQLITE_FUNCTION,
+        sqlite3.SQLITE_RECURSIVE,
+    }
+)
 
 # ---- Arguments and configuration ----
 
@@ -72,9 +85,7 @@ def run_sqlite_query(
     connection = sqlite3.connect(
         configuration.database_path.resolve().as_uri() + "?mode=ro", uri=True
     )
-
-    # mode=ro covers only the main database, so ATTACH or VACUUM INTO could otherwise create files.
-    connection.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
+    connection.set_authorizer(_authorize)
 
     try:
         cursor = connection.cursor()
@@ -95,6 +106,11 @@ def run_sqlite_query(
 
     finally:
         connection.close()
+
+
+def _authorize(action: int, *_: object) -> int:
+    """Allow the actions of a ``SELECT`` and refuse every other one."""
+    return sqlite3.SQLITE_OK if action in _ALLOWED_ACTIONS else sqlite3.SQLITE_DENY
 
 
 # ---- Definition ----

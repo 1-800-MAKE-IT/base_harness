@@ -7,7 +7,7 @@ Public name:
   - ``model_client: ClaudeModelClient``: the one model call wrapper;
   - ``prompts: PromptLibrary``: renders the system, verifier and review prompts;
   - ``tool_registry: ToolRegistry``: the registered tool definitions;
-  - ``provided_tool_configurations: Mapping[ToolName, BaseModel]``: run-time tool
+  - ``provided_tool_configurations: Mapping[ToolName, HarnessSettings]``: run-time tool
     configurations built by the composition root;
   - ``skills: Mapping[SkillName, Skill]``: the skills catalogue agents select from;
   - ``events: EventDispatcher``: where every agent event goes;
@@ -22,8 +22,7 @@ This module does NOT build any collaborator.
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from pydantic import BaseModel
-
+from base_harness.config import HarnessSettings
 from base_harness.models import ClaudeModelClient
 from base_harness.observability import EventDispatcher
 from base_harness.prompts import PromptLibrary
@@ -41,7 +40,7 @@ class AgentDependencies:
     model_client: ClaudeModelClient
     prompts: PromptLibrary
     tool_registry: ToolRegistry
-    provided_tool_configurations: Mapping[ToolName, BaseModel]
+    provided_tool_configurations: Mapping[ToolName, HarnessSettings]
     skills: Mapping[SkillName, Skill]
     events: EventDispatcher
     git_commit: str | None

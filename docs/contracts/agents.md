@@ -97,7 +97,7 @@ class Agent(Protocol):
 - `model_client: ClaudeModelClient`;
 - `prompts: PromptLibrary`;
 - `tool_registry: ToolRegistry`;
-- `provided_tool_configurations: Mapping[ToolName, BaseModel]`;
+- `provided_tool_configurations: Mapping[ToolName, HarnessSettings]`;
 - `skills: Mapping[SkillName, Skill]`;
 - `events: EventDispatcher`;
 - `git_commit: str | None` (the application's commit).
@@ -291,7 +291,7 @@ Each has `name`, `description` and `run`, and delegates to its `AgentLoop`.
 `class DelegationTool` implements `AgentTool`.
 - `__init__(subagent: Agent)`. The name is
   `validate_tool_name(f"delegate_to_{subagent.name}")`, which raises `ConfigurationError`
-  for a name over 64 characters.
+  for a name over 64 characters (an `AgentNameField` never makes one).
 - The parameter is
   `tool_parameter_for(name, f"Delegate a task to the {subagent.name} subagent: {subagent.description}", DelegateArguments)`,
   where `DelegateArguments(HarnessDataModel){task: str = Field(min_length=1, description="The complete, self-contained task.")}`.
@@ -391,7 +391,7 @@ class Harness:
 @asynccontextmanager
 async def open_harness(settings: RuntimeSettings, provider_settings: ProviderSettings, *,
                        tool_definitions: Sequence[ToolDefinition],
-                       provided_tool_configurations: Mapping[ToolName, BaseModel],
+                       provided_tool_configurations: Mapping[ToolName, HarnessSettings],
                        prompt_directories: Sequence[Path],
                        skills_directory: Path | None,
                        git_commit: str | None) -> AsyncIterator[Harness]

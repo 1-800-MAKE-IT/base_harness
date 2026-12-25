@@ -9,7 +9,6 @@ Public name:
   - ``get(name) -> ToolDefinition`` returns the definition registered under ``name``,
     or raises ``ToolNotRegisteredError("Tool '<name>' is not registered.")`` with the
     detail ``registered_tool_names`` (the sorted names, joined by ``", "``).
-  - ``names -> tuple[ToolName, ...]``: the registered names, sorted.
 
 Agents never look tools up here while running: ``tool_binding.bind_tools`` resolves the
 names of an agent's YAML once, at construction. An unknown name there is a setup error,
@@ -42,12 +41,6 @@ class ToolRegistry:
             definitions_by_name[definition.name] = definition
 
         self._definitions_by_name = definitions_by_name
-        self._names = tuple(sorted(definitions_by_name))
-
-    @property
-    def names(self) -> tuple[ToolName, ...]:
-        """The registered tool names, sorted."""
-        return self._names
 
     def get(self, name: str) -> ToolDefinition[Any, Any]:
         """Return the definition registered under ``name``.
@@ -60,7 +53,7 @@ class ToolRegistry:
         if definition is None:
             raise ToolNotRegisteredError(
                 f"Tool '{name}' is not registered.",
-                details={"registered_tool_names": ", ".join(self._names)},
+                details={"registered_tool_names": ", ".join(sorted(self._definitions_by_name))},
             )
 
         return definition

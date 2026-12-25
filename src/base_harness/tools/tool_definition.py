@@ -9,9 +9,9 @@ from the composition root for run-time values such as a database path).
 Public names:
 - ``NoConfiguration(HarnessSettings)``: the configuration model of a tool that needs
   none. It has no fields.
-- ``ToolDefinition[ArgumentsT: BaseModel, ConfigurationT: BaseModel]``: a frozen,
+- ``ToolDefinition[ArgumentsT: HarnessDataModel, ConfigurationT: HarnessSettings]``: a frozen,
   slotted dataclass ``{name, description, arguments_model, configuration_model,
-  function}``.
+  function}``. A name that breaks the tool-name rule raises ``ConfigurationError``.
   - ``function`` has the signature ``(arguments, configuration)``, always. A tool
     without configuration declares ``configuration_model=NoConfiguration`` and ignores
     the argument.
@@ -29,7 +29,7 @@ Invariants:
 
 This module does NOT validate arguments (``validation_feedback.py``), register tools
 (``tool_registry.py``), bind configurations (``tool_binding.py``) or run functions
-(``agent_tool.py``), and raises nothing.
+(``agent_tool.py``).
 """
 
 from collections.abc import Awaitable, Callable
@@ -38,8 +38,8 @@ from dataclasses import dataclass
 from anthropic.types import ToolParam
 from pydantic import BaseModel
 
-from base_harness.config import HarnessSettings
-from base_harness.types import ToolName
+from base_harness.config import HarnessDataModel, HarnessSettings
+from base_harness.types import ToolName, validate_tool_name
 
 # ---- Configuration of a tool that needs none ----
 
@@ -52,7 +52,7 @@ class NoConfiguration(HarnessSettings):
 
 
 @dataclass(frozen=True, slots=True)
-class ToolDefinition[ArgumentsT: BaseModel, ConfigurationT: BaseModel]:
+class ToolDefinition[ArgumentsT: HarnessDataModel, ConfigurationT: HarnessSettings]:
     """A registered pure function, with the models of its arguments and configuration."""
 
     name: ToolName
@@ -60,6 +60,10 @@ class ToolDefinition[ArgumentsT: BaseModel, ConfigurationT: BaseModel]:
     arguments_model: type[ArgumentsT]
     configuration_model: type[ConfigurationT]
     function: Callable[[ArgumentsT, ConfigurationT], str | Awaitable[str]]
+
+    def __post_init__(self) -> None:
+        """Check the name where it is written, not in the YAML that uses it."""
+        validate_tool_name(self.name)
 
 
 # ---- API tool parameter ----

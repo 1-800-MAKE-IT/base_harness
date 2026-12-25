@@ -7,6 +7,7 @@ Contract under test
   and raise ``ConfigurationError`` for any other; provider-native model ids get a hint.
 - ``AgentNameField``, ``ToolNameField`` and ``ModelIdentifierField`` apply the same rules
   in Pydantic models: the ``ValidationError`` keeps the field path, the rule and the hint.
+  An agent name stops at 52 characters, so that ``delegate_to_<name>`` is a tool name.
 - No message ever holds the rejected value, which may be a secret in the wrong field.
 """
 
@@ -32,6 +33,7 @@ INVALID_TOOL_NAMES = ["", "1a", "_a", "Analyst", "factChecker", "a-b", "a" * 65,
 INVALID_MODEL_IDENTIFIERS = [
     "",
     "us.anthropic.claude-opus-5-5",
+    "claude-opus-5-5-v1:0",
     "claude-opus@5",
     "Claude-Opus-5-5",
     "claude_opus_5",
@@ -90,6 +92,16 @@ def test_fields_keep_the_path_the_rule_and_the_hint() -> None:
     assert model_error["loc"] == ("model",)
     assert "Invalid model identifier: it must be groups" in model_error["msg"]
     assert "`model_identifier_overrides`" in model_error["msg"]
+
+
+def test_every_valid_agent_name_fits_the_delegation_tool() -> None:
+    longest_name = "a" * 52
+    fields = {"tool": f"delegate_to_{longest_name}", "model": "claude-opus-5-5"}
+
+    assert NamedThing(agent=longest_name, **fields).agent == longest_name
+
+    with pytest.raises(ValidationError, match="52 characters at most"):
+        NamedThing(agent=longest_name + "a", **fields)
 
 
 def test_rejected_values_are_never_echoed() -> None:

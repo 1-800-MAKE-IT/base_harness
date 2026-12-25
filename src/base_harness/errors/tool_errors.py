@@ -4,9 +4,10 @@ Contract
 --------
 Public names (all ``HarnessError`` subclasses; each sets only ``error_code``,
 ``default_hint`` and, when True, ``recoverable_by_model``):
-- ``ToolError``: the base of this area (code ``tool.error``).
+- ``ToolError``: the base of this area (code ``tool.error``), raised itself when a tool
+  function returns something other than text.
 - ``ToolNotRegisteredError``: no registered tool has the requested name.
-- ``DuplicateToolError``: two tools share one name in a registry or toolset.
+- ``DuplicateToolError``: two tools of a registry or an agent share one name.
 - ``ToolExecutionError``: a tool function raised.
 
 The raisers live in ``base_harness.tools``. ``ToolExecutionError`` is
@@ -35,14 +36,16 @@ class ToolNotRegisteredError(ToolError):
     """No registered tool has the requested name."""
 
     error_code = ErrorCode.TOOL_NOT_REGISTERED
-    default_hint = "Check the tool name against the registered tools, or register its module."
+    default_hint = (
+        "Check the tool name, or pass its definition to `open_harness(tool_definitions=...)`."
+    )
 
 
 class DuplicateToolError(ToolError):
-    """Two tools share one name in a registry or toolset."""
+    """Two tools of a registry or an agent share one name."""
 
     error_code = ErrorCode.TOOL_DUPLICATE
-    default_hint = "Give every tool a unique name; a registry or toolset holds each name once."
+    default_hint = "Give every tool a unique name."
 
 
 # ---- Execution (recoverable by the model) ----

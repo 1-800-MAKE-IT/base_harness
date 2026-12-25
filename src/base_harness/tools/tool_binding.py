@@ -20,9 +20,9 @@ Public names:
   - otherwise a ``None`` configuration is ``validate_settings({}, configuration_model)``,
     which works for ``NoConfiguration`` and for all-default models;
   - otherwise the YAML configuration is ``validate_settings(configuration,
-    configuration_model)``; its ``pydantic.ValidationError`` propagates raw (L3);
-  - a repeated tool name raises ``DuplicateToolError("Tool '<name>' is bound twice.")``.
-  The bound tools come back in binding order.
+    configuration_model)``; its ``pydantic.ValidationError`` propagates raw.
+  The bound tools come back in binding order. The agent checks that all its tool names
+  differ.
 
 Every error here is a setup error raised while the agent is built, never during a run.
 
@@ -32,10 +32,10 @@ This module does NOT register tools (``tool_registry.py``) or run them
 
 from collections.abc import Mapping, Sequence
 
-from pydantic import BaseModel, Field, JsonValue
+from pydantic import Field, JsonValue
 
 from base_harness.config import HarnessSettings, validate_settings
-from base_harness.errors import ConfigurationError, DuplicateToolError
+from base_harness.errors import ConfigurationError
 from base_harness.tools.agent_tool import BoundTool
 from base_harness.tools.tool_registry import ToolRegistry
 from base_harness.types import ToolName, ToolNameField
@@ -62,7 +62,7 @@ def bind_tools(
     bindings: Sequence[ToolBindingSettings],
     registry: ToolRegistry,
     *,
-    provided_configurations: Mapping[ToolName, BaseModel],
+    provided_configurations: Mapping[ToolName, HarnessSettings],
 ) -> tuple[BoundTool, ...]:
     """Bind each named tool to its configuration object, in binding order (see the contract).
 
@@ -71,10 +71,8 @@ def bind_tools(
         ConfigurationError: A tool is configured twice, or a provided configuration has
             the wrong model.
         pydantic.ValidationError: A YAML configuration does not match the tool's model.
-        DuplicateToolError: A tool name is bound twice.
     """
     bound_tools: list[BoundTool] = []
-    bound_names: set[str] = set()
 
     for binding in bindings:
         name = binding.name
@@ -100,11 +98,6 @@ def bind_tools(
         else:
             configuration = validate_settings(binding.configuration, configuration_model)
 
-        # ---- One binding per name ----
-        if name in bound_names:
-            raise DuplicateToolError(f"Tool '{name}' is bound twice.")
-
-        bound_names.add(name)
         bound_tools.append(BoundTool(definition, configuration))
 
     return tuple(bound_tools)

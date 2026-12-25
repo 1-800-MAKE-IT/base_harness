@@ -33,11 +33,11 @@ from typing import Any
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
-from pydantic import BaseModel
 
 from base_harness.agents import AgentDependencies
 from base_harness.checkpointing import open_checkpointer
 from base_harness.composition.runtime_settings import RuntimeSettings
+from base_harness.config import HarnessSettings
 from base_harness.models import ClaudeModelClient
 from base_harness.observability import (
     EventDispatcher,
@@ -87,7 +87,7 @@ async def open_harness(
     provider_settings: ProviderSettings,
     *,
     tool_definitions: Sequence[ToolDefinition[Any, Any]],
-    provided_tool_configurations: Mapping[ToolName, BaseModel],
+    provided_tool_configurations: Mapping[ToolName, HarnessSettings],
     prompt_directories: Sequence[Path],
     skills_directory: Path | None,
     git_commit: str | None,

@@ -20,7 +20,9 @@ Public names:
   3. a ``HarnessError`` that is ``recoverable_by_model`` gives
      ``outcome_for_recoverable_error(error)``;
   4. every other exception propagates;
-  5. success gives ``ToolOutcome(<returned text>, is_error=False)``.
+  5. a result that is not text raises ``ToolError``: a bug in the tool, caught before it
+     enters the conversation;
+  6. success gives ``ToolOutcome(<returned text>, is_error=False)``.
 - ``outcome_for_recoverable_error(error) -> ToolOutcome``: the one formatting of an error
   the model can act on: ``error.message``, plus `` Hint: <hint>`` when the error has a
   hint, with ``is_error=True``. ``BoundTool`` and ``DelegationTool`` both use it.
@@ -38,13 +40,13 @@ import asyncio
 import inspect
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Protocol, cast
+from typing import Any, Protocol
 
 from anthropic.types import ToolParam
 from langchain_core.runnables import RunnableConfig
-from pydantic import BaseModel
 
-from base_harness.errors import HarnessError
+from base_harness.config import HarnessSettings
+from base_harness.errors import HarnessError, ToolError
 from base_harness.tools.tool_definition import ToolDefinition, tool_parameter_for
 from base_harness.tools.validation_feedback import validate_tool_arguments
 from base_harness.types import ToolName
@@ -94,7 +96,9 @@ class AgentTool(Protocol):
 class BoundTool:
     """A registered pure function bound to its configuration object (an ``AgentTool``)."""
 
-    def __init__(self, definition: ToolDefinition[Any, Any], configuration: BaseModel) -> None:
+    def __init__(
+        self, definition: ToolDefinition[Any, Any], configuration: HarnessSettings
+    ) -> None:
         self._definition = definition
         self._configuration = configuration
         self._tool_parameter = tool_parameter_for(
@@ -128,13 +132,9 @@ class BoundTool:
 
         try:
             if inspect.iscoroutinefunction(function):
-                result: str = await function(validated_arguments, self._configuration)
+                result = await function(validated_arguments, self._configuration)
             else:
-                # A function that is not a coroutine function returns the text itself.
-                result = cast(
-                    str,
-                    await asyncio.to_thread(function, validated_arguments, self._configuration),
-                )
+                result = await asyncio.to_thread(function, validated_arguments, self._configuration)
 
         # ---- 3 and 4. Errors: recoverable ones go back to the model, others propagate ----
         except HarnessError as error:
@@ -143,5 +143,11 @@ class BoundTool:
 
             return outcome_for_recoverable_error(error)
 
-        # ---- 5. Success ----
+        # ---- 5 and 6. Only text goes back to the model ----
+        if not isinstance(result, str):
+            raise ToolError(
+                f"Tool '{self.name}' returned {type(result).__name__}, not text.",
+                hint="Return a str from the tool function (json.dumps for data).",
+            )
+
         return ToolOutcome(result, is_error=False)

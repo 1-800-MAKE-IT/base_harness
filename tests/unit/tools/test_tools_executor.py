@@ -6,7 +6,8 @@ Contract under test
   ``ToolCallStarted`` (arguments preview) then ``ToolCallCompleted`` (``succeeded``,
   output preview), with ``occurred_at`` from ``time.time()`` and ``duration_seconds``
   from two ``time.perf_counter()`` readings.
-- A call naming an unknown tool gives an error block listing the available tools.
+- A call naming an unknown tool gives an error block listing the available tools, sorted,
+  and its events report the failure.
 
 The tool is a real ``BoundTool`` over an ``async def`` echo that awaits
 ``asyncio.sleep(0)``, so concurrent execution would interleave the events, and the calls'
@@ -64,10 +65,11 @@ async def echo(arguments: EchoArguments, configuration: NoConfiguration) -> str:
     return arguments.text
 
 
-ECHO_TOOL = BoundTool(
-    ToolDefinition(ECHO, "Echo the text.", EchoArguments, NoConfiguration, echo),
-    NoConfiguration(),
-)
+def echo_tool(name: str) -> BoundTool:
+    definition = ToolDefinition(
+        ToolName(name), "Echo the text.", EchoArguments, NoConfiguration, echo
+    )
+    return BoundTool(definition, NoConfiguration())
 
 
 class RecordingSink:
@@ -97,7 +99,7 @@ async def test_two_calls_give_two_blocks_in_order_with_their_events() -> None:
 
     blocks = await execute_tool_calls(
         calls,
-        {ECHO: ECHO_TOOL},
+        {ECHO: echo_tool("echo")},
         config=RunnableConfig(),
         events=EventDispatcher([sink], max_preview_characters=400),
         scope=SCOPE,
@@ -116,11 +118,13 @@ async def test_two_calls_give_two_blocks_in_order_with_their_events() -> None:
 
 
 async def test_unknown_tool_gives_an_error_block() -> None:
+    sink = RecordingSink()
+
     blocks = await execute_tool_calls(
         [ToolCall(FIRST, ToolName("missing"), {})],
-        {ECHO: ECHO_TOOL},
+        {ECHO: echo_tool("echo"), ToolName("add"): echo_tool("add")},
         config=RunnableConfig(),
-        events=EventDispatcher([], max_preview_characters=400),
+        events=EventDispatcher([sink], max_preview_characters=400),
         scope=SCOPE,
     )
 
@@ -128,7 +132,10 @@ async def test_unknown_tool_gives_an_error_block() -> None:
         {
             "type": "tool_result",
             "tool_use_id": FIRST,
-            "content": "Unknown tool 'missing'. Available tools: echo.",
+            "content": "Unknown tool 'missing'. Available tools: add, echo.",
             "is_error": True,
         }
     ]
+    [_, completed] = sink.events
+    assert isinstance(completed, ToolCallCompleted)
+    assert not completed.succeeded

@@ -5,6 +5,7 @@ Contract under test
 - A known skill name gives ``ToolOutcome(<the skill's body>, is_error=False)``.
 - An unknown name gives ``ToolOutcome("Unknown skill '<name>'. Available: <names>.",
   is_error=True)``, the names joined by ``", "`` in the order the skills were given.
+- Arguments without a ``skill_name`` give the feedback outcome.
 
 The tool takes ``Skill`` values (the agent's selected skills), so these tests build them
 directly; reading ``SKILL.md`` files is covered by ``test_skills_catalogue.py``. The
@@ -43,3 +44,10 @@ async def test_unknown_skill_gives_an_error_listing_the_available_skills() -> No
     assert outcome == ToolOutcome(
         "Unknown skill 'maps'. Available: sql-style, charts.", is_error=True
     )
+
+
+async def test_missing_arguments_give_the_feedback_outcome() -> None:
+    outcome = await LoadSkillTool(SKILLS).invoke(ImmutableMapping({}), RunnableConfig())
+
+    assert outcome.is_error
+    assert "- skill_name: Field required" in outcome.content

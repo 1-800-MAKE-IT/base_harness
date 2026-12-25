@@ -2,12 +2,15 @@
 
 Contract under test
 -------------------
+- A definition rejects an invalid tool name.
 - A registry rejects a repeated name with ``DuplicateToolError``.
 - ``get`` of an unknown name raises ``ToolNotRegisteredError``, with the sorted
   registered names in its ``registered_tool_names`` detail.
 - A YAML ``configuration`` is validated into the tool's configuration model.
-- A configuration provided by the composition root is used as is, and a binding that
-  also has a YAML configuration raises ``ConfigurationError``.
+- A configuration provided by the composition root is used as is, and a tool with neither
+  gets its model's defaults; the tools come back in binding order.
+- A provided configuration of the wrong model, or one next to a YAML configuration, raises
+  ``ConfigurationError``.
 - A YAML configuration that does not match the model raises the raw
   ``pydantic.ValidationError`` (L3).
 
@@ -16,14 +19,16 @@ greets with its configured greeting.
 """
 
 import dataclasses
+import re
 
 import pytest
 from langchain_core.runnables import RunnableConfig
-from pydantic import Field, ValidationError
+from pydantic import Field, JsonValue, ValidationError
 
 from base_harness.config import HarnessDataModel, HarnessSettings, validate_yaml_text
 from base_harness.errors import ConfigurationError, DuplicateToolError, ToolNotRegisteredError
 from base_harness.tools import (
+    NoConfiguration,
     ToolBindingSettings,
     ToolDefinition,
     ToolOutcome,
@@ -33,6 +38,7 @@ from base_harness.tools import (
 from base_harness.types import ToolName
 
 GREET = ToolName("greet")
+FAREWELL = ToolName("farewell")
 
 
 # ---- Test tool ----
@@ -57,7 +63,7 @@ GREET_TOOL = ToolDefinition(
     configuration_model=GreetingConfiguration,
     function=greet,
 )
-REGISTRY = ToolRegistry([GREET_TOOL])
+REGISTRY = ToolRegistry([GREET_TOOL, dataclasses.replace(GREET_TOOL, name=FAREWELL)])
 
 
 # ---- Registry ----
@@ -68,14 +74,16 @@ def test_duplicate_registration_raises() -> None:
         ToolRegistry([GREET_TOOL, GREET_TOOL])
 
 
-def test_unknown_name_raises_tool_not_registered() -> None:
-    farewell_tool = dataclasses.replace(GREET_TOOL, name=ToolName("farewell"))
-    registry = ToolRegistry([GREET_TOOL, farewell_tool])
+def test_a_definition_with_an_invalid_name_raises() -> None:
+    with pytest.raises(ConfigurationError, match="Invalid tool name"):
+        dataclasses.replace(GREET_TOOL, name=ToolName("Greet-Someone"))
 
+
+def test_unknown_name_raises_tool_not_registered() -> None:
     with pytest.raises(
         ToolNotRegisteredError, match=r"Tool 'missing' is not registered\."
     ) as raised:
-        registry.get("missing")
+        REGISTRY.get("missing")
 
     assert raised.value.details == {"registered_tool_names": "farewell, greet"}
 
@@ -94,19 +102,31 @@ async def test_yaml_configuration_validates_into_the_tools_model() -> None:
     assert outcome == ToolOutcome("Hi, Ada!", is_error=False)
 
 
-async def test_provided_configuration_is_used_and_a_double_configuration_raises() -> None:
+async def test_provided_or_default_configuration_is_used_in_binding_order() -> None:
+    bindings = [ToolBindingSettings(name=GREET), ToolBindingSettings(name=FAREWELL)]
     provided = {GREET: GreetingConfiguration(greeting="Hey")}
 
-    [bound_tool] = bind_tools(
-        [ToolBindingSettings(name=GREET)], REGISTRY, provided_configurations=provided
-    )
+    bound_tools = bind_tools(bindings, REGISTRY, provided_configurations=provided)
 
-    outcome = await bound_tool.invoke({"name": "Ada"}, RunnableConfig())
-    assert outcome == ToolOutcome("Hey, Ada!", is_error=False)
+    outcomes = [await tool.invoke({"name": "Ada"}, RunnableConfig()) for tool in bound_tools]
+    assert [outcome.content for outcome in outcomes] == ["Hey, Ada!", "Hello, Ada!"]
 
-    configured_twice = ToolBindingSettings(name=GREET, configuration={"greeting": "Hi"})
-    with pytest.raises(ConfigurationError, match=r"Tool 'greet' is configured twice\."):
-        bind_tools([configured_twice], REGISTRY, provided_configurations=provided)
+
+@pytest.mark.parametrize(
+    ("yaml_configuration", "provided", "message"),
+    [
+        ({"greeting": "Hi"}, GreetingConfiguration(), "Tool 'greet' is configured twice."),
+        (None, NoConfiguration(), "for tool 'greet' is not a GreetingConfiguration."),
+    ],
+    ids=["configured_twice", "wrong_model"],
+)
+def test_an_unusable_provided_configuration_raises(
+    yaml_configuration: dict[str, JsonValue] | None, provided: HarnessSettings, message: str
+) -> None:
+    binding = ToolBindingSettings(name=GREET, configuration=yaml_configuration)
+
+    with pytest.raises(ConfigurationError, match=re.escape(message)):
+        bind_tools([binding], REGISTRY, provided_configurations={GREET: provided})
 
 
 def test_bad_yaml_configuration_raises_validation_error() -> None:

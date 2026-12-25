@@ -17,7 +17,9 @@ Public names:
   profiles, ARNs) are rejected with a hint: they belong in the Bedrock provider's
   ``model_identifier_overrides``, which maps neutral ids to native ones.
 - The ``validate_*`` functions raise ``ConfigurationError`` stating the rule.
-- ``AgentNameField`` (same rule), ``ToolNameField`` and ``ModelIdentifierField``:
+- ``AgentNameField`` (the tool-name rule, but 52 characters at most, so that
+  ``delegate_to_<agent name>`` is a valid tool name), ``ToolNameField`` and
+  ``ModelIdentifierField``:
   ``Annotated[str, AfterValidator(...)]`` aliases for settings models. They apply the
   same rules but raise ``ValueError`` (rule and hint in the message) inside Pydantic, so
   the failure becomes a ``ValidationError`` that keeps its field path; the
@@ -87,14 +89,19 @@ class _IdentifierRule:
         return f"Invalid {self.kind}: {self.rule_text}."
 
 
-_NAME_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,63}")
-_NAME_RULE_TEXT = (
-    "it must start with a lowercase letter and contain only lowercase letters, digits "
-    "and underscores, 64 characters at most"
-)
+def _name_rule(kind: str, maximum_length: int) -> _IdentifierRule:
+    """The snake_case rule that agent and tool names share, apart from their length."""
+    return _IdentifierRule(
+        kind,
+        re.compile(rf"[a-z][a-z0-9_]{{0,{maximum_length - 1}}}"),
+        "it must start with a lowercase letter and contain only lowercase letters, digits "
+        f"and underscores, {maximum_length} characters at most",
+    )
 
-_AGENT_NAME = _IdentifierRule("agent name", _NAME_PATTERN, _NAME_RULE_TEXT)
-_TOOL_NAME = _IdentifierRule("tool name", _NAME_PATTERN, _NAME_RULE_TEXT)
+
+# An agent's name must fit after "delegate_to_" in the tool that a supervisor calls it with.
+_AGENT_NAME = _name_rule("agent name", 52)
+_TOOL_NAME = _name_rule("tool name", 64)
 _MODEL_IDENTIFIER = _IdentifierRule(
     "model identifier",
     re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*"),

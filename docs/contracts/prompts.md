@@ -164,74 +164,38 @@ Delete their other fixtures and helpers.
 
 ---
 
-## skills/ (WP-N3, layer 4: imports `tools`, `config`, `errors`, `types`, `pydantic`, and `anthropic.types` and `langchain_core` for the `AgentTool` signatures)
+## `skills/`
+Layer 4. It imports `tools`, `config`, `errors`, `types`, `pydantic`, and `anthropic.types` and
+`langchain_core` for the `AgentTool` signatures.
 
-A skill is `<skills_directory>/<skill-name>/SKILL.md`, made of YAML frontmatter between
-`---` lines, then a Markdown body.
+A skill is `<skills directory>/<skill-name>/SKILL.md`: YAML frontmatter between two `---` lines,
+then a Markdown body.
 
-### `skill_catalogue.py` (+, target 100 lines)
-```python
-SKILL_FILE_NAME: Final = "SKILL.md"
-LOAD_SKILL_TOOL_NAME: Final = ToolName("load_skill")   # the one spelling: the index text and LoadSkillTool both use it
+### `skill_catalogue.py`
+- `SKILL_FILE_NAME = "SKILL.md"`; `LOAD_SKILL_TOOL_NAME = "load_skill"`, used by the index text
+  and by the tool.
+- `SkillMetadata(HarnessSettings)`, the frontmatter: `name` (matches `[a-z][a-z0-9-]{0,63}` and
+  equals the directory name) and `description` (one non-empty line).
+- `Skill{name, description, body}` is a frozen dataclass; the body is stripped.
+- `load_skill_catalogue(directory) -> Mapping[SkillName, Skill]` loads every subdirectory that
+  holds a `SKILL.md`, in sorted order, and ignores the rest. A BOM and CRLF line endings are fine.
+  - A missing directory raises a raw `FileNotFoundError`.
+  - Missing `---` lines, or a name that differs from the directory's, raise `SkillFormatError`
+    with `details={"path"}`.
+  - Invalid frontmatter raises the raw YAML or Pydantic error, with a note that names the file.
+- `skills_index_text(skills) -> str` is a header line and one `- <name>: <description>` line per
+  skill, or `""` without skills.
 
-class SkillMetadata(HarnessSettings):
-    name: str = Field(pattern=r"^[a-z][a-z0-9-]{0,63}$", description="Must equal the skill's directory name.")
-    description: str = Field(min_length=1, description="One line, shown in the skills index.")
+### `load_skill_tool.py`
+`LoadSkillTool(skills)` is an `AgentTool` over the agent's selected skills. Its argument is
+`skill_name` (`LoadSkillArguments`). It returns the skill's body; invalid arguments and an unknown
+name give an error outcome the model can act on.
 
-@dataclass(frozen=True, slots=True)
-class Skill:
-    name: SkillName
-    description: str
-    body: str
-
-def load_skill_catalogue(directory: Path) -> Mapping[SkillName, Skill]
-def skills_index_text(skills: Sequence[Skill]) -> str
-```
-- `load_skill_catalogue` goes through `sorted(directory.iterdir())` (a missing directory
-  raises a raw `FileNotFoundError`), takes each subdirectory that contains `SKILL.md`,
-  ignores every other entry, and returns an `ImmutableMapping` keyed by `SkillName`. For
-  each file:
-  - The text is `path.read_text(encoding="utf-8-sig")`: a leading BOM (which PowerShell
-    5.1 writes) is dropped, and text mode already turns `\r\n` into `\n`, so no code of
-    ours normalises either.
-  - It must start with `"---\n"` and contain a later `"\n---\n"`. Otherwise it raises
-    `SkillFormatError(f"{path} must start with YAML frontmatter between '---' lines.", details={"path": str(path)})`.
-  - The frontmatter is validated with `validate_yaml_text(frontmatter, SkillMetadata)`,
-    and its errors propagate raw.
-  - `metadata.name` must equal the directory name, otherwise it raises
-    `SkillFormatError(f"The skill name '{metadata.name}' must equal its directory name '{directory_name}'.", details={"path": str(path)})`.
-  - The body is the text after the closing line, stripped.
-- `skills_index_text` returns `""` for no skills. Otherwise it returns
-  `f"Skills you can load with the {LOAD_SKILL_TOOL_NAME} tool:\n"` followed by one
-  `"- <name>: <description>"` line per skill, in the given order.
-
-### `load_skill_tool.py` (+, target 70 lines)
-`class LoadSkillTool` implements `tools.AgentTool` (tools.md).
-- The name is `LOAD_SKILL_TOOL_NAME`.
-- `__init__(skills: Sequence[Skill])` takes the agent's selected skills only.
-- `tool_parameter` has:
-  - the description
-    `"Load the full instructions of one skill from the skills list in your system prompt."`;
-  - the input schema of
-    `LoadSkillArguments(HarnessDataModel){skill_name: str}`.
-- `invoke(arguments, config) -> ToolOutcome`:
-  - it validates with `validate_tool_arguments` (tools.md), and invalid arguments give
-    the feedback outcome;
-  - an unknown name gives `ToolOutcome(content=f"Unknown skill '{name}'. Available: {names}.", is_error=True)`,
-    where `names` is `", ".join(skill.name for skill in skills)` in the given order;
-  - otherwise it gives `ToolOutcome(content=skill.body, is_error=False)`.
-
-### `__init__.py` (+)
-Re-export exactly: `SKILL_FILE_NAME`, `SkillMetadata`, `Skill`, `load_skill_catalogue`,
+### `__init__.py`
+Re-exports exactly: `SKILL_FILE_NAME`, `SkillMetadata`, `Skill`, `load_skill_catalogue`,
 `skills_index_text`, `LoadSkillArguments` and `LoadSkillTool`.
 
 ### Tests (`tests/unit/skills/`)
-- `test_skills_catalogue.py`, 3 tests:
-  - two skills load, with the index text;
-  - malformed frontmatter raises `SkillFormatError`, with a `match=` on the message
-    (parametrised: no opening line, no closing line);
-  - a name that differs from the directory raises `SkillFormatError`, and its `details`
-    are asserted.
-- `test_skills_load_skill_tool.py`, 2 tests:
-  - a known skill returns its body;
-  - an unknown one gives an error outcome listing the available skills.
+- `test_skills_catalogue.py`: two skills load, with the index text; missing `---` lines, a wrong
+  name and a two-line description each raise and name the file.
+- `test_skills_load_skill_tool.py`: a known skill, an unknown one, and missing arguments.

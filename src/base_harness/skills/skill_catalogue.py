@@ -13,7 +13,7 @@ Public names:
   name; the index text and ``LoadSkillTool`` both use it.
 - ``SkillMetadata(HarnessSettings)``: the frontmatter, ``{name, description}``. ``name``
   fully matches ``[a-z][a-z0-9-]{0,63}`` and must equal the skill's directory name;
-  ``description`` is non-empty (one line by convention), shown in the skills index.
+  ``description`` is one non-empty line, shown in the skills index.
 - ``Skill``: a frozen, slotted dataclass ``{name: SkillName, description: str, body: str}``.
 - ``load_skill_catalogue(directory) -> Mapping[SkillName, Skill]``: goes through
   ``sorted(directory.iterdir())``, takes each subdirectory that contains ``SKILL.md``,
@@ -32,7 +32,8 @@ Public names:
   ``- <name>: <description>`` line per skill, in the given order (no final newline).
 
 Errors (load-and-crash, L3): a missing directory raises a raw ``FileNotFoundError`` and
-``validate_yaml_text`` errors propagate raw; ``SkillFormatError`` has ``details={"path"}``.
+``validate_yaml_text`` errors propagate raw, with a note that names the file;
+``SkillFormatError`` has ``details={"path"}``.
 
 This module does NOT select skills for an agent (``agents`` does) or serve skill bodies
 to the model (``load_skill_tool.py`` does).
@@ -62,7 +63,9 @@ class SkillMetadata(HarnessSettings):
         pattern=r"^[a-z][a-z0-9-]{0,63}$",
         description="Must equal the skill's directory name.",
     )
-    description: str = Field(min_length=1, description="One line, shown in the skills index.")
+    description: str = Field(
+        pattern=r"^\S.*$", description="One non-empty line, shown in the skills index."
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,12 +107,17 @@ def _read_skill(path: Path) -> Skill:
 
     if not has_opening_line or not closing_line:
         raise SkillFormatError(
-            f"{path} must start with YAML frontmatter between '---' lines.",
+            f"{path} must start with YAML frontmatter between two '---' lines.",
             details={"path": str(path)},
         )
 
     # ---- Validate the frontmatter ----
-    metadata = validate_yaml_text(frontmatter, SkillMetadata)
+    try:
+        metadata = validate_yaml_text(frontmatter, SkillMetadata)
+    except Exception as error:
+        error.add_note(f"In the frontmatter of {path}")
+        raise
+
     directory_name = path.parent.name
 
     if metadata.name != directory_name:
