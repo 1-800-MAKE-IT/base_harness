@@ -175,16 +175,9 @@ No randomness.
     system_prompt: gate_verifier_system
     review_prompt: gate_review
   ```
-- `prompts/sql_analyst_system.md.j2` is the library's `react_agent_system.md.j2` text
-  (agents.md), with a blank line and the line
-  `{% include "fragments/sales_schema_hint.md.j2" %}` inserted before its
-  `{% if skills_index %}` line.
-- `prompts/fragments/sales_schema_hint.md.j2`, exactly:
-  ```
-  The database has two tables: products (id, name, category, unit_price) and sales (id,
-  product_id, region, sale_date, quantity). Check the schema with
-  `SELECT sql FROM sqlite_master` before your first query.
-  ```
+- `prompts/sql_analyst_system.md.j2` is the library's `react_agent_system.md.j2` text plus the
+  fragment `prompts/fragments/sales_schema_hint.md.j2`, which names the two tables and their
+  columns.
 - `prompts/prompt_versions.json`, written by
   `uv run base-harness-prompts record graphs/src/harness_graphs/prompts`. The hook line
   becomes

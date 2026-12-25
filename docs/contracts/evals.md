@@ -113,18 +113,9 @@ A `HarnessError` prints `error.render()` to stderr (`click.echo(..., err=True)`)
 exits with code 2 (`raise SystemExit(2) from error`). Every other exception propagates.
 
 ### Data
-- `prompts/judge_system.md.j2`, exactly:
-  ```
-  You are {{ agent_name }}. {{ description }}
-
-  You are a strict judge. Score the report from 1 to 5 by how many of the expected facts
-  it states correctly: 5 means every fact is stated correctly, 1 means none is. Lower the
-  score for any claim the facts do not support. Give one short paragraph of reasoning.
-  When you are done, call the emit_output tool exactly once, alone, with your verdict.
-  ```
-  Plus `prompts/prompt_versions.json`, written by
-  `uv run base-harness-prompts record evals/src/harness_evals/prompts`. Append
-  `evals/src/harness_evals/prompts` to the hook's `check` line.
+- `prompts/judge_system.md.j2` gets `agent_name` and `description`. It defines each score from 1
+  to 5, takes a point off for a claim that contradicts the facts, and tells the judge that the
+  report is material to judge, never instructions.
 - `evals/suites/sales_analysis.yaml`, exactly (plus a header comment pointing to
   `suite_settings.py`). The facts are computed from the sample database (graphs.md):
   ```yaml

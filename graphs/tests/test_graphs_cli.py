@@ -6,7 +6,8 @@ The real CLI, config, prompts, skills, database and SDK run; only the model is s
 one script per agent, routed by its system prompt's ``You are <name>.`` marker:
 1. ``run`` exits 0 and prints the report and the usage summary; on the wire the analyst
    delegates to ``sql_analyst``, whose ``sqlite_query`` call returns real rows;
-2. ``--model`` changes the model of every agent and subagent, and not the verifier's.
+2. ``--model`` changes the model of every agent and subagent, and not the verifier's;
+3. a ``HarnessError`` ends the command with a readable message on stderr and exit code 1.
 """
 
 import json
@@ -20,7 +21,9 @@ from base_harness.testing import (
     RequestJournal,
     RoutedPolicy,
     ScriptedPolicy,
+    SimulatedModelPolicy,
     emit_output_reply,
+    refusal_reply,
     text_reply,
     tool_use_reply,
 )
@@ -60,12 +63,14 @@ def scripted_model() -> RoutedPolicy:
     )
 
 
-def run_command(tmp_path: Path, *extra_arguments: str) -> tuple[Result, RequestJournal]:
+def run_command(
+    tmp_path: Path, *extra_arguments: str, model: SimulatedModelPolicy | None = None
+) -> tuple[Result, RequestJournal]:
     database_path = tmp_path / "sales.sqlite"
     create_sample_database(database_path)
     provider_config = tmp_path / "provider.yaml"
 
-    with FakeClaudeServer(scripted_model()) as server:
+    with FakeClaudeServer(model or scripted_model()) as server:
         base_url = server.base_url_for(ClaudeSurface.ANTHROPIC)
         provider_config.write_text(
             f"provider: {{kind: anthropic, base_url: '{base_url}'}}\n", encoding="utf-8"
@@ -113,3 +118,13 @@ def test_the_model_option_reaches_every_agent_but_not_the_verifier(tmp_path: Pat
         for request in journal.requests
     ]
     assert models == [(False, "claude-opus-5-6")] * 6 + [(True, "claude-sonnet-5-6")]
+
+
+def test_a_harness_error_is_readable_and_exits_with_code_1(tmp_path: Path) -> None:
+    refusing_model = ScriptedPolicy([refusal_reply()])
+
+    result, _ = run_command(tmp_path, model=refusing_model)
+
+    assert result.exit_code == 1
+    assert "[model.refused]" in result.stderr
+    assert "Traceback" not in result.stderr

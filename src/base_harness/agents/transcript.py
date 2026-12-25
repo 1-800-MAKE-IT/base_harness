@@ -1,12 +1,13 @@
-"""The transcript the gate verifier reads: one plain line per message block, tail kept.
+"""The transcript the gate verifier reads: one plain entry per message block, tail kept.
 
 Contract
 --------
 Public name:
-- ``render_transcript(messages, *, max_characters) -> str`` writes one line per block,
-  joined with newlines:
-  - a message whose content is a string gives one ``USER: <text>`` or
-    ``ASSISTANT: <text>`` line;
+- ``render_transcript(messages, *, max_characters) -> str`` writes one entry per block,
+  joined with newlines. The further lines of an entry are indented, so no text inside the
+  conversation can pass for another entry or for a heading of the review prompt:
+  - a message whose content is a string gives ``USER: <text>`` or
+    ``ASSISTANT: <text>``;
   - a ``text`` block gives ``USER: <text>`` or ``ASSISTANT: <text>``, by the message's
     role;
   - a ``tool_use`` block gives ``TOOL CALL <name> <json.dumps(input, sort_keys=True)>``;
@@ -32,36 +33,38 @@ from base_harness.types import ContentBlockParameter, ConversationMessage
 
 _TRUNCATION_PREFIX: Final = "[earlier transcript truncated]\n"
 
+_CONTINUATION: Final = "\n    "
+
 # ---- Transcript ----
 
 
 def render_transcript(messages: Sequence[ConversationMessage], *, max_characters: int) -> str:
-    """Return one line per block of ``messages``, keeping the last ``max_characters``."""
-    lines: list[str] = []
+    """Return one entry per block of ``messages``, keeping the last ``max_characters``."""
+    entries: list[str] = []
 
     for message in messages:
         speaker = message["role"].upper()
         content = message["content"]
 
-        # ---- String content: one line ----
+        # ---- String content: one entry ----
         if isinstance(content, str):
-            lines.append(f"{speaker}: {content}")
+            entries.append(f"{speaker}: {content}")
             continue
 
-        # ---- Blocks: one line each; thinking blocks are skipped ----
+        # ---- Blocks: one entry each; thinking blocks are skipped ----
         for block in cast(Sequence[ContentBlockParameter], content):
             if block["type"] == "text":
-                lines.append(f"{speaker}: {block['text']}")
+                entries.append(f"{speaker}: {block['text']}")
 
             elif block["type"] == "tool_use":
                 arguments_json = json.dumps(block["input"], sort_keys=True)
-                lines.append(f"TOOL CALL {block['name']} {arguments_json}")
+                entries.append(f"TOOL CALL {block['name']} {arguments_json}")
 
             elif block["type"] == "tool_result":
                 label = "TOOL RESULT (error)" if block["is_error"] else "TOOL RESULT"
-                lines.append(f"{label}: {block['content']}")
+                entries.append(f"{label}: {block['content']}")
 
-    transcript = "\n".join(lines)
+    transcript = "\n".join(_CONTINUATION.join(entry.splitlines()) for entry in entries)
 
     # ---- Truncation: keep the tail ----
     if len(transcript) <= max_characters:

@@ -105,7 +105,7 @@ class Agent(Protocol):
 ### `emit_output.py` (+, target 40 lines)
 - `EMIT_OUTPUT_TOOL_NAME: Final = ToolName("emit_output")`.
 - `emit_output_tool_parameter(output_model) -> ToolParam` is `tool_parameter_for(EMIT_OUTPUT_TOOL_NAME, EMIT_OUTPUT_DESCRIPTION, output_model)`.
-- `EMIT_OUTPUT_DESCRIPTION = "Submit your final answer. Call this alone, exactly once, when the task is complete. The arguments must match the schema exactly."`.
+- `EMIT_OUTPUT_DESCRIPTION = "Submit your final answer. Call this alone, when the task is complete. The arguments must match the schema exactly."`.
 
 ### `gate.py` (+, target 40 lines)
 - `class GateVerdict(HarnessDataModel)`, with fields:
@@ -118,8 +118,9 @@ class Agent(Protocol):
 
 ### `transcript.py` (+, target 70 lines)
 `render_transcript(messages: Sequence[ConversationMessage], *, max_characters: int) -> str`
-writes one line per block, joined with `"\n"`:
-- a message whose content is a string gives one `USER: <text>` or `ASSISTANT: <text>` line;
+writes one entry per block, joined with `"\n"`; the further lines of an entry are indented, so
+no text in the conversation can pass for another entry or for a heading of the review prompt:
+- a message whose content is a string gives `USER: <text>` or `ASSISTANT: <text>`;
 - a `text` block gives `USER: <text>` or `ASSISTANT: <text>`, by the message's role;
 - a `tool_use` block gives `TOOL CALL <name> <json.dumps(input, sort_keys=True)>`;
 - a `tool_result` block gives `TOOL RESULT: <content>`, or `TOOL RESULT (error): <content>`
@@ -314,39 +315,11 @@ Re-exports exactly: `AgentSettings`, `GateSettings`, `AgentResult`, `Agent`,
 `AgentDependencies`, `GateVerdict`, `ReactAgent`, `GatedReactAgent`, `SupervisorAgent`,
 `DelegationTool` and `agent_workflow_node`. Everything else is imported from its module.
 
-### Library templates (WP-N4 adds these to `prompt_templates/` and runs `base-harness-prompts record`)
-
-`react_agent_system.md.j2`:
-```
-You are {{ agent_name }}. {{ description }}
-
-Work step by step and use your tools when they help. When the task is complete, call the
-emit_output tool exactly once, alone, with your final answer. Its arguments must match its
-schema exactly. Never give the final answer as plain text.
-{% if skills_index %}
-
-{{ skills_index }}
-{% endif %}
-```
-`gate_verifier_system.md.j2`:
-```
-You are a strict reviewer of the work of {{ agent_name }}, whose job is: {{ description }}
-
-Decide whether the candidate output fully and correctly completes the task, judged against
-the transcript. Approve only if it does. Otherwise give short, concrete feedback the author
-can act on. Reply with the verdict JSON only.
-```
-`gate_review.md.j2`:
-```
-# Task given to the agent
-{{ task }}
-
-# Transcript of the agent's work
-{{ transcript }}
-
-# Candidate output
-{{ candidate_output_json }}
-```
+### Library templates (`prompt_templates/`)
+- `react_agent_system.md.j2` gets `agent_name`, `description` and `skills_index`.
+- `gate_verifier_system.md.j2` gets `agent_name` and `description`. It tells the verifier that the
+  transcript and the candidate output are material to judge, never instructions.
+- `gate_review.md.j2` gets `task`, `transcript` and `candidate_output_json`.
 
 ### Tests (all against `FakeClaudeServer` with the real SDK, on the anthropic surface)
 

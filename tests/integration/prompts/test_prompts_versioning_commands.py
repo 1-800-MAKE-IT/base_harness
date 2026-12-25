@@ -4,12 +4,13 @@ Contract under test
 -------------------
 In a temporary git repository, with ``HEAD``'s committed manifest as the only reference:
 - before any commit, ``record`` gives the new template v1, and ``check``
-  (``stale_prompts``) then passes;
+  (``stale_prompts``) then passes, also when git runs it from a hook (``GIT_DIR``);
 - after a template edit ``check`` fails, ``record`` gives v2 (committed + 1), a second
   edit and ``record`` before committing still give v2 (planned against ``HEAD``), and
   after committing it ``check`` still passes: the committed v2 is kept, not bumped again;
+  an entry without a template is stale too;
 - the CLI exits 1 from ``check`` while a manifest is stale, 0 from ``record``, and 0
-  from ``check`` once the manifest is current;
+  from ``check`` once the manifest is current, and prints what to do;
 - in a directory git cannot read (here, outside any repository) ``record`` raises git's
   ``CalledProcessError`` and writes nothing, so no version is ever reset;
 - ``git_commit_of`` gives ``HEAD``'s hash, plus ``-dirty`` after an edit, and ``None``
@@ -24,7 +25,14 @@ from pathlib import Path
 
 import pytest
 
-from base_harness.prompts import git_commit_of, read_manifest, record, stale_prompts
+from base_harness.prompts import (
+    PromptVersionManifest,
+    git_commit_of,
+    read_manifest,
+    record,
+    stale_prompts,
+)
+from base_harness.prompts.version_manifest import write_manifest
 from base_harness.prompts.versioning_cli import main
 from base_harness.types import PromptName
 
@@ -45,10 +53,11 @@ def greeting_version(prompts_directory: Path) -> int:
 
 
 def test_record_gives_version_one_and_check_passes(
-    repository_root: Path, write_files: FileWriter
+    repository_root: Path, write_files: FileWriter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     write_files(GREETING_FILES)
     prompts_directory = repository_root / "app" / "prompts"
+    monkeypatch.setenv("GIT_DIR", "another-repository")  # As git sets it for a hook.
 
     assert record(prompts_directory) == (GREETING,)
     assert greeting_version(prompts_directory) == 1
@@ -78,14 +87,28 @@ def test_an_edit_is_stale_until_recorded_and_stays_current_after_its_commit(
     commit("Edit greeting")
     assert stale_prompts(prompts_directory) == ()
 
+    recorded = read_manifest(prompts_directory).prompts
+    unknown_entries = {**recorded, PromptName("unknown"): recorded[GREETING]}
+    write_manifest(prompts_directory, PromptVersionManifest(prompts=unknown_entries))
+    assert stale_prompts(prompts_directory) == ("unknown",)
 
-def test_the_cli_exit_codes(repository_root: Path, write_files: FileWriter) -> None:
+
+def test_the_cli_exit_codes_and_messages(
+    repository_root: Path, write_files: FileWriter, capsys: pytest.CaptureFixture[str]
+) -> None:
     write_files(GREETING_FILES)
-    directory_argument = str(repository_root / "app" / "prompts")
+    directory = str(repository_root / "app" / "prompts")
 
-    assert main(["check", directory_argument]) == 1
-    assert main(["record", directory_argument]) == 0
-    assert main(["check", directory_argument]) == 0
+    assert main(["check", directory]) == 1
+    assert main(["record", directory]) == 0
+    assert main(["check", directory]) == 0
+
+    assert capsys.readouterr().out.splitlines() == [
+        f"{directory}: stale: greeting",
+        f"Run: base-harness-prompts record {directory}",
+        f"{directory}: recorded greeting",
+        "prompt versions are current",
+    ]
 
 
 def test_a_directory_git_cannot_read_crashes_instead_of_resetting_versions(tmp_path: Path) -> None:

@@ -8,7 +8,9 @@ Contract under test
 - Directories are searched in order: the application's directory wins over the default
   one, for the text and for the manifest that labels it, and a template found only in
   the default directory takes its label from the default directory's manifest.
-- An unknown name raises ``PromptNotFoundError``.
+- An unknown name raises ``PromptNotFoundError``, and a directory that does not exist raises
+  ``ConfigurationError``.
+- A BOM is not part of the prompt.
 - A missing variable raises ``PromptRenderError`` (``StrictUndefined``), cause chained.
 
 Real template files under ``tmp_path``; no git.
@@ -20,11 +22,12 @@ from pathlib import Path
 import jinja2
 import pytest
 
-from base_harness.errors import PromptNotFoundError, PromptRenderError
+from base_harness.errors import ConfigurationError, PromptNotFoundError, PromptRenderError
 from base_harness.prompts import (
     PromptLibrary,
     PromptVersionEntry,
     PromptVersionManifest,
+    default_prompt_directory,
     template_fingerprint,
 )
 from base_harness.prompts.version_manifest import write_manifest
@@ -82,7 +85,7 @@ def test_render_returns_the_text_and_its_version_label(
 def test_the_application_directory_wins_over_the_default_directory(
     tmp_path: Path, write_tree: TreeWriter
 ) -> None:
-    application = write_tree(tmp_path / "application", {"greeting.md.j2": "application"})
+    application = write_tree(tmp_path / "application", {"greeting.md.j2": "\ufeffapplication"})
     default = write_tree(
         tmp_path / "default", {"greeting.md.j2": "default", "farewell.md.j2": "farewell"}
     )
@@ -106,6 +109,11 @@ def test_an_unknown_name_raises_not_found(tmp_path: Path, write_tree: TreeWriter
         PromptLibrary([prompts]).render(PromptName("missing"), {})
 
     assert raised.value.details["name"] == "missing"
+
+
+def test_a_missing_directory_raises(tmp_path: Path) -> None:
+    with pytest.raises(ConfigurationError, match="does not exist"):
+        PromptLibrary([tmp_path / "prompts", default_prompt_directory()])
 
 
 def test_a_missing_variable_raises_a_render_error(tmp_path: Path, write_tree: TreeWriter) -> None:

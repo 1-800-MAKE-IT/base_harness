@@ -1,8 +1,8 @@
 {
   "prompts": {
     "sql_analyst_system": {
-      "fingerprint": "0b7b1c1be55a8f6f288502a86b01ae7e571e40989d9898e2600a307707fd56b7",
-      "version": 1
+      "fingerprint": "5caa8474727fd114af819947e6d6d344f0409005ed0c2424ca9f03e24fae72e3",
+      "version": 2
     }
   }
 }

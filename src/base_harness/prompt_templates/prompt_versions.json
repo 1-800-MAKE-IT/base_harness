@@ -5,12 +5,12 @@
       "version": 1
     },
     "gate_verifier_system": {
-      "fingerprint": "17f7ffdeca9fdf7d299ab2aef2d4609ad33411d658efe779204623e79e7a3c34",
-      "version": 1
+      "fingerprint": "6cd7de357f2325671baa6412b636c8933b21ef81286451074388ea74b6655468",
+      "version": 2
     },
     "react_agent_system": {
-      "fingerprint": "4c0ba6e7501dd1d3e14e456bcc4e49f705df245556fb1f7aa60c2a379f9f88cb",
-      "version": 1
+      "fingerprint": "2e07e1e0f986d7c1dc26d486ab5874cd4c3864d6e119b61facab77329b4aaaff",
+      "version": 2
     }
   }
 }

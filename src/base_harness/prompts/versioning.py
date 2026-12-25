@@ -9,10 +9,9 @@ version to its commit. Checks read the working tree only, never the git index.
 Public names:
 - ``root_template_names(directory) -> tuple[PromptName, ...]``: the ``*.md.j2`` files
   directly in ``directory`` (``directory.iterdir()``), sorted, suffix removed
-  (``fragments/`` are not roots). A missing directory raises a raw
-  ``FileNotFoundError``, so a mistyped directory fails loudly.
+  (``fragments/`` are not roots).
 - ``current_fingerprints(directory) -> dict[PromptName, str]``: each root template's
-  ``template_fingerprint`` in ``Environment(loader=FileSystemLoader(directory))``.
+  ``template_fingerprint``, read from ``directory`` only.
 - ``committed_manifest(directory) -> PromptVersionManifest``: runs
   ``git -C <directory> show HEAD:./prompt_versions.json`` with ``GIT_DIR`` and
   ``GIT_WORK_TREE`` removed from its environment. Git sets ``GIT_DIR`` for hooks, and
@@ -35,7 +34,8 @@ Public names:
 
 Errors: ``PromptManifestError`` for an invalid manifest, ``PromptRenderError`` for a
 dynamic include; Jinja errors in a template are raised raw, ``TemplateNotFound`` for an
-include outside ``directory`` among them; ``CalledProcessError`` as described above.
+include outside ``directory`` among them; ``CalledProcessError`` as described above, also
+for a directory that does not exist.
 
 This module does NOT parse command lines or print (``versioning_cli`` does).
 """
@@ -46,10 +46,8 @@ import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 
-import jinja2
-
 from base_harness.prompts.fingerprinting import template_fingerprint
-from base_harness.prompts.prompt_library import TEMPLATE_SUFFIX
+from base_harness.prompts.prompt_library import TEMPLATE_SUFFIX, prompt_environment
 from base_harness.prompts.version_manifest import (
     MANIFEST_FILE_NAME,
     PromptVersionEntry,
@@ -68,7 +66,6 @@ _FULL_HASH_OPTIONS = ("--always", "--dirty", "--abbrev=40", "--exclude=*")
 
 def root_template_names(directory: Path) -> tuple[PromptName, ...]:
     """Return the root template names directly in ``directory``, sorted."""
-    # iterdir, not glob: a missing directory raises FileNotFoundError instead of being empty.
     template_paths = [path for path in directory.iterdir() if path.name.endswith(TEMPLATE_SUFFIX)]
 
     return tuple(
@@ -78,7 +75,7 @@ def root_template_names(directory: Path) -> tuple[PromptName, ...]:
 
 def current_fingerprints(directory: Path) -> dict[PromptName, str]:
     """Return the fingerprint of each root template in ``directory``, as the files are now."""
-    environment = jinja2.Environment(loader=jinja2.FileSystemLoader(directory))
+    environment = prompt_environment([directory])
 
     return {
         name: template_fingerprint(environment, f"{name}{TEMPLATE_SUFFIX}")

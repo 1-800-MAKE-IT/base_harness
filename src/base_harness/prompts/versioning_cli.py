@@ -13,10 +13,8 @@ Public name:
     ``"Run: base-harness-prompts record <stale directories>"``, and returns 1. Otherwise
     prints ``"prompt versions are current"`` and returns 0. Read-only: the pre-commit
     hook runs it on explicit directories.
-  The directory arguments stay the strings given and are printed as given, so the
-  ``Run:`` line pastes into a shell on any platform; they become ``Path`` only for the
-  library calls. Names are joined with ``", "``. A usage error exits 2 (argparse);
-  library errors are raised raw.
+  The directories are printed as given, the names joined with ``", "``. A usage error
+  exits 2 (argparse); library errors are raised raw.
 
 This is the library's only module that prints: its printed output is its contract. It
 does NOT contain versioning logic (``versioning`` does).

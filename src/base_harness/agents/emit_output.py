@@ -6,7 +6,7 @@ Public names:
 - ``EMIT_OUTPUT_TOOL_NAME``: ``ToolName("emit_output")``, the one spelling of the name;
   no other tool of an agent may use it.
 - ``EMIT_OUTPUT_DESCRIPTION``: the tool's fixed description, telling the model to call
-  it alone, exactly once, with arguments that match the schema exactly.
+  it alone, with arguments that match the schema exactly.
 - ``emit_output_tool_parameter(output_model) -> ToolParam``:
   ``tool_parameter_for(EMIT_OUTPUT_TOOL_NAME, EMIT_OUTPUT_DESCRIPTION, output_model)``,
   so the input schema is the output model's JSON schema.
@@ -29,7 +29,7 @@ from base_harness.types import ToolName
 EMIT_OUTPUT_TOOL_NAME: Final = ToolName("emit_output")
 
 EMIT_OUTPUT_DESCRIPTION: Final = (
-    "Submit your final answer. Call this alone, exactly once, when the task is complete. "
+    "Submit your final answer. Call this alone, when the task is complete. "
     "The arguments must match the schema exactly."
 )
 

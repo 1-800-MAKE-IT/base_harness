@@ -5,21 +5,25 @@ Contract
 Public names:
 - ``TEMPLATE_SUFFIX: Final = ".md.j2"``: a root template is ``<name>.md.j2`` directly in
   a prompts directory; fragments live in ``<directory>/fragments/``.
-- ``PromptLibrary(directories)``: builds one Jinja environment,
-  ``Environment(loader=FileSystemLoader([...]), undefined=StrictUndefined,
-  autoescape=False, keep_trailing_newline=True)``. Directories are searched in the order
-  given: the application's first, the library's default directory last. Each
-  directory's manifest is read once, keyed by its resolved path.
+- ``prompt_environment(directories) -> jinja2.Environment``: the one Jinja setup, for
+  rendering and for versioning: files are read as UTF-8 (a leading BOM is dropped), a
+  missing variable is an error (``StrictUndefined``), and nothing is escaped.
+- ``PromptLibrary(directories)``: searches the directories in the order given (the
+  application's first, the library's default directory last), for templates and for the
+  fragments they include. Each directory's manifest is read once, keyed by its resolved
+  path. A directory that does not exist raises ``ConfigurationError``.
   - ``render(name, variables) -> RenderedPrompt``:
     1. gets ``<name>.md.j2``; ``jinja2.TemplateNotFound`` becomes
        ``PromptNotFoundError`` (details ``name`` and ``directories``);
-    2. renders it with ``**variables``; any ``jinja2.TemplateError`` (an
-       ``UndefinedError`` under ``StrictUndefined`` included) becomes
+    2. renders it with ``variables``; a missing one (``jinja2.UndefinedError``) becomes
        ``PromptRenderError`` (details ``name``), with the cause chained;
     3. labels it with ``version_label(name)``.
   - ``version_label(name) -> str``: ``version_label_for`` the template's fingerprint and
     the entry for ``name`` in the manifest of the directory holding it (``None`` without
     one). It needs no variables, and raises ``PromptNotFoundError`` as ``render`` does.
+  - A template that is not valid Jinja raises the raw ``TemplateSyntaxError``, which names
+    the file and the line. Agents ask for the label when they are built, so a broken
+    template never reaches a run.
 - ``default_prompt_directory() -> Path``: the packaged ``base_harness/prompt_templates``
   directory, through ``importlib.resources.files``.
 
@@ -33,7 +37,7 @@ from typing import Final, cast
 
 import jinja2
 
-from base_harness.errors import PromptNotFoundError, PromptRenderError
+from base_harness.errors import ConfigurationError, PromptNotFoundError, PromptRenderError
 from base_harness.prompts.fingerprinting import template_fingerprint
 from base_harness.prompts.rendered_prompt import RenderedPrompt, version_label_for
 from base_harness.prompts.version_manifest import PromptVersionManifest, read_manifest
@@ -44,6 +48,19 @@ TEMPLATE_SUFFIX: Final = ".md.j2"
 _DEFAULT_TEMPLATES_PACKAGE = "base_harness.prompt_templates"
 
 
+# ---- Jinja ----
+
+
+def prompt_environment(directories: Sequence[Path]) -> jinja2.Environment:
+    """Return the Jinja environment that reads templates from ``directories``, in order."""
+    return jinja2.Environment(
+        loader=jinja2.FileSystemLoader(directories, encoding="utf-8-sig"),
+        undefined=jinja2.StrictUndefined,
+        autoescape=False,
+        keep_trailing_newline=True,
+    )
+
+
 # ---- Library ----
 
 
@@ -51,17 +68,15 @@ class PromptLibrary:
     """Renders prompt templates from ordered directories, each with its version label."""
 
     def __init__(self, directories: Sequence[Path]) -> None:
+        for directory in directories:
+            # Jinja would skip it, and a library template could silently take its place.
+            if not directory.is_dir():
+                raise ConfigurationError(f"The prompt directory {directory} does not exist.")
+
         self._directories = tuple(directories)
-
-        self._environment = jinja2.Environment(
-            loader=jinja2.FileSystemLoader([str(directory) for directory in directories]),
-            undefined=jinja2.StrictUndefined,
-            autoescape=False,
-            keep_trailing_newline=True,
-        )
-
+        self._environment = prompt_environment(directories)
         self._manifests: dict[Path, PromptVersionManifest] = {
-            Path(directory).resolve(): read_manifest(directory) for directory in directories
+            directory.resolve(): read_manifest(directory) for directory in directories
         }
 
     def render(self, name: PromptName, variables: Mapping[str, object]) -> RenderedPrompt:
@@ -69,14 +84,13 @@ class PromptLibrary:
 
         Raises:
             PromptNotFoundError: No directory holds ``<name>.md.j2``.
-            PromptRenderError: Rendering failed, or the template has a dynamic include.
+            PromptRenderError: A variable is missing, or the template has a dynamic include.
         """
         template = self._template(name)
 
         try:
-            text = template.render(**variables)
-        except jinja2.TemplateError as error:
-            # UndefinedError (a missing variable) is a TemplateError too.
+            text = template.render(variables)
+        except jinja2.UndefinedError as error:
             raise PromptRenderError(
                 f"Rendering the prompt {name} failed: {error}",
                 details={"name": name},

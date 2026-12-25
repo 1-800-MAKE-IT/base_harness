@@ -7,7 +7,8 @@ Contract under test
   - a changed one gets the committed version + 1 and the new fingerprint;
   - a new name gets version 1;
   - committed entries of removed templates are kept, so versions never repeat.
-- A manifest round-trips through ``serialise_manifest`` and ``parse_manifest_text``.
+- ``serialise_manifest`` writes sorted, indented JSON, so a commit shows only what changed,
+  and ``parse_manifest_text`` reads it back.
 
 Pure: manifests are built in code; no files, no git.
 """
@@ -69,7 +70,11 @@ def test_planned_manifest_rules(
     assert planned_manifest(committed, fingerprints) == expected
 
 
-def test_the_manifest_round_trips_through_its_canonical_text() -> None:
+def test_the_manifest_text_is_sorted_and_reads_back() -> None:
     manifest = manifest_of(beta=(2, SECOND_FINGERPRINT), alpha=(1, FIRST_FINGERPRINT))
 
-    assert parse_manifest_text(serialise_manifest(manifest)) == manifest
+    text = serialise_manifest(manifest)
+
+    assert text.startswith('{\n  "prompts": {\n    "alpha": {\n      "fingerprint": "111')
+    assert text.endswith("}\n")
+    assert parse_manifest_text(text) == manifest
