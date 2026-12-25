@@ -96,5 +96,4 @@ def test_a_live_session_deselects_every_offline_test() -> None:
         {"BASE_HARNESS_LIVE_TESTS": "1"},
     )
 
-    assert "2 deselected" in completed.stdout, completed.stdout[-2000:]
-    assert "test_missing_profiles" not in completed.stdout
+    assert "no tests collected" in completed.stdout, completed.stdout[-2000:]

@@ -4,8 +4,8 @@ Contract under test
 -------------------
 - ``ScriptedPolicy`` answers one reply per request, in order, then raises
   ``AssertionError("script exhausted")``.
-- ``RoutedPolicy`` delegates to the policy whose marker is a substring of the request's
-  system text.
+- ``RoutedPolicy`` delegates to the first policy whose marker is a substring of the
+  request's system text, and raises ``AssertionError`` when there is none.
 
 These tests are pure: requests are built directly, with no server and no HTTP.
 """
@@ -51,13 +51,17 @@ def test_a_script_answers_in_order_then_is_exhausted() -> None:
         policy.respond(recorded_request())
 
 
-def test_routes_are_chosen_by_the_system_marker() -> None:
+def test_the_first_route_whose_marker_matches_answers() -> None:
     report_reply = text_reply("Report.")
     policy = RoutedPolicy(
         {
-            "PLANNER": ScriptedPolicy([text_reply("Plan.")]),
+            "PLANNER": ScriptedPolicy([]),
             "REPORTER": ScriptedPolicy([report_reply]),
+            "You are": ScriptedPolicy([]),
         }
     )
 
     assert policy.respond(recorded_request(system="You are the REPORTER.")) is report_reply
+
+    with pytest.raises(AssertionError, match="no route marker"):
+        policy.respond(recorded_request(system="Somebody else."))

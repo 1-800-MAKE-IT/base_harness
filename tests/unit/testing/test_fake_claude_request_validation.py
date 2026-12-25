@@ -5,12 +5,12 @@ Contract under test
 ``request_violations(body)`` returns ``()`` for a valid request (declared tools, a tool
 call in the history, ``tool_choice`` auto, adaptive thinking, three cache markers), and
 exactly one sentence for a request that breaks exactly one rule:
-1. ``max_tokens`` is not positive;
-2. the history calls a tool that is not declared;
+1. ``max_tokens`` is not positive, or ``model`` is empty or missing;
+2. the history calls a tool that is not declared, or a declared name is malformed;
 3. ``tool_choice`` forces a tool;
 4. five ``cache_control`` markers (top-level, two system blocks, a tool, a message
    block);
-5. ``temperature`` is present.
+5. a sampling parameter is present, or ``thinking`` is not adaptive.
 
 These tests are pure: no server, no HTTP.
 """
@@ -64,6 +64,13 @@ TWO_MARKED_SYSTEM_BLOCKS = [
 CASES = [
     pytest.param(VALID_BODY, (), id="valid"),
     pytest.param({**VALID_BODY, "max_tokens": 0}, ("max_tokens",), id="rule-1-max-tokens"),
+    pytest.param({**VALID_BODY, "model": ""}, ("model",), id="rule-1-empty-model"),
+    pytest.param({**VALID_BODY, "model": None}, ("model",), id="rule-1-missing-model"),
+    pytest.param(
+        {**VALID_BODY, "tools": [WEATHER_TOOL, {"name": "get time"}]},
+        ("'get time'",),
+        id="rule-2-malformed-name",
+    ),
     pytest.param(
         {**VALID_BODY, "tools": [{**WEATHER_TOOL, "name": "get_time"}]},
         ("'get_weather'",),
@@ -80,6 +87,10 @@ CASES = [
         id="rule-4-five-cache-markers",
     ),
     pytest.param({**VALID_BODY, "temperature": 0.5}, ("temperature",), id="rule-5-temperature"),
+    pytest.param({**VALID_BODY, "top_p": 0.5, "top_k": 5}, ("top_p, top_k",), id="rule-5-top"),
+    pytest.param(
+        {**VALID_BODY, "thinking": {"type": "disabled"}}, ("adaptive",), id="rule-5-thinking"
+    ),
 ]
 
 

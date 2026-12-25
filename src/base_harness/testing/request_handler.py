@@ -189,4 +189,4 @@ def _error_answer(error: SimulatedError) -> _HttpAnswer:
 
 def _json_bytes(payload: object) -> bytes:
     """``payload`` as UTF-8 JSON."""
-    return json.dumps(payload).encode("utf-8")
+    return json.dumps(payload, ensure_ascii=False).encode("utf-8")

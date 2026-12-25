@@ -16,9 +16,6 @@ build/
 dist/
 wheels/
 *.egg-info
-.coverage
-coverage.xml
-htmlcov/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
@@ -34,5 +31,7 @@ htmlcov/
 *.db-wal
 *.db-shm
 logs/
+*.log
+*.jsonl
 reports/
 eval_report.json

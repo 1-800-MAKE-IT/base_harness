@@ -6,8 +6,9 @@ Contract
   file under the repository's source and test trees (``src``, ``tests``,
   ``graphs/src``, ``graphs/tests``, ``evals/src``, ``evals/tests``) plus the root
   ``conftest.py``, keyed by its POSIX path relative to the repository root (for example
-  ``src/base_harness/config/settings_base.py``), in path order. Trees that do not exist
-  yet are skipped; ``__pycache__`` holds no ``.py`` files, so nothing is filtered.
+  ``src/base_harness/config/settings_base.py``), in path order. A missing tree fails, so
+  a renamed folder cannot escape the rules. ``__pycache__`` holds no ``.py`` files, so
+  nothing is filtered.
 - The value is plain data (path to text), so the test modules need no import from this
   file: under ``--import-mode=importlib`` a conftest is not importable by name.
 
@@ -30,8 +31,8 @@ def python_source_texts() -> dict[str, str]:
 
     for tree in SOURCE_TREES:
         tree_path = REPOSITORY_ROOT / tree
-        if tree_path.is_dir():
-            paths.extend(tree_path.rglob("*.py"))
+        assert tree_path.is_dir(), f"The source tree {tree} does not exist."
+        paths.extend(tree_path.rglob("*.py"))
 
     return {
         path.relative_to(REPOSITORY_ROOT).as_posix(): path.read_text(encoding="utf-8")

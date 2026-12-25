@@ -59,7 +59,7 @@ RESTRICTED_IMPORTS = [
     ("harness_graphs", ("evals/src/",), ("evals/src/harness_evals/cli.py",)),
     ("harness_evals", EVERY_TREE, ("evals/",)),
     ("base_harness.testing", (LIBRARY_PREFIX,), ("src/base_harness/testing/",)),
-    ("base_harness.testing", ("graphs/src/",), ()),
+    ("base_harness.testing", ("graphs/src/", "evals/src/"), ()),
 ]
 
 

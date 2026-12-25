@@ -37,6 +37,8 @@ Invariants:
 This module does NOT retry (the SDK does), log or raise.
 """
 
+from http import HTTPStatus
+
 from anthropic import (
     APIConnectionError,
     APIStatusError,
@@ -107,7 +109,7 @@ def translate_model_error(error: Exception, provider: ModelProvider) -> HarnessE
 
     # Rule 5 also takes an error event inside a stream that began with HTTP 200: an
     # APIStatusError below 400, which only rule 8's class can have matched above.
-    if isinstance(error, APIStatusError) and error.status_code < 400:
+    if isinstance(error, APIStatusError) and error.status_code < HTTPStatus.BAD_REQUEST:
         harness_error_type = ModelOverloadedError
 
     # ---- 9. Not a model error: the caller re-raises the original ----

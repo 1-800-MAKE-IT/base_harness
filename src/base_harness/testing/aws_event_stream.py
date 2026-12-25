@@ -21,32 +21,23 @@ The layout matches ``botocore.eventstream.EventStreamBuffer``, which the SDK's
 the stream before parsing each chunk with the ``bedrock-runtime`` ``ResponseStream``
 shape.
 
-Errors
-------
-- ``InvalidSimulationError`` when a header name exceeds 255 UTF-8 bytes or a value
-  exceeds 65535, which the format cannot express.
-
 Invariants
 ----------
 - Standard library only (``struct``, ``zlib.crc32``, ``base64``). Deterministic. No I/O.
 """
 
 import base64
-import json
 import struct
 import zlib
 from collections.abc import Mapping, Sequence
 
-from base_harness.testing.stream_encoding import stream_events
-from base_harness.testing.testing_errors import InvalidSimulationError
+from base_harness.testing.stream_encoding import compact_json, stream_events
 
 PRELUDE_FORMAT = "!II"
 CHECKSUM_FORMAT = "!I"
 PRELUDE_LENGTH = 12
 CHECKSUM_LENGTH = 4
 STRING_VALUE_TYPE = 7
-MAXIMUM_HEADER_NAME_BYTES = 255
-MAXIMUM_HEADER_VALUE_BYTES = 65535
 
 CHUNK_EVENT_HEADERS = (
     (":event-type", "chunk"),
@@ -63,13 +54,11 @@ def encode_message_as_event_stream_frames(message: Mapping[str, object]) -> tupl
     frames = []
 
     for event in stream_events(message):
-        event_bytes = json.dumps(event, separators=(",", ":")).encode("utf-8")
+        event_bytes = compact_json(event).encode("utf-8")
         chunk = {"bytes": base64.b64encode(event_bytes).decode("ascii")}
-        frames.append(
-            encode_event_stream_frame(
-                CHUNK_EVENT_HEADERS, json.dumps(chunk, separators=(",", ":")).encode()
-            )
-        )
+        payload = compact_json(chunk).encode("utf-8")
+
+        frames.append(encode_event_stream_frame(CHUNK_EVENT_HEADERS, payload))
 
     return tuple(frames)
 
@@ -101,12 +90,6 @@ def _encode_header(name: str, value: str) -> bytes:
     """One string-valued header."""
     name_bytes = name.encode("utf-8")
     value_bytes = value.encode("utf-8")
-
-    if len(name_bytes) > MAXIMUM_HEADER_NAME_BYTES:
-        raise InvalidSimulationError(f"Eventstream header name too long: {name[:40]!r}...")
-
-    if len(value_bytes) > MAXIMUM_HEADER_VALUE_BYTES:
-        raise InvalidSimulationError(f"Eventstream header {name!r} has a value over 65535 bytes.")
 
     return (
         struct.pack("!B", len(name_bytes))

@@ -3,78 +3,57 @@
 Contract under test
 -------------------
 On each surface (``ANTHROPIC``, ``BEDROCK_MANTLE``, ``BEDROCK_RUNTIME``), with the real
-SDK client built by the ``client_for`` fixture:
-- ``messages.create`` returns the scripted reply (its content blocks, stop reason and
-  usage), and the journal records the request with its surface, its model id (from the
-  body, or from the path on bedrock-runtime) and ``streaming`` false;
-- ``messages.stream(...).get_final_message()`` rebuilds exactly the same reply from
-  the SSE or AWS eventstream events, and the journal records ``streaming`` true.
-Every request passes the protocol validators (no journal failures).
+SDK client built by the ``client_for`` fixture, ``messages.create`` and
+``messages.stream(...).get_final_message()`` both return exactly the scripted reply: its
+content blocks (characters outside ASCII included), stop reason and usage. The journal
+records the request with its surface, its model id (from the body, or decoded from the path
+on bedrock-runtime) and whether it streamed, and no protocol violation.
 """
 
 from collections.abc import Callable
 
 import pytest
 from anthropic import AsyncAnthropic, AsyncAnthropicBedrock, AsyncAnthropicBedrockMantle
-from anthropic.types import MessageParam
+from anthropic.types import Message, MessageParam
 
 from base_harness.testing import (
     ClaudeSurface,
     FakeClaudeServer,
     ScriptedPolicy,
-    SimulatedResponse,
     tool_use_reply,
 )
 
 type ClaudeClient = AsyncAnthropic | AsyncAnthropicBedrockMantle | AsyncAnthropicBedrock
 type ClientFactory = Callable[[FakeClaudeServer, ClaudeSurface], ClaudeClient]
 
-MODEL = "claude-opus-5-5"
-QUESTION: list[MessageParam] = [{"role": "user", "content": "Weather in Paris?"}]
+# An id with a slash: the SDK escapes it in the bedrock-runtime path.
+MODEL = "inference-profile/claude-opus-5-5"
+QUESTION: list[MessageParam] = [{"role": "user", "content": "Weather in Zürich?"}]
 
 
-def scripted_reply() -> SimulatedResponse:
-    return tool_use_reply("get_weather", {"city": "Paris"}, text="Checking.")
-
-
+@pytest.mark.parametrize("streaming", [False, True], ids=["create", "stream"])
 @pytest.mark.parametrize("surface", tuple(ClaudeSurface))
-async def test_create_round_trips_the_reply(
-    surface: ClaudeSurface, client_for: ClientFactory
+async def test_the_sdk_rebuilds_the_scripted_reply(
+    surface: ClaudeSurface, streaming: bool, client_for: ClientFactory
 ) -> None:
-    reply = scripted_reply()
+    reply = tool_use_reply("get_weather", {"city": "Zürich"}, text="Checking… 🌦")
+
+    message: Message
 
     with FakeClaudeServer(ScriptedPolicy([reply])) as server:
-        client = client_for(server, surface)
-        message = await client.messages.create(model=MODEL, max_tokens=64, messages=QUESTION)
+        messages = client_for(server, surface).messages
 
-    assert [block.to_dict() for block in message.content] == [
-        dict(block) for block in reply.content
-    ]
+        if streaming:
+            async with messages.stream(model=MODEL, max_tokens=64, messages=QUESTION) as stream:
+                message = await stream.get_final_message()
+        else:
+            message = await messages.create(model=MODEL, max_tokens=64, messages=QUESTION)
+
+    server.journal.assert_no_failures()
+    assert [block.to_dict() for block in message.content] == list(reply.content)
     assert message.stop_reason == reply.stop_reason
-    assert message.usage.to_dict() == dict(reply.usage)
+    assert message.usage.to_dict() == reply.usage
 
     [request] = server.journal.requests
-    assert (request.surface, request.model_identifier, request.streaming) == (surface, MODEL, False)
-    server.journal.assert_no_failures()
-
-
-@pytest.mark.parametrize("surface", tuple(ClaudeSurface))
-async def test_the_streamed_final_message_equals_the_reply(
-    surface: ClaudeSurface, client_for: ClientFactory
-) -> None:
-    reply = scripted_reply()
-
-    with FakeClaudeServer(ScriptedPolicy([reply])) as server:
-        client = client_for(server, surface)
-        async with client.messages.stream(model=MODEL, max_tokens=64, messages=QUESTION) as stream:
-            message = await stream.get_final_message()
-
-    assert [block.to_dict() for block in message.content] == [
-        dict(block) for block in reply.content
-    ]
-    assert message.stop_reason == reply.stop_reason
-    assert message.usage.to_dict() == dict(reply.usage)
-
-    [request] = server.journal.requests
-    assert request.streaming
-    server.journal.assert_no_failures()
+    assert (request.surface, request.model_identifier) == (surface, MODEL)
+    assert request.streaming is streaming

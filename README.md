@@ -5,8 +5,26 @@ Claude models through the Anthropic API or Amazon Bedrock, chosen by the injecte
 `ModelProvider`; never OpenAI. `anthropic[bedrock]` is a mandatory dependency, so there is
 one install path for both providers.
 
+## Run the example
+
+It answers a question about a small sales database, calls the real model and costs money.
+Give your provider's credentials first: a profile (`ant auth login`, or an AWS profile), or the
+variables of `.env.example` in your shell.
+
 ```
 uv sync --locked
+uv run harness-graphs create-sample-database sales.sqlite
+uv run harness-graphs run "Which region sold the most units?" --provider-config graphs/configs/providers/anthropic.yaml --database sales.sqlite
+```
+
+`graphs/README.md` explains the workflow, and `evals/README.md` how to judge its reports.
+
+## Work on the code
+
+No test calls a real model.
+
+```
+git config core.hooksPath .githooks     # once per clone: prompt-version hooks
 uv run ruff format && uv run ruff check
 uv run python -m mypy
 uv run python -m pytest
@@ -57,4 +75,10 @@ Keep to these when you change anything:
 - Add an agent, tool, prompt or skill: the README in that package has the steps.
 - Change the library: read `CLAUDE.md`, then the package's file in `docs/contracts/`.
 
-The tests never call a real model. Running either CLI does, and costs money.
+## Privacy
+
+The library sends prompts only to the configured provider, but it writes run data in plain
+text: the checkpoint file holds whole conversations, and the JSONL and log files hold previews.
+Keep those files out of git. LangChain can also upload every run to LangSmith: it does so when
+`LANGSMITH_TRACING` or `LANGCHAIN_TRACING_V2` is `true` in your environment. Nothing here sets
+them.

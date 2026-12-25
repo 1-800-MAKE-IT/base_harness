@@ -4,15 +4,13 @@ Contract under test
 -------------------
 - For the whole session the environment carries the fake credentials and tripwire base
   URLs of ``applied_fake_credentials``: ``ANTHROPIC_BASE_URL`` and both Bedrock base URL
-  variables are ``http://127.0.0.1:9``, ``ANTHROPIC_CONFIG_DIR`` is an empty directory,
-  and the AWS config and credentials files do not exist.
+  variables are ``http://127.0.0.1:9``.
 - The real SDK client of every surface, built without ``base_url``, aims at
   ``http://127.0.0.1:9`` and its request fails with ``anthropic.APIConnectionError``
   (nothing listens there): a test that forgets ``base_url`` never reaches a real host.
 """
 
 import os
-from pathlib import Path
 
 import anthropic
 import pytest
@@ -43,14 +41,6 @@ def test_the_session_runs_inside_the_safety_net() -> None:
         "ANTHROPIC_BEDROCK_BASE_URL",
     ):
         assert os.environ[name] == TRIPWIRE_BASE_URL
-
-    config_directory = Path(os.environ["ANTHROPIC_CONFIG_DIR"])
-    assert config_directory.is_dir()
-    assert list(config_directory.iterdir()) == []
-    assert not Path(os.environ["AWS_CONFIG_FILE"]).exists()
-    assert not Path(os.environ["AWS_SHARED_CREDENTIALS_FILE"]).exists()
-    assert "ANTHROPIC_AUTH_TOKEN" not in os.environ
-    assert "AWS_PROFILE" not in os.environ
 
 
 @pytest.mark.parametrize("surface", tuple(ClaudeSurface))

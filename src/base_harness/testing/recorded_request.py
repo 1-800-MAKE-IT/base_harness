@@ -59,8 +59,8 @@ class RecordedRequest:
             routed_request = cast(RoutedRequest, route_request(self.path))
             return cast(str, routed_request.path_model_identifier)
 
-        # The request validator checks that ``model`` is a non-empty string.
-        return cast(str, self.body["model"])
+        # The request validator refuses a missing or empty ``model``.
+        return cast(str, self.body.get("model"))
 
     @property
     def messages(self) -> tuple[Mapping[str, object], ...]:

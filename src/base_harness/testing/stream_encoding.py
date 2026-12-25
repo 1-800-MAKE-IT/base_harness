@@ -11,6 +11,7 @@ Contract
      text, ``input_json_delta`` with ``json.dumps(input)`` for ``tool_use``, and
      ``thinking_delta`` then ``signature_delta`` for thinking;
   3. ``message_delta`` (the stop reason and the output usage) and ``message_stop``.
+- ``compact_json(value) -> str``: compact JSON with raw characters, as the API sends it.
 - ``server_sent_events(message) -> bytes``: each event framed as an
   ``event: <type>`` line, a ``data: <compact json>`` line and a blank line, as the
   ANTHROPIC and BEDROCK_MANTLE surfaces stream. ``aws_event_stream`` frames the same
@@ -33,9 +34,6 @@ from collections.abc import Mapping
 from typing import cast
 
 from base_harness.testing.testing_errors import InvalidSimulationError
-
-COMPACT_SEPARATORS = (",", ":")
-
 
 # ---- The event sequence -----------------------------------------------------------------
 
@@ -68,10 +66,15 @@ def stream_events(message: Mapping[str, object]) -> tuple[dict[str, object], ...
     return tuple(events)
 
 
+def compact_json(value: object) -> str:
+    """``value`` as the API writes JSON: compact, with raw (not escaped) characters."""
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+
+
 def server_sent_events(message: Mapping[str, object]) -> bytes:
     """The stream events of ``message`` as one Server-Sent Events byte stream."""
     frames = [
-        f"event: {event['type']}\ndata: {json.dumps(event, separators=COMPACT_SEPARATORS)}\n\n"
+        f"event: {event['type']}\ndata: {compact_json(event)}\n\n"
         for event in stream_events(message)
     ]
 
@@ -107,7 +110,7 @@ def _streamed_parts(
         return {**block, "text": ""}, [{"type": "text_delta", "text": block["text"]}]
 
     if block_type == "tool_use":
-        input_json = json.dumps(block["input"])
+        input_json = json.dumps(block["input"], ensure_ascii=False)
         return {**block, "input": {}}, [{"type": "input_json_delta", "partial_json": input_json}]
 
     if block_type == "thinking":

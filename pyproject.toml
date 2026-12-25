@@ -41,7 +41,6 @@ dev = [
     "mypy>=2.4.1",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
-    "pytest-cov>=7.1.0",
     "ruff>=0.17.7",
     "types-pyyaml>=6.0.12.20261206",
 ]
@@ -52,9 +51,9 @@ dev = [
 [tool.ruff]
 line-length = 100
 target-version = "py313"
-src = ["src", "graphs/src", "evals/src", "tests", "graphs/tests", "evals/tests"]
-# The contracts' code blocks are pseudo-code specifications, never formatted.
+# Ruff formats Markdown too, and the contracts' code blocks are pseudo-code.
 extend-exclude = ["docs"]
+src = ["src", "graphs/src", "evals/src", "tests", "graphs/tests", "evals/tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "N", "UP", "B", "A", "C4", "SIM", "RUF", "D", "PT", "RET", "ARG", "PL"]
@@ -62,7 +61,6 @@ ignore = [
     "D105",    # magic-method docstrings
     "D107",    # __init__ docstrings: the class docstring documents construction
     "PLR0913", # explicit dependency injection means many keyword arguments
-    "PLR2004", # magic values are fine in tests and explicit comparisons
 ]
 
 [tool.ruff.lint.pydocstyle]
@@ -100,7 +98,3 @@ markers = [
     "live: calls a real provider, the Anthropic API or Amazon Bedrock (skipped unless BASE_HARNESS_LIVE_TESTS=1; see the root conftest.py)",
     "slow: starts subprocesses or servers",
 ]
-
-[tool.coverage.run]
-source = ["base_harness", "harness_graphs", "harness_evals"]
-branch = true

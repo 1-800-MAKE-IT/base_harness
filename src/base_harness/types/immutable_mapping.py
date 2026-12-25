@@ -121,7 +121,7 @@ def _key_and_value_types(source_type: Any) -> tuple[Any, Any]:
     """Return ``(K, V)`` from ``Mapping[K, V]``, or ``(Any, Any)`` when unparameterised."""
     type_arguments = get_args(source_type)
 
-    if len(type_arguments) != 2:
+    if not type_arguments:
         return (Any, Any)
 
     return (type_arguments[0], type_arguments[1])

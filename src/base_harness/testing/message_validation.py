@@ -8,7 +8,7 @@ Contract
    ``user``. When ``messages`` is not a non-empty list, that is the only sentence.
 2. Every message has non-empty content, and no text block has empty text (also inside
    a ``tool_result``'s content).
-3. Every ``tool_use`` id in an assistant message is answered by exactly one
+3. Every ``tool_use`` id is answered by exactly one
    ``tool_result`` in the next message. Those ``tool_result`` blocks come first in that
    message, and every ``tool_result`` answers a ``tool_use`` of the message immediately
    before it.

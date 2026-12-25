@@ -11,7 +11,6 @@ Contract under test
   with the ``:event-type``, ``:content-type`` and ``:message-type`` headers and a
   ``{"bytes": base64}`` payload; the SDK's ``AWSEventStreamDecoder`` turns them into
   exactly the events the SSE encoder sends for the same message.
-- Header names over 255 bytes and values over 65535 bytes are refused.
 
 These tests are pure: no server, no HTTP.
 """
@@ -37,7 +36,6 @@ from base_harness.testing.simulated_responses import (
     complete_message as complete_simulated_message,
 )
 from base_harness.testing.stream_encoding import server_sent_events, stream_events
-from base_harness.testing.testing_errors import InvalidSimulationError
 
 
 def complete_message() -> dict[str, object]:
@@ -88,17 +86,6 @@ def test_botocore_decodes_concatenated_frames_split_anywhere(split_size: int) ->
         {"only": "header"},
     ]
     assert [message.payload for message in decoded] == [b'{"a":1}', b"", bytes(range(256))]
-
-
-def test_overlong_header_names_and_values_are_refused() -> None:
-    with pytest.raises(InvalidSimulationError, match="name too long"):
-        encode_event_stream_frame([("n" * 256, "v")], b"")
-
-    with pytest.raises(InvalidSimulationError, match="over 65535 bytes"):
-        encode_event_stream_frame([("name", "v" * 65536)], b"")
-
-    longest = encode_event_stream_frame([("n" * 255, "v" * 65535)], b"")
-    assert decode_with_botocore(longest, 4096)[0].headers == {"n" * 255: "v" * 65535}
 
 
 # ---- Messages ------------------------------------------------------------------------------

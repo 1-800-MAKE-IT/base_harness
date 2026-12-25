@@ -6,8 +6,8 @@ A session is either offline (the default) or live, decided once in ``pytest_conf
 from ``BASE_HARNESS_LIVE_TESTS``, before any fixture runs:
 - **Offline** (the variable is not ``1``): every test marked ``live`` is skipped, and
   ``fake_credentials_for_the_session`` (autouse, session scope) applies
-  ``base_harness.testing.applied_fake_credentials`` for the whole session, with an empty
-  temporary directory as ``ANTHROPIC_CONFIG_DIR``. While it is applied:
+  ``base_harness.testing.applied_fake_credentials`` for the whole session. While it is
+  applied:
   - every SDK client can only authenticate with fake credentials (dummy AWS keys and a
     dummy ``ANTHROPIC_API_KEY``); no real credential, token, profile, AWS or boto config
     file or Anthropic profile can be picked up;
@@ -15,6 +15,7 @@ from ``BASE_HARNESS_LIVE_TESTS``, before any fixture runs:
     (``ANTHROPIC_BASE_URL``, ``ANTHROPIC_BEDROCK_MANTLE_BASE_URL``,
     ``ANTHROPIC_BEDROCK_BASE_URL``) and fails to connect, so no test reaches the
     Anthropic API or Amazon Bedrock by accident;
+  - no proxy sees a request, and LangSmith tracing is off;
   - subprocesses started by tests inherit the same environment.
   The previous environment is restored exactly when the session ends.
 - **Live** (``BASE_HARNESS_LIVE_TESTS=1 uv run python -m pytest -m live``, only with the
@@ -77,16 +78,11 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 
 @pytest.fixture(autouse=True, scope="session")
-def fake_credentials_for_the_session(
-    request: pytest.FixtureRequest,
-    tmp_path_factory: pytest.TempPathFactory,
-) -> Iterator[None]:
+def fake_credentials_for_the_session(request: pytest.FixtureRequest) -> Iterator[None]:
     """Run every offline session with fake credentials and tripwire base URLs."""
     if request.config.stash[LIVE_SESSION_KEY]:
         yield
         return
 
-    empty_config_directory = tmp_path_factory.mktemp("anthropic-config")
-
-    with applied_fake_credentials(anthropic_config_directory=empty_config_directory):
+    with applied_fake_credentials():
         yield
