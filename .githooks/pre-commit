@@ -1,0 +1,2 @@
+#!/bin/sh
+exec uv run --no-sync base-harness-prompts check src/base_harness/prompt_templates graphs/src/harness_graphs/prompts evals/src/harness_evals/prompts

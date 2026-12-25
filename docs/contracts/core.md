@@ -1,71 +1,163 @@
-# Contracts: `errors/`, `types/`, `config/` (WP1)
+# Contracts: `errors/`, `types/`, `config/` (WP-L1)
 
-These packages are layers 0–1. They import only the standard library, `pydantic`,
-`pyyaml`, `anthropic.types` (types only) and each other (`config` → `errors`, `types`).
+Read `docs/blueprint.md` §1 first. Implement exactly this. Nothing else.
 
 ---
 
-## `errors/`: the central error catalogue
+## errors/ (layer 0, standard library only)
 
-Every error the library raises is defined here. Member packages may subclass
-`HarnessError` with their own code enum.
+### Final error set (exactly these 26 classes and codes)
 
-| File | Contract |
+| Module | Class (base) | `error_code` | `recoverable_by_model` |
+|---|---|---|---|
+| configuration_errors | `ConfigurationError(HarnessError)` | `configuration.invalid` | False |
+| prompt_errors | `PromptError(HarnessError)` | `prompt.error` | False |
+| prompt_errors | `PromptNotFoundError(PromptError)` | `prompt.not_found` | False |
+| prompt_errors | `PromptRenderError(PromptError)` | `prompt.render_failed` | False |
+| prompt_errors | `PromptManifestError(PromptError)` | `prompt.manifest_invalid` | False |
+| skill_errors | `SkillError(HarnessError)` | `skill.error` | False |
+| skill_errors | `SkillNotFoundError(SkillError)` | `skill.not_found` | False |
+| skill_errors | `SkillFormatError(SkillError)` | `skill.format_invalid` | False |
+| tool_errors | `ToolError(HarnessError)` | `tool.error` | False |
+| tool_errors | `ToolNotRegisteredError(ToolError)` | `tool.not_registered` | False |
+| tool_errors | `DuplicateToolError(ToolError)` | `tool.duplicate` | False |
+| tool_errors | `ToolExecutionError(ToolError)` | `tool.execution_failed` | **True** |
+| model_errors | the 12 existing classes | unchanged, in their existing order | unchanged, except `ModelRefusalError` (False) |
+| agent_errors | `AgentError(HarnessError)` | `agent.error` | False |
+| agent_errors | `AgentIterationLimitError(AgentError)` | `agent.iteration_limit_exceeded` | **True** |
+
+The 12 model classes are: `ModelError`, `ModelAuthenticationError`, `ModelNotFoundError`,
+`ModelRequestInvalidError`, `ModelRateLimitError`, `ModelOverloadedError`,
+`ModelConnectionError`, `ModelRefusalError`, `ModelOutputTruncatedError` (recoverable),
+`ModelContextWindowExceededError`, `ModelBudgetExceededError` and
+`ModelResponseInvalidError`. `ModelRefusalError` is no longer recoverable by the model (a
+refusal ends the call; there is no refusal fallback, L6): `recoverable_by_model = False`,
+`default_hint = "Rephrase the task; the model declined it."`.
+`ModelBudgetExceededError.default_hint` is
+`"Raise the run budget in the runtime settings, or simplify the task."` (set with WP-L3a).
+
+### Files
+
+| File | Change |
 |---|---|
-| `error_codes.py` | `class ErrorCode(StrEnum)`, with one member per concrete error class. Values are dotted, lowercase and stable, for example `configuration.file_not_found`. Never reuse or rename a value. |
-| `base_error.py` | `class HarnessError(Exception)`. It has a `error_code: ClassVar[StrEnum]` and `default_hint: ClassVar[str \| None] = None`. `__init__(self, message: str, *, hint: str \| None = None, details: Mapping[str, object] \| None = None)` stores `message`, `hint` (falling back to `default_hint`) and `details` (copied into a `MappingProxyType`). `__str__` returns `"[<code>] <message>"`. `render() -> str` returns a multi-line terminal message: `Error [code]: message`, then `Hint: ...` and indented `detail: value` lines when present. `to_record() -> ErrorRecord`. `ErrorRecord` is a TypedDict `{error_code, error_type, message, hint, details}` for logs and events; details are stringified. Subclasses only set `error_code` and `default_hint`; they never override `__init__`. |
-| `configuration_errors.py` | `ConfigurationError` (the base; code `configuration.invalid`), `ConfigurationFileNotFoundError`, `ConfigurationParseError` (YAML syntax), `ConfigurationValidationError` (Pydantic validation; its message lists each failing field path and its reason, one per line), `EnvironmentVariableMissingError` (`${env:NAME}` unset with no default). |
-| `prompt_errors.py` | `PromptError` (base), `PromptNotFoundError`, `PromptFormatError` (bad frontmatter, encoding, include cycle), `PromptRenderError` (missing or extra variables, Jinja errors), `PromptManifestError` (an invalid `prompt_versions.json`). |
-| `skill_errors.py` | `SkillError` (base), `SkillNotFoundError`, `SkillFormatError`, `DuplicateSkillError`. |
-| `tool_errors.py` | `ToolError` (base), `ToolNotRegisteredError`, `DuplicateToolError`, `ToolDefinitionError` (a bad spec: signature, name or schema), `ToolConfigurationError` (the tool config fails validation), `ToolExecutionError` (a tool raised; used internally and in events), `ToolTimeoutError`, `ToolFailureLimitExceededError` (too many consecutive failed tool calls in one turn). |
-| `structured_output_errors.py` | `StructuredOutputError` (base), `StructuredOutputAttemptsExhaustedError` (the model failed to produce a valid output within `max_attempts`; details include the last validation feedback), `OutputModelError` (the output model cannot be turned into a tool schema). |
-| `model_errors.py` | `ModelError` (base), `ModelAuthenticationError` (401/403 or missing AWS credentials; hint: configure AWS credentials or a profile, never paste keys), `ModelNotFoundError` (404 or an unknown model id; hint: check `model_identifier` and Bedrock model access), `ModelRequestInvalidError` (400/422; details carry the API message), `ModelRateLimitError` (429), `ModelOverloadedError` (529 and 5xx), `ModelConnectionError` (network, including timeouts; `details["timed_out"]`), `ModelRefusalError` (`stop_reason == "refusal"`; details: category and explanation), `ModelOutputTruncatedError` (`stop_reason == "max_tokens"`; hint: raise `max_output_tokens`), `ModelResponseInvalidError` (a response we cannot interpret, for example an unknown block type in a required position). |
-| `agent_errors.py` | `AgentError` (base), `AgentIterationLimitError` (`max_model_calls` or the LangGraph recursion limit exceeded), `AgentConfigurationError` (for example a gate on a non-gated agent, or an unknown output model name), `GateError` (the verifier failed fatally), `DelegationError` (a subagent failed in a way that must not be shown to the model), `ThreadIdMutationError`, `RunContextError` (the `RunnableConfig` lacks a thread id or holds malformed run settings). |
-| `checkpoint_errors.py` | `CheckpointError` (base), `CheckpointerUnavailableError` (cannot open the SQLite file or directory). |
-| `error_catalogue.py` | `ERROR_CATALOGUE: Mapping[ErrorCode, type[HarnessError]]`, built explicitly (no reflection), as a `MappingProxyType`. `describe_error_catalogue() -> tuple[ErrorCatalogueEntry, ...]` (frozen dataclass: `error_code, error_type_name, default_hint, summary`), where the summary is the first line of the class docstring. |
-| `__init__.py` | Re-exports every class above, plus `ErrorCode`, `ERROR_CATALOGUE` and `ErrorRecord`. |
+| `base_error.py` | `=` unchanged. |
+| `error_codes.py` | `~` `ErrorCode` holds exactly the 26 codes above, in table order. Delete every other member. |
+| `error_catalogue.py` | `~` `ERROR_CATALOGUE` maps exactly the 26 codes above, in `ErrorCode` order. `describe_error_catalogue` is unchanged. |
+| `configuration_errors.py` | `~` Only `ConfigurationError`. Delete `ConfigurationFileNotFoundError`, `ConfigurationParseError` and `ConfigurationValidationError`. Its default hint: `"Fix the configuration named in the message."` |
+| `prompt_errors.py` | `~` Delete `PromptFormatError`. `PromptRenderError` hint: `"Pass every variable the template uses, and keep its includes static."` (no frontmatter). The module docstring drops every frontmatter mention. `PromptManifestError` hint: `"Fix the manifest JSON, or regenerate it with \`base-harness-prompts record\`."` |
+| `skill_errors.py` | `~` Delete `DuplicateSkillError`. |
+| `tool_errors.py` | `~` Delete `ToolDefinitionError`, `ToolConfigurationError`, `ToolTimeoutError` and `ToolFailureLimitExceededError`. `ToolExecutionError.default_hint` is model-facing, because its text goes to the model: `"Fix the arguments or try another approach, then call the tool again."` (set with WP-N2, which also drops the stale "used internally and in events" wording from the module docstring). |
+| `agent_errors.py` | `~` Delete `AgentConfigurationError`, `GateError`, `DelegationError`, `ThreadIdMutationError` and `RunContextError`. |
+| `structured_output_errors.py`, `checkpoint_errors.py` | **delete** |
+| `__init__.py` | `~` Re-export exactly the 26 classes, `HarnessError`, `ErrorCode`, `ERROR_CATALOGUE`, `ErrorCatalogueEntry` and `describe_error_catalogue`. |
 
-Tests check:
-- every `ErrorCode` member maps to exactly one class, and the class's `error_code`
-  matches;
-- every concrete class is in the catalogue;
-- `render()` and `to_record()` formats are correct;
-- `details` is immutable;
-- the hint falls back to `default_hint`.
+### Tests (`tests/unit/errors/`)
+- `test_errors_base_error.py`: 4 tests: `render` and `str`; the default hint; read-only
+  copied details; `HarnessError` itself cannot be raised.
+- `test_errors_copying_and_pickling.py`: 2 tests: a copy, deep copy and pickle keep the class,
+  message, hint and read-only details; notes survive.
+- `test_errors_import_order.py`: each low-layer package imports first in a fresh interpreter.
+- `test_errors_catalogue.py`: one test that the catalogue is complete (every `ErrorCode`
+  maps to one class whose code matches, and every concrete class appears once).
+- `test_errors_recoverable.py`: one test pinning the recoverable set to exactly
+  `{ToolExecutionError, ModelOutputTruncatedError, AgentIterationLimitError}`.
 
-## `types/`: shared custom types
+---
 
-| File | Contract |
+## types/ (layer 0) — unchanged
+
+Every file stays as it is. Only imports of deleted errors change. These are the custom
+types the user asked to keep (L8).
+
+Tests (`tests/unit/types/`): one file per module, one test per behaviour its docstring lists.
+They never test Python, Pydantic or the standard library, nor the same rule twice.
+
+---
+
+## config/ (layer 1): load and crash (L3)
+
+| File | Final contract |
 |---|---|
-| `identifiers.py` | NewTypes over `str`: `ThreadId`, `AgentName`, `ToolName`, `ToolCallIdentifier`, `ModelIdentifier`, `PromptName`, `SkillName`, `RunIdentifier`. Helpers: `new_thread_id() -> ThreadId` and `new_run_identifier() -> RunIdentifier` (uuid4 hex). `validate_agent_name(value: str) -> AgentName` and `validate_tool_name(value: str) -> ToolName` require `^[a-z][a-z0-9_]{0,63}$`, which suits Anthropic tool names and log keys; anything else raises `ConfigurationValidationError`. Also the Pydantic-annotated aliases `AgentNameField` and `ToolNameField` (`Annotated[str, AfterValidator(...)]`) for use in settings models. |
-| `usage.py` | `@dataclass(frozen=True, slots=True) class TokenUsage` with fields `input_tokens`, `output_tokens`, `cache_creation_input_tokens` and `cache_read_input_tokens` (all `int`, default 0, never negative). It also has: `__add__`; `total_input_tokens` (property: the sum of the three input fields); `ZERO` (class constant); `from_sdk_usage(usage: anthropic.types.Usage) -> TokenUsage` (treats `None` cache fields as 0); `to_dict() -> TokenUsageDict` (TypedDict); `from_dict(TokenUsageDict)`. `add_token_usage_dicts(left, right) -> TokenUsageDict` is a LangGraph reducer helper. |
-| `messages.py` | Aliases to the SDK types: `ConversationMessage = anthropic.types.MessageParam` and `ContentBlockParameter` (the union of the block param TypedDicts used). Constructors that return plain dicts: `user_text_message(text) -> ConversationMessage`; `tool_result_block(tool_call_identifier, content: str, *, is_error: bool) -> ToolResultBlockParam`; `user_tool_results_message(blocks: Sequence[ToolResultBlockParam], *, trailing_text: str \| None = None) -> ConversationMessage` (all results in **one** user message; an optional text block goes after them); `text_of_message(message) -> str` (concatenates the text blocks; for transcripts). There is no mutation helper: history is append-only. |
-| `tool_calls.py` | `@dataclass(frozen=True, slots=True) class ToolCall{tool_call_identifier: ToolCallIdentifier, tool_name: ToolName, arguments: Mapping[str, object]}` (arguments are wrapped in `MappingProxyType`). `tool_calls_in_message(message: ConversationMessage) -> tuple[ToolCall, ...]` extracts the `tool_use` blocks of an assistant message in order. |
-| `__init__.py` | Re-exports. |
+| `settings_base.py` | `~` `HarnessSettings(BaseModel)` and `HarnessDataModel(BaseModel)`, both `model_config = ConfigDict(strict=True, frozen=True, extra="forbid", hide_input_in_errors=True)`.
+The last flag keeps the raw `ValidationError` (with its field path) from printing the
+rejected value, which may be a secret pasted into the wrong field. **Delete** the `__pydantic_on_complete__` hook and every default check. A default is written once as `Field(default=..., description=...)`; a mapping default is `Field(default_factory=ImmutableMapping, ...)`. |
+| `frozen_mapping.py` | `~` `FrozenMapping[K, V]` is unchanged in behaviour. Delete the docstring paragraphs about default checking and replace them with: "an empty default is `Field(default_factory=ImmutableMapping)`". |
+| `settings_loading.py` | `R`. The only module that imports `yaml`. Four functions, each generic over `SettingsT: BaseModel` (PEP 695), listed below. **No** try/except anywhere in this module. |
+| `__init__.py` | `~` Re-export `HarnessSettings`, `HarnessDataModel`, `FrozenMapping`, `ImmutableMapping`, `validate_settings`, `validate_yaml_text`, `load_settings` and `load_packaged_settings`. |
 
-## `config/`: YAML loading and the settings base
+The four functions in `settings_loading.py`:
 
-**Rule (from the user): every config is validated by a Pydantic model and loaded through
-the shared loader functions below.**
-- This covers every YAML file in the library, `graphs` and `evals`, plus the YAML
-  frontmatter of prompts and skills and the eval suite and dataset files.
-- No other module imports `yaml` or calls `model_validate` on raw config data directly.
-  They call `load_settings`, `load_packaged_settings` or `parse_settings_text`.
-- An architecture test checks that `yaml` is imported only in `config/yaml_loading.py`.
+```python
+def validate_settings(data: object, settings_type: type[SettingsT]) -> SettingsT:
+    return settings_type.model_validate_json(json.dumps(data), strict=True)
 
-| File | Contract |
-|---|---|
-| `settings_base.py` | `class HarnessSettings(BaseModel)`, the base for every settings model in the library: `model_config = ConfigDict(frozen=True, extra="forbid", validate_default=True)`. No fields. Also `class HarnessDataModel(BaseModel)` with the same config, for frozen boundary data such as tool outputs and events stored as dicts. This is the only inheritance allowed for settings. |
-| `environment_interpolation.py` | `interpolate_environment(value: object, environment: Mapping[str, str]) -> object`. It walks dicts and lists and replaces `${env:NAME}` and `${env:NAME:-default}` inside strings. A whole-string placeholder becomes the raw value; placeholders inside a longer string are substituted. A missing variable with no default raises `EnvironmentVariableMissingError` (details: the variable name and the YAML path). `$${` escapes a literal `${`. The environment is injected; tests never read `os.environ`. |
-| `yaml_loading.py` | `load_yaml_mapping(path: Path) -> dict[str, object]` uses `yaml.safe_load` with UTF-8 (a BOM is tolerated). It raises `ConfigurationFileNotFoundError` for a missing file, and `ConfigurationParseError` for invalid YAML or a non-mapping root (details include line and column when available). An empty file gives `{}`. `load_packaged_yaml_mapping(package: str, resource_path: str) -> dict[str, object]` reads through `importlib.resources`, so packaged configs work from wheels. `parse_yaml_mapping_text(text: str, *, source_description: str) -> dict[str, object]` follows the same rules for in-memory text, such as frontmatter. `parse_yaml_sequence_text(text, *, source_description) -> list[object]` handles list-rooted documents, such as eval datasets. These four functions are the **only** YAML parsing in the codebase. |
-| `deep_merge.py` | `deep_merge(base: Mapping[str, object], override: Mapping[str, object]) -> dict[str, object]`. Mappings merge recursively. Lists and scalars from `override` replace those in `base`. An explicit `None` replaces the value. Inputs are never mutated, and the output shares no mutable containers with the inputs. |
-| `settings_loading.py` | `load_settings(path: Path, settings_type: type[SettingsT], *, overrides: Mapping[str, object] \| None = None, environment: Mapping[str, str] \| None = None) -> SettingsT`. It loads the YAML, interpolates the environment (default `os.environ`), deep-merges the overrides, validates, and converts `ValidationError` into `ConfigurationValidationError` (with the file path and each field path). `load_packaged_settings(package, resource_path, settings_type, *, overrides=None, environment=None)` does the same for packaged resources. `validate_settings(data: Mapping, settings_type, *, source_description: str) -> SettingsT` is the shared validation step. `parse_settings_text(text: str, settings_type, *, source_description: str, environment=None) -> SettingsT` parses YAML text (frontmatter), interpolates, and validates. `validate_settings_sequence(items: Sequence[object], item_type, *, source_description) -> tuple[SettingsT, ...]` reports each failing item's index. `SettingsT = TypeVar bound to BaseModel`. Every function raises only `ConfigurationError` subclasses, with the source and the field path. |
-| `__init__.py` | Re-exports. |
+def validate_yaml_text(text: str, settings_type: type[SettingsT]) -> SettingsT:
+    return validate_settings(yaml.safe_load(text), settings_type)
 
-Tests cover:
-- interpolation edge cases: nested, partial, default, escape and missing variables;
-- deep-merge non-mutation;
-- BOM and CRLF YAML;
-- the error message for invalid YAML;
-- validation errors naming the field paths;
-- packaged loading via a test package resource.
+def load_settings(path: Path, settings_type: type[SettingsT]) -> SettingsT:
+    return validate_yaml_text(path.read_text(encoding="utf-8"), settings_type)
+
+def load_packaged_settings(package: str, resource_name: str,
+                           settings_type: type[SettingsT]) -> SettingsT:
+    text = importlib.resources.files(package).joinpath(resource_name).read_text(encoding="utf-8")
+    return validate_yaml_text(text, settings_type)
+```
+
+The docstring states:
+- that every error propagates raw, for example: read errors (`FileNotFoundError`,
+  `PermissionError`, `UnicodeDecodeError`), package import errors (`ModuleNotFoundError`),
+  `yaml.YAMLError`, `TypeError` (from `json.dumps`, for example a YAML date) and
+  `pydantic.ValidationError`;
+- that strict JSON mode accepts a string for an enum or `Path` and an array for a tuple,
+  and rejects any other type mismatch;
+- that `yaml.safe_load` follows YAML 1.1 and is used as is: `yes`/`on`/`off` load as
+  booleans, `010` as octal, `1:30` as sexagesimal, a repeated key keeps its last value,
+  and `json.dumps` turns non-string keys into strings. Quote a value to keep it a string.
+
+**Delete:** `yaml_loading.py`, `yaml_scalar_spellings.py`, `json_compatibility.py`,
+`default_checks.py`, `validation_paths.py`, `validation_reasons.py`,
+`validation_failures.py`, `configuration_files.py` and `settings_updates.py`.
+
+**Importers (WP-L1 runs after L2–L5, which already stopped using the deleted names):**
+- Fix any remaining caller of the deleted functions, moving it to the four above.
+- Every caller of `updated_settings(model, changes)` uses `model.model_copy(update=changes)`.
+  The values always come from already-validated settings.
+- Every `Field(default=ImmutableMapping())` becomes `Field(default_factory=ImmutableMapping)`.
+- (The architecture test rule that banned `model_copy(update=` was already deleted with WP-L3a, the first user of `model_copy(update=`.)
+- `types/`: `InvocationIdentifier`, `new_invocation_identifier` and `validate_agent_name` are
+  gone (nothing calls them), and `messages.py` / `tool_calls.py` read plain block dicts only.
+- `types/identifiers.py`: the `validate_*` functions raise `ConfigurationError` in place of
+  `ConfigurationValidationError`. Its docstring sentence about "the config loaders then
+  turn it into a `ConfigurationValidationError`" becomes "the `ValidationError`
+  propagates raw (L3)".
+- Callers of the old `validate_settings(data, type, source_description=...)` drop
+  `source_description`. A test that expected `ConfigurationValidationError` from settings
+  validation expects `pydantic.ValidationError` and reads the field from
+  `error.errors()[0]["loc"]`: `tests/unit/providers/test_providers_settings.py` and
+  `tests/unit/types/test_types_enumerations.py`. A test of a `validate_*` function in
+  `tests/unit/types/` expects `ConfigurationError`.
+- The root `src/base_harness/__init__.py` docstring:
+  - the `config` line reads "``config``: load-and-crash settings loading
+    (``load_settings``, ``load_packaged_settings``, ``validate_yaml_text``,
+    ``validate_settings``), ``FrozenMapping`` and the settings bases";
+  - the `skills, structured_output` line reads "``skills``: Claude-Code-style skills";
+  - the `composition` line reads "``composition``: ``open_harness``, the composition root".
+- `tests/architecture/test_architecture_imports.py`, the import layer table (blueprint §2):
+  - delete the `"structured_output": 4` entry;
+  - the `yaml` restriction allows only `src/base_harness/config/settings_loading.py`;
+  - the `harness_graphs` rule becomes
+    `("base_harness.testing", ("graphs/src/",), ())`: graphs source never imports the
+    fake server, though graphs tests may;
+  - update the docstring sentences for these three rules. Change nothing else.
+
+### Tests (`tests/unit/config/`)
+Delete every file except `test_config_frozen_mapping_fields.py`, which you keep and trim
+to the behaviour of `FrozenMapping` as a model field. Write `test_config_settings_loading.py` with exactly these 5
+tests:
+1. a valid YAML file loads into a frozen model, with an enum from a string and a tuple
+   from a list;
+2. an unknown key raises `pydantic.ValidationError` (parametrised over `HarnessSettings`
+   and `HarnessDataModel` subclasses, which pins both bases' strict, frozen config);
+3. `"3"` for an int field raises `pydantic.ValidationError` (strict);
+4. a missing file raises `FileNotFoundError`;
+5. a packaged resource loads through `load_packaged_settings`.

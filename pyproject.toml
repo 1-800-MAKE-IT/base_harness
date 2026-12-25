@@ -1,17 +1,18 @@
 [project]
 name = "base-harness"
 version = "0.1.0"
-description = "Reusable, production-ready agent building blocks in vanilla LangGraph for Claude models on Amazon Bedrock."
+description = "Reusable, production-ready agent building blocks in vanilla LangGraph for Claude models through the Anthropic API or Amazon Bedrock."
 readme = "README.md"
 authors = [{ name = "1-800-MAKE-IT" }]
 requires-python = ">=3.13"
 dependencies = [
-    "anthropic[bedrock]>=2.20.0",
-    "jinja2>=3.1.6",
-    "langgraph>=1.3.3",
-    "langgraph-checkpoint-sqlite>=3.2.0",
-    "pydantic>=2.14.4",
-    "pyyaml>=6.0.4",
+    "anthropic[bedrock]>=2.20.0,<3",
+    "jinja2>=3.1.6,<4",
+    "langchain-core>=1.9.4,<2",
+    "langgraph>=1.3.3,<2",
+    "langgraph-checkpoint-sqlite>=3.2.0,<4",
+    "pydantic>=2.14.4,<3",
+    "pyyaml>=6.0.4,<7",
 ]
 
 [project.scripts]
@@ -52,6 +53,8 @@ dev = [
 line-length = 100
 target-version = "py313"
 src = ["src", "graphs/src", "evals/src", "tests", "graphs/tests", "evals/tests"]
+# The contracts' code blocks are pseudo-code specifications, never formatted.
+extend-exclude = ["docs"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "N", "UP", "B", "A", "C4", "SIM", "RUF", "D", "PT", "RET", "ARG", "PL"]
@@ -76,7 +79,7 @@ python_version = "3.13"
 strict = true
 plugins = ["pydantic.mypy"]
 mypy_path = ["src", "graphs/src", "evals/src"]
-files = ["src", "graphs/src", "evals/src", "tests", "graphs/tests", "evals/tests"]
+files = ["src", "graphs/src", "evals/src", "tests", "graphs/tests", "evals/tests", "conftest.py"]
 explicit_package_bases = true
 warn_unreachable = true
 
@@ -94,7 +97,7 @@ addopts = ["--import-mode=importlib", "--strict-markers", "-ra"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
-    "live: calls the real Amazon Bedrock API (skipped unless BASE_HARNESS_LIVE_TESTS=1 and AWS credentials are configured)",
+    "live: calls a real provider, the Anthropic API or Amazon Bedrock (skipped unless BASE_HARNESS_LIVE_TESTS=1; see the root conftest.py)",
     "slow: starts subprocesses or servers",
 ]
 

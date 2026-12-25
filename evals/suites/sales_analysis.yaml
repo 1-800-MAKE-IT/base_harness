@@ -1,0 +1,25 @@
+# Golden dataset and judge for the sales analysis workflow: one EvalSuiteSettings document
+# (evals/src/harness_evals/suite_settings.py). The facts are computed from the sample
+# database (graphs/src/harness_graphs/sample_database.py).
+cases:
+  - case_id: region_most_units
+    question: Which region sold the most units in total?
+    expected_facts:
+      - The south region sold the most units, 188 in total.
+      - The north region sold 160 units and the east region sold 156.
+  - case_id: revenue_change
+    question: How did total revenue change from January to February 2026?
+    expected_facts:
+      - January 2026 revenue was 28884.50.
+      - February 2026 revenue was 34934.50.
+      - Revenue rose by 6050.00 from January to February.
+  - case_id: top_category
+    question: Which product category earned the most revenue?
+    expected_facts:
+      - Furniture earned the most revenue, 41418.00.
+      - Electronics was second, with 16492.00.
+judge:
+  name: judge
+  description: Scores a sales report against the expected facts.
+  model: {model_identifier: claude-sonnet-5-6}
+  system_prompt: judge_system

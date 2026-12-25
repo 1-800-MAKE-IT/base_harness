@@ -1,317 +1,432 @@
-# Contracts: `structured_output/`, `agents/` (WP7, WP8), `composition/` (WP8)
+# Contracts: `agents/` (WP-N4) and `composition/` (WP-N5)
 
-**The user's requirement: agents are building blocks for LangGraph workflows, not only
-chatbots.**
-- **Every** agent, the supervisor included, ends each run with output validated by a
-  Pydantic model named in its config.
-- An agent may also declare a Pydantic **input** model.
-- Any agent can become a node in a parent workflow (`agents/workflow_node.py`).
+Read `docs/blueprint.md` §1 first. Implement exactly this. Nothing else.
 
-LangGraph facts (`.scratch/research/langgraph-semantics.md`):
-- Nodes get `config: RunnableConfig` injected by parameter name.
-- A child graph invoked inside a node with that node's config uses the parent's saver,
-  or none. With `compile(checkpointer=None)` it starts fresh on every call, under the
-  namespace `node:<task_id>`. Calling the same child twice in one node is safe.
-- State values must be plain JSON data (strict msgpack).
-- Set `recursion_limit` explicitly (the default is 10007).
-- `GraphRecursionError` is importable from `langgraph.errors`.
+**The brief's four agents, with one engine:**
 
----
-
-## `structured_output/` (WP7, layer 4: imports `tools`, `models`, `prompts` and below)
-
-| File | Contract |
+| Brief | Built as |
 |---|---|
-| `model_reference.py` | `ModelReference = Annotated[type[BaseModel], ...]`, a Pydantic field type that accepts either an import string `"package.module:ClassName"` (resolved with `importlib`) or a class object. It validates that the target is a `BaseModel` subclass and that `build_input_schema(model)` succeeds, otherwise raising `OutputModelError` (as a Pydantic error inside settings validation). It serialises back to `"module:qualname"`. Config is trusted code, like tool modules: document this. |
-| `output_settings.py` | `class StructuredOutputSettings(HarnessSettings)` with fields: `emit_tool_name: ToolNameField = "emit_output"`; `emit_tool_description: str = "Submit your final answer. Call this exactly once, alone, when the task is complete. The arguments must match the schema exactly."`; `max_invalid_attempts: int = 3` (`>= 1`), invalid emits per turn before failing; `max_missing_attempts: int = 2` (`>= 1`), the turns that end without any tool call before failing; `strict_schema: bool = False`. |
-| `emit_tool.py` | `build_emit_tool_definition(output_model, settings) -> ToolParam` uses the output model's JSON schema (`tools.tool_schema.build_input_schema`) and sets `strict` only when `settings.strict_schema`. When strict is set and `check_strict_compatibility` returns problems, it raises `OutputModelError` listing them. `find_emit_calls(calls: Sequence[ToolCall], settings) -> tuple[ToolCall, ...]`. |
-| `output_validation.py` | `@dataclass(frozen=True) class AcceptedOutput{model_instance: BaseModel, json_data: dict[str, object]}` (`model_dump(mode="json")`). `@dataclass(frozen=True) class RejectedOutput{feedback: str}`. `validate_emitted_output(arguments: Mapping, output_model) -> AcceptedOutput \| RejectedOutput`. Feedback comes from `tools.validation_feedback.format_validation_feedback(subject="emit_output arguments")`. It never raises for model mistakes. |
-| `output_messages.py` | `render_missing_output_reminder(prompt_library, *, emit_tool_name, attempt_number, max_attempts) -> RenderedPrompt` renders `structured_output_missing_reminder`. `render_invalid_output_feedback(prompt_library, *, feedback, attempt_number, max_attempts) -> RenderedPrompt` renders `structured_output_invalid_feedback`. Both templates ship in `prompt_templates/`, so these texts are versioned prompts. |
-| `structured_completion.py` | `class StructuredCompletion`, a reusable **non-graph** loop for one-shot structured calls (the gate verifier, the eval judges). Constructor: `(model_client: ModelClient, prompt_library: PromptLibrary, events: EventDispatcher)`. `async complete(*, agent_path, model_settings, system_prompt: RenderedPrompt, user_text: str, output_model: type[OutputT], settings: StructuredOutputSettings) -> StructuredCompletionResult[OutputT]`. Details below the table. |
-| `__init__.py` | Re-exports. |
+| ReAct with structured output | `ReactAgent` |
+| Gated ReAct | `GatedReactAgent`: the same loop plus one gate node. The verifier is **one single model call** with structured output (L10). |
+| Supervisor with a ReAct subagent | `SupervisorAgent(subagents=[a ReactAgent])` |
+| Supervisor with a gated subagent | `SupervisorAgent(subagents=[a GatedReactAgent])` |
 
-**`StructuredCompletion.complete` behaviour.**
-- It sends one request offering **only** the emit tool. An invalid or missing emit
-  appends the assistant message plus the feedback or reminder (append-only) and retries.
-  A valid emit returns immediately; no final `tool_result` is needed because the
-  conversation is discarded.
-- Exhausting either limit raises `StructuredOutputAttemptsExhaustedError`, with the last
-  feedback in its details.
-- `StructuredCompletionResult` is frozen: `output: OutputT`, `usage: TokenUsage`,
-  `model_call_count: int` and `prompt_version_labels: tuple[str, ...]`.
+All three classes wrap one `AgentLoop` (composition, not inheritance). A subagent is a
+separate compiled graph with its own `AgentState` (L4). Every agent ends with output
+validated by its Pydantic `output_model`, which is injected in code (L9).
+
+`agents/` is layer 5. It imports every lower package and `langgraph`.
+
+Conventions for every module below:
+- every event's `occurred_at` is `time.time()`; durations use `time.perf_counter()`;
+- `context` is `read_run_context(config)`, and every event's scope is `scope_of(context)`;
+- previews go through `parts.dependencies.events.preview(...)`;
+- the calls of a message are `tool_calls_in_message(message)`.
+
+Types edit in this WP (`~`): `types/messages.user_tool_results_message` loses its unused
+`trailing_text` parameter (nothing in the design passes it). Update
+`tests/unit/types/test_types_messages.py` to match: delete the trailing-text test and the
+parametrisation of the empty-results test.
 
 ---
 
-## `agents/` (WP7: state, nodes, ReAct and gated; WP8: supervisor, delegation, factory)
+## The loop
 
-### Settings (`agent_settings.py`, `gate_settings.py`, `supervisor_settings.py`)
-
-These are the settings models. Every one is a `HarnessSettings` (frozen,
-`extra="forbid"`).
-
-```python
-class AgentPromptSettings:
-    system_template: PromptName = "react_agent_system"
-    task_template: PromptName | None = None        # renders structured input into the task message
-    variables: Mapping[str, str] = {}              # static extra template variables (frozen prompt)
-
-class ReactAgentSettings:
-    kind: Literal["react"] = "react"
-    name: AgentNameField
-    role_description: str                           # non-empty; used in prompts and delegation tool text
-    output_model: ModelReference                    # REQUIRED for every agent
-    input_model: ModelReference | None = None
-    model: ModelSettings
-    prompts: AgentPromptSettings = AgentPromptSettings()
-    tools: tuple[ToolBindingSettings, ...] = ()
-    tool_execution: ToolExecutionSettings = ToolExecutionSettings()
-    structured_output: StructuredOutputSettings = StructuredOutputSettings()
-    skills: tuple[SkillName, ...] = ()              # selected from the runtime's SkillCatalogue
-    max_model_calls: int = 25                       # per turn, >= 1
-
-class GateSettings:
-    model: ModelSettings
-    review_criteria: tuple[str, ...]                # >= 1 item; rendered into the verifier prompt
-    system_template: PromptName = "gate_verifier_system"
-    request_template: PromptName = "gate_verifier_request"
-    feedback_template: PromptName = "gate_feedback"
-    transcript_max_characters: int = 40_000         # >= 1000
-    structured_output: StructuredOutputSettings = StructuredOutputSettings(emit_tool_name="emit_verdict")
-
-class GatedReactAgentSettings:
-    kind: Literal["gated_react"]
-    agent: ReactAgentSettings
-    gate: GateSettings
-
-class DelegationSettings:
-    subagent: AgentSettings                         # recursive discriminated union (nested supervisors allowed)
-    tool_name: ToolNameField | None = None          # default: f"delegate_to_{subagent name}"
-    tool_description: str | None = None             # default: built from subagent.role_description
-
-class SupervisorAgentSettings:
-    kind: Literal["supervisor"]
-    agent: ReactAgentSettings                       # the supervisor's own loop (incl. its output_model)
-    delegations: tuple[DelegationSettings, ...]     # >= 1; unique tool names, unique subagent names
-    gate: GateSettings | None = None                # a supervisor may itself be gated (composition)
-
-AgentSettings = Annotated[ReactAgentSettings | GatedReactAgentSettings | SupervisorAgentSettings,
-                          Field(discriminator="kind")]
+```
+START → call_model → execute_tools ─┬─ output set ────────→ END
+              ↑                     ├─ candidate set ─────→ gate ─┬─ approved → END
+              └─────────────────────┴─ otherwise ─────────────────┴─ rejected → call_model
 ```
 
-Validators:
-- agent names are unique across a whole settings tree (checked in the factory);
-- tool names inside one agent are unique, including `emit_output`, `load_skill` and the
-  delegation tools (checked in assembly with `AgentConfigurationError`).
-
-### State (`agent_state.py`, `state_reducers.py`)
-
+### `agent_state.py` (+, target 50 lines)
 ```python
-class AgentState(TypedDict, total=False):        # plain JSON values only
-    messages: Annotated[list[ConversationMessage], append_messages]   # append-only, across turns
-    turn_task_text: str
-    turn_start_index: int                         # len(messages) before this turn's task message
-    model_call_count: int                         # per turn
-    tool_call_count: int                          # per turn
-    invalid_output_count: int                     # per turn
-    missing_output_count: int                     # per turn
-    consecutive_tool_failure_count: int           # per turn
-    pending_tool_result_blocks: list[dict]        # ALL result blocks of the emitting message, in call order,
-                                                  # held back while a candidate awaits gate/finalize; the emit
-                                                  # block's content is a placeholder that gate/finalize replace
-                                                  # by building a NEW list (never mutating)
-    pending_emit_tool_call_identifier: str | None # tool_use id of the accepted emit call
-    candidate_output: dict | None
-    gate_run_count: int                           # per turn; 0 or 1, never more
-    gate_verdict: dict | None                     # GateVerdict JSON
-    final_output: dict | None
-    usage: TokenUsageDict                         # per turn; written by one node per superstep
-    prompt_version_labels: list[str]
+class AgentState(TypedDict):          # plain JSON values only
+    messages: Annotated[list[ConversationMessage], operator.add]   # append-only
+    model_call_count: int
+    usage: TokenUsageDict             # this invocation's own model calls
+    candidate_output: dict[str, object] | None   # accepted emit awaiting the gate
+    gate_has_run: bool
+    output: dict[str, object] | None  # the final validated output (JSON)
 
-class AgentInput(TypedDict):
-    task_text: str
+def initial_agent_state(task: str) -> AgentState
+    # messages=[user_text_message(task)], model_call_count=0, usage=TokenUsage().to_dict(),
+    # candidate_output=None, gate_has_run=False, output=None
 ```
 
-`append_messages(existing, new) -> list` returns `existing + new` and never edits
-existing items.
+### `agent_settings.py` (+, target 70 lines)
+```python
+class AgentSettings(HarnessSettings):
+    name: AgentNameField = Field(description="Unique agent name; also the RunSettings override key.")
+    description: str = Field(min_length=1, description="What the agent does; used in its prompt and in delegation tool text.")
+    model: ModelSettings = Field(description="The agent's model settings.")
+    system_prompt: PromptName = Field(description="Template name of the system prompt.")
+    prompt_variables: FrozenMapping[str, str] = Field(default_factory=ImmutableMapping, description="Extra static template variables.")
+    tools: tuple[ToolBindingSettings, ...] = Field(default=(), description="Registered tools bound to this agent.")
+    skills: tuple[SkillName, ...] = Field(default=(), description="Skills selected from the skills directory.")
+    max_model_calls: int = Field(default=20, ge=1, description="Model calls per invocation; bounds self-healing too.")
 
-### The turn lifecycle (nodes; one file each)
+class GateSettings(HarnessSettings):
+    model: ModelSettings = Field(description="The model settings of the single verifier call.")
+    system_prompt: PromptName = Field(description="Template of the verifier's system prompt.")
+    review_prompt: PromptName = Field(description="Template of the verifier's one user message.")
+    transcript_max_characters: int = Field(default=40000, ge=1000, description="Transcript length shown to the verifier.")
+```
 
-| File | Contract |
+### `agent_result.py` (+, target 40 lines)
+`@dataclass(frozen=True, slots=True) class AgentResult[OutputT: BaseModel]`, with fields:
+- `agent_name: AgentName`;
+- `output: OutputT`;
+- `output_json: dict[str, object]`;
+- `usage: TokenUsage` (own calls only; per-run totals are in `MetricsRegistry`);
+- `model_call_count: int`;
+- `prompt_version_labels: tuple[str, ...]` (the system prompt's, then the gate's);
+- `git_commit: str | None`.
+
+### `agent_protocol.py` (+, target 30 lines)
+```python
+class Agent(Protocol):
+    @property
+    def name(self) -> AgentName: ...
+    @property
+    def description(self) -> str: ...
+    async def run(self, task: str, config: RunnableConfig) -> AgentResult[Any]: ...
+```
+
+### `agent_dependencies.py` (+, target 40 lines)
+`@dataclass(frozen=True, slots=True) class AgentDependencies`, with fields:
+- `model_client: ClaudeModelClient`;
+- `prompts: PromptLibrary`;
+- `tool_registry: ToolRegistry`;
+- `provided_tool_configurations: Mapping[ToolName, BaseModel]`;
+- `skills: Mapping[SkillName, Skill]`;
+- `events: EventDispatcher`;
+- `git_commit: str | None` (the application's commit).
+
+### `emit_output.py` (+, target 40 lines)
+- `EMIT_OUTPUT_TOOL_NAME: Final = ToolName("emit_output")`.
+- `emit_output_tool_parameter(output_model) -> ToolParam` is `tool_parameter_for(EMIT_OUTPUT_TOOL_NAME, EMIT_OUTPUT_DESCRIPTION, output_model)`.
+- `EMIT_OUTPUT_DESCRIPTION = "Submit your final answer. Call this alone, exactly once, when the task is complete. The arguments must match the schema exactly."`.
+
+### `gate.py` (+, target 40 lines)
+- `class GateVerdict(HarnessDataModel)`, with fields:
+  - `approved: bool = Field(description="True only if the output fully completes the task.")`;
+  - `feedback: str = Field(description="Concrete fixes when not approved; may be empty when approved.")`.
+- `@dataclass(frozen=True, slots=True) class Gate{settings: GateSettings, system_prompt: RenderedPrompt}`.
+  - `GatedReactAgent` builds it.
+  - `system_prompt` is rendered once, with the reviewed agent's `agent_name` and
+    `description`.
+
+### `transcript.py` (+, target 70 lines)
+`render_transcript(messages: Sequence[ConversationMessage], *, max_characters: int) -> str`
+writes one line per block, joined with `"\n"`:
+- a message whose content is a string gives one `USER: <text>` or `ASSISTANT: <text>` line;
+- a `text` block gives `USER: <text>` or `ASSISTANT: <text>`, by the message's role;
+- a `tool_use` block gives `TOOL CALL <name> <json.dumps(input, sort_keys=True)>`;
+- a `tool_result` block gives `TOOL RESULT: <content>`, or `TOOL RESULT (error): <content>`
+  when `is_error` is true (the library's tool results always hold string content);
+- `thinking` and `redacted_thinking` blocks are skipped. When the result is longer than `max_characters`, it keeps
+the **last** `max_characters` characters, prefixed with
+`"[earlier transcript truncated]\n"`.
+
+### `loop_parts.py` (+, target 40 lines)
+`@dataclass(frozen=True, slots=True) class LoopParts` holds what the nodes need:
+- `settings: AgentSettings`;
+- `output_model: type[BaseModel]`;
+- `system_prompt: RenderedPrompt`;
+- `tools: Mapping[ToolName, AgentTool]`;
+- `tool_parameters: tuple[ToolParam, ...]`;
+- `gate: Gate | None`;
+- `dependencies: AgentDependencies`.
+
+Plus two helpers:
+- `scope_of(context: RunContext) -> EventScope` returns
+  `EventScope(context.thread_id, context.run_identifier, context.agent_path)`;
+- `effective_max_model_calls(settings: AgentSettings, context: RunContext) -> int` returns
+  the run's `max_model_calls` override for this agent if it is not `None`, otherwise
+  `settings.max_model_calls`. It is the only place that decides the call cap.
+
+Every node builder returns `Callable[..., Awaitable[dict[str, object]]]`: LangGraph's
+`add_node` protocols name their parameters, so mypy rejects a positional `Callable`.
+
+### `model_node.py` (+, target 80 lines)
+`build_model_node(parts) -> async node(state: AgentState, config: RunnableConfig) -> dict`
+does these steps in order:
+1. `context = read_run_context(config)` and
+   `overrides = context.run_settings.overrides_for(parts.settings.name)`.
+2. `max_calls = effective_max_model_calls(parts.settings, context)`. If `state["model_call_count"] >= max_calls`, raise
+   `AgentIterationLimitError(f"{name} reached its cap of {max_calls} model calls.", hint="Raise max_model_calls, or simplify the task.")`.
+3. `model_settings = parts.settings.model.model_copy(update=<model_identifier and effort from overrides, each only if not None>)`.
+4. `response = await parts.dependencies.model_client.call(ModelRequest(scope_of(context), model_settings, parts.system_prompt.text, tuple(state["messages"]), parts.tool_parameters, context.budget))`.
+5. Return `{"model_call_count": +1, "usage": (TokenUsage.from_dict(state["usage"]) + response.usage).to_dict()}`.
+   Add `"messages": [response.message]` **only if** its content is not empty: an empty
+   assistant message is never appended.
+
+### `tools_node.py` (+, target 120 lines)
+Fixed texts:
+- `REMINDER_TEXT = "You have not called emit_output. Call emit_output alone with your final answer."`;
+- `EMIT_ALONE_TEXT = "emit_output must be called alone, after you have read the other tool results."`;
+- `ACCEPTED_TEXT = "Output accepted."`.
+
+`build_tools_node(parts) -> async node(state, config) -> dict` decides on the last
+message:
+1. The last message is not an assistant message (the empty response was not appended),
+   or it has no tool calls: return `{"messages": [user_text_message(REMINDER_TEXT)]}`.
+2. `emit_output` appears together with other calls, or more than once:
+   - run the other calls with `execute_tool_calls`;
+   - answer each emit call with `tool_result_block(id, EMIT_ALONE_TEXT, is_error=True)`;
+   - return one user message holding all the results, in the original call order.
+3. Exactly one `emit_output`, alone: `validate_tool_arguments(arguments, parts.output_model)`.
+   - Invalid (feedback string): emit `StructuredOutputRejected(feedback_preview=preview(feedback))`,
+     and return one user message with `tool_result_block(id, feedback, is_error=True)`.
+   - Valid: `output_json = model.model_dump(mode="json", by_alias=True, round_trip=True)`, the
+     form the same model accepts back (aliases kept, computed fields left out), and emit
+     `StructuredOutputAccepted(output_model_name=parts.output_model.__name__)`. Then:
+     - if `parts.gate` is set and `not state["gate_has_run"]`, return
+       `{"candidate_output": output_json}`;
+     - otherwise return
+       `{"messages": [user_tool_results_message([tool_result_block(id, ACCEPTED_TEXT, is_error=False)])], "output": output_json}`.
+4. Otherwise: `blocks = await execute_tool_calls(calls, parts.tools, config=config, events=..., scope=scope_of(context))`,
+   and return `{"messages": [user_tool_results_message(blocks)]}`.
+
+### `gate_node.py` (+, target 80 lines)
+`build_gate_node(parts) -> async node(state, config) -> dict` does these steps in order:
+1. `emit_call` is the single `emit_output` call of the last message; `task` is
+   `text_of_message(state["messages"][0])`.
+2. `review = prompts.render(gate.settings.review_prompt, {"task": task, "transcript": render_transcript(state["messages"], max_characters=gate.settings.transcript_max_characters), "candidate_output_json": json.dumps(state["candidate_output"], indent=2, sort_keys=True)})`.
+3. **One single model call**, with no tools and no loop:
+   ```python
+   ModelRequest(scope_of(context), gate.settings.model, gate.system_prompt.text,
+                (user_text_message(review.text),), (), context.budget,
+                output_schema=GateVerdict.model_json_schema())
+   ```
+   sent with `model_client.call`. Run overrides do not apply to the gate.
+4. `verdict = GateVerdict.model_validate_json(text_of_message(response.message), strict=True)`.
+   A `ValidationError` raises `ModelResponseInvalidError("The gate verdict did not match its schema.")`
+   from it. This should not happen: structured outputs constrain the reply to the
+   schema.
+5. Emit `GateVerdictIssued(approved=verdict.approved, feedback_preview=preview(verdict.feedback))`.
+6. The update always includes:
+   - `"usage": (TokenUsage.from_dict(state["usage"]) + response.usage).to_dict()`;
+   - `"candidate_output": None`;
+   - `"gate_has_run": True`.
+   The gate call does not count towards `max_model_calls`.
+7. `result_text` is `ACCEPTED_TEXT` if approved (and the update adds
+   `"output": state["candidate_output"]`); if rejected it is
+   `f"A reviewer rejected this output. Feedback: {verdict.feedback}\nRevise your work and call emit_output again."`.
+8. In both cases the update adds
+   `"messages": [user_tool_results_message([tool_result_block(emit_call.tool_call_identifier, result_text, is_error=not verdict.approved)])]`.
+
+### `graph_builder.py` (+, target 70 lines)
+- Node names: `CALL_MODEL = "call_model"`, `EXECUTE_TOOLS = "execute_tools"`,
+  `GATE = "gate"`.
+- `route_after_tools(state) -> str`: `END` if `output` is not None; `GATE` if
+  `candidate_output` is not None; otherwise `CALL_MODEL`.
+- `route_after_gate(state) -> str`: `END` if `output` is not None, otherwise
+  `CALL_MODEL`.
+- `build_agent_graph(parts) -> CompiledStateGraph`: `StateGraph(AgentState)`, with the
+  edges in the diagram. The gate node and its route exist only when `parts.gate` is set.
+  It compiles with `checkpointer=None` (a nested agent uses the parent's saver) and
+  `name=parts.settings.name`.
+- `recursion_limit_for(max_model_calls: int) -> int` returns `3 * max_model_calls + 5`.
+  This is a backstop only: the call cap raises first.
+
+### `agent_loop.py` (+, target 150 lines)
+```python
+class AgentLoop[OutputT: BaseModel]:
+    def __init__(self, *, settings: AgentSettings, agent_kind: Literal["react", "gated_react", "supervisor"],
+                 output_model: type[OutputT], dependencies: AgentDependencies,
+                 extra_tools: Sequence[AgentTool] = (), gate: Gate | None = None) -> None
+    async def run(self, task: str, config: RunnableConfig) -> AgentResult[OutputT]
+```
+The constructor builds everything once:
+1. `bind_tools(settings.tools, registry, provided_configurations=...)`.
+2. The selected skills come from `dependencies.skills`, in `settings.skills` order. An
+   unknown name raises
+   `SkillNotFoundError(f"Agent {settings.name} selects the unknown skill '{name}'.", details={"available_skills": ", ".join(sorted(dependencies.skills))})`.
+   If any are selected, add `LoadSkillTool(skills)`.
+3. Add `extra_tools`. A repeated name raises
+   `DuplicateToolError(f"Agent {settings.name} has two tools named '{name}'.")`; a tool
+   named `emit_output` raises
+   `DuplicateToolError(f"The tool name '{EMIT_OUTPUT_TOOL_NAME}' is reserved for the output.")`.
+4. `tool_parameters` is the tools' parameters sorted by name, then
+   `emit_output_tool_parameter(output_model)` last.
+5. `system_prompt = prompts.render(settings.system_prompt, {**settings.prompt_variables, "agent_name": settings.name, "description": settings.description, "skills_index": skills_index_text(skills)})`.
+6. `self._graph = build_agent_graph(LoopParts(...))`.
+
+`run` does these steps in order:
+1. `max_calls = effective_max_model_calls(settings, read_run_context(config))`.
+2. `child = child_runnable_config(config, agent_name=settings.name, recursion_limit=recursion_limit_for(max_calls))`,
+   then `scope = scope_of(read_run_context(child))`.
+3. It emits `AgentRunStarted`, with:
+   - `agent_kind`;
+   - `task_preview=events.preview(task)`;
+   - `prompt_version_labels`: the system prompt's label, then for a gated agent the gate's
+     `system_prompt.version_label` and `prompts.version_label(gate.settings.review_prompt)`;
+   - `git_commit=dependencies.git_commit`;
+   - `run_label=context.run_settings.run_label` and `run_tags=context.run_settings.tags`.
+4. `final` starts as `initial_agent_state(task)` and becomes each state of
+   `self._graph.astream(final, child, stream_mode="values")` in turn, then
+   `output = output_model.model_validate_json(json.dumps(final["output"]), strict=True)`, in
+   one `try`. Any exception, a cancellation included, is re-raised unchanged.
+5. A `finally` emits the one `AgentRunFinished`: `outcome`, `final`'s call count and usage,
+   the duration from just before the stream, and `error_code`: `None` on success,
+   `str(error.error_code)` for a `HarnessError`, otherwise `type(error).__name__`. The call
+   that ended a failed run, even a billed one such as a refusal, is not in `final`: its own
+   model-call event has its usage.
+6. It returns `AgentResult(name, output, final["output"], TokenUsage.from_dict(final["usage"]), final["model_call_count"], <the labels of step 3>, dependencies.git_commit)`.
+
+### The three agent classes (+, each target 50 lines)
+Each has `name`, `description` and `run`, and delegates to its `AgentLoop`.
+- `react_agent.py`: `ReactAgent[OutputT](settings: AgentSettings, *, output_model, dependencies)`.
+- `gated_react_agent.py`: `GatedReactAgent[OutputT](settings, gate_settings: GateSettings, *, output_model, dependencies)`.
+  It builds
+  `Gate(gate_settings, prompts.render(gate_settings.system_prompt, {"agent_name": settings.name, "description": settings.description}))`
+  and passes it to the loop.
+- `supervisor_agent.py`: `SupervisorAgent[OutputT](settings, *, subagents: Sequence[Agent], output_model, dependencies)`.
+  An empty `subagents` raises
+  `ConfigurationError("A supervisor needs at least one subagent.")`. It passes
+  `extra_tools=[DelegationTool(s) for s in subagents]`.
+
+### `delegation_tool.py` (+, target 70 lines)
+`class DelegationTool` implements `AgentTool`.
+- `__init__(subagent: Agent)`. The name is
+  `validate_tool_name(f"delegate_to_{subagent.name}")`, which raises `ConfigurationError`
+  for a name over 64 characters.
+- The parameter is
+  `tool_parameter_for(name, f"Delegate a task to the {subagent.name} subagent: {subagent.description}", DelegateArguments)`,
+  where `DelegateArguments(HarnessDataModel){task: str = Field(min_length=1, description="The complete, self-contained task.")}`.
+- `invoke(arguments, config)`:
+  1. Invalid arguments give the feedback outcome.
+  2. It runs `result = await subagent.run(task, config)`. The subagent derives its own
+     child config: the same `thread_id`, its own state.
+  3. A `HarnessError` with `recoverable_by_model` gives
+     `outcome_for_recoverable_error(error)`. Every other exception propagates.
+  4. Success gives `ToolOutcome(json.dumps(result.output_json, sort_keys=True), is_error=False)`.
+
+### `workflow_node.py` (+, target 50 lines)
+`agent_workflow_node[StateT](agent: Agent, *, task_from_state: Callable[[StateT], str], update_from_result: Callable[[AgentResult[Any]], dict[str, object]]) -> Callable[..., Awaitable[dict[str, object]]]`
+(typed like the node builders, so `add_node` accepts it).
+The node runs `agent.run(task_from_state(state), config)` and returns
+`update_from_result(result)`.
+
+### `__init__.py` (+)
+Re-exports exactly: `AgentSettings`, `GateSettings`, `AgentResult`, `Agent`,
+`AgentDependencies`, `GateVerdict`, `ReactAgent`, `GatedReactAgent`, `SupervisorAgent`,
+`DelegationTool` and `agent_workflow_node`. Everything else is imported from its module.
+
+### Library templates (WP-N4 adds these to `prompt_templates/` and runs `base-harness-prompts record`)
+
+`react_agent_system.md.j2`:
+```
+You are {{ agent_name }}. {{ description }}
+
+Work step by step and use your tools when they help. When the task is complete, call the
+emit_output tool exactly once, alone, with your final answer. Its arguments must match its
+schema exactly. Never give the final answer as plain text.
+{% if skills_index %}
+
+{{ skills_index }}
+{% endif %}
+```
+`gate_verifier_system.md.j2`:
+```
+You are a strict reviewer of the work of {{ agent_name }}, whose job is: {{ description }}
+
+Decide whether the candidate output fully and correctly completes the task, judged against
+the transcript. Approve only if it does. Otherwise give short, concrete feedback the author
+can act on. Reply with the verdict JSON only.
+```
+`gate_review.md.j2`:
+```
+# Task given to the agent
+{{ task }}
+
+# Transcript of the agent's work
+{{ transcript }}
+
+# Candidate output
+{{ candidate_output_json }}
+```
+
+### Tests (all against `FakeClaudeServer` with the real SDK, on the anthropic surface)
+
+| File | Tests |
 |---|---|
-| `prepare_turn_node.py` | `build_prepare_turn_node(components) -> node`. It appends `user_text_message(task_text)`, sets `turn_start_index`, and resets every per-turn counter, `candidate_output`, `pending_tool_result_blocks`, `gate_*`, `final_output` and `usage`. |
-| `model_node.py` | `build_model_node(components) -> async node(state, config)` (details below the table). |
-| `tool_node.py` | `build_tool_node(components) -> async node(state, config)` (details below the table). |
-| `remind_node.py` | Runs when the last assistant message has no `tool_use`. It increments `missing_output_count` and emits `StructuredOutputMissing`. Past `max_missing_attempts` it raises `StructuredOutputAttemptsExhaustedError`. Otherwise it appends the rendered missing-output reminder as a user message. |
-| `gate_node.py` | `build_gate_node(gate_components) -> async node` (details below the table). |
-| `finalize_node.py` | Appends one user message holding the `pending_tool_result_blocks`, with the emit block's content set to `"Output accepted."`, sets `final_output = candidate_output`, and emits `StructuredOutputAccepted`. The stored history therefore always ends validly, ready for another turn. |
-| `routing.py` | Pure functions over the state. `route_after_model`: tool calls go to `"execute_tools"`, otherwise `"remind"`. `route_after_tools`: no candidate goes to `"call_model"`; a candidate with the gate enabled and `gate_run_count == 0` goes to `"gate"`; otherwise `"finalize"`. `route_after_gate`: `gate_verdict.approved` goes to `"finalize"`, else `"call_model"`. Node name constants live here. |
-| `transcript_rendering.py` | `render_turn_transcript(messages, *, start_index, max_characters) -> str` produces readable `[assistant] text`, `[tool call] name {json}` and `[tool result|error] ...` lines. Thinking is omitted. When over the limit, it keeps the head and tail and drops the middle with a marker. It is deterministic. |
-
-**`model_node.py`.** The node:
-1. Reads the `RunContext` and applies the run overrides (model, effort, max calls) with
-   `runtime.apply_agent_overrides`.
-2. Raises `AgentIterationLimitError` when `model_call_count >= effective max`.
-3. Builds a `ModelRequest` from the frozen system blocks, all `messages` and
-   `toolset.definitions(trailing=[emit definition])`, and awaits `model_client.complete`.
-4. Appends the assistant message verbatim and updates the counts and usage.
-
-**`tool_node.py`.** The node:
-- Splits the last assistant message's calls into emit and other calls, and runs the
-  other calls through `ToolExecutor`.
-- **More than one emit call** makes every emit call an error result ("call emit_output
-  exactly once") and counts one invalid attempt.
-- **One emit call** is validated.
-  - Rejected: an error `tool_result` with the rendered feedback, and
-    `invalid_output_count += 1`.
-  - Accepted: `candidate_output` is set, and **every** result block of this message
-    (other tools plus emit) is stored in `pending_tool_result_blocks`, not appended.
-    This keeps all `tool_result`s of one assistant message in one user message: gate or
-    finalize appends them.
-- **Without an accepted candidate**, it appends one user message with all the result
-  blocks.
-- It updates `consecutive_tool_failure_count`: it resets on any successful
-  non-emit call, and increments when all non-emit calls failed. Past the limit it raises
-  `ToolFailureLimitExceededError`.
-- Past the invalid limit it raises `StructuredOutputAttemptsExhaustedError`.
-
-**`gate_node.py`.** The node:
-- Raises `GateError("gate already ran this turn")` if `gate_run_count >= 1`. This is a
-  defensive invariant: routing already prevents it.
-- Renders the request template with `task_text`, the transcript, the candidate output
-  (JSON, sorted keys) and the `review_criteria`. It calls
-  `StructuredCompletion.complete(output_model=GateVerdict, system_prompt=<rendered verifier system>)`.
-- Sets `gate_run_count = 1`, sets `gate_verdict`, and emits `GateVerdictIssued`.
-- **Approved:** it hands `pending_tool_result_blocks` to finalize unchanged.
-- **Rejected:** it appends one user message with the pending blocks. Its emit block's
-  content is the rendered `gate_feedback` (not `is_error`). It then clears the candidate
-  and the pending blocks.
-- `ModelError` and `StructuredOutputError` from the verifier are wrapped in `GateError`,
-  with the cause chained.
-
-`GateVerdict(HarnessDataModel)`: `approved: bool`, `feedback: str` (1–4000 characters)
-and `issues: tuple[str, ...] = ()`.
-
-### Assembly and the agent classes
-
-| File | Contract |
-|---|---|
-| `agent_dependencies.py` | `@dataclass(frozen=True, slots=True) class AgentDependencies{model_client: ModelClient, prompt_library: PromptLibrary, tool_registry: ToolRegistry, skill_catalogue: SkillCatalogue, events: EventDispatcher}`. This is the DI bundle that every agent receives. |
-| `agent_components.py` | `@dataclass(frozen=True) class AgentComponents`. Fields: `agent_name`, `agent_kind`, `settings: ReactAgentSettings`, `system_prompt: RenderedPrompt`, `system_blocks`, `toolset: BoundToolset`, `tool_executor: ToolExecutor`, `emit_tool_definition: ToolParam`, `output_model`, `input_model`, `prompt_library`, `model_client`, `events` and `prompt_version_labels`. `assemble_agent_components(settings, dependencies, *, agent_kind: str, extra_tools: Sequence[BoundTool] = ()) -> AgentComponents` does the following:<br>1. Binds the YAML tools from the registry.<br>2. Adds `load_skill` when `skills` is non-empty.<br>3. Adds the `extra_tools` (delegations).<br>4. Checks name uniqueness, including against the emit tool name.<br>5. Renders the system template **once** with the standard variables `agent_name`, `agent_role`, `emit_tool_name`, `output_model_name`, `skills` (index entries), `tool_names` and `delegate_names`, all passed as `optional_variables`, merged with `settings.prompts.variables`. |
-| `gate_components.py` | `@dataclass(frozen=True) class GateComponents{settings, system_prompt: RenderedPrompt, structured_completion: StructuredCompletion, prompt_library, events}` and `assemble_gate_components(gate_settings, dependencies, *, agent_name) -> GateComponents`. |
-| `react_graph_builder.py` | `build_agent_graph(components, gate: GateComponents \| None) -> StateGraph[AgentState]`. It is the only graph builder: `START → prepare_turn → call_model`, with conditional edges as in `docs/architecture.md` §3. The `gate` node and its routes exist only when `gate` is given. `compile_agent_graph(graph, *, checkpointer, name) -> CompiledStateGraph`. `recursion_limit_for(max_model_calls) -> int` returns `6 * max_model_calls + 10` (documented derivation). |
-| `task_input.py` | `render_task_text(task: str \| BaseModel \| Mapping, *, input_model, task_template, prompt_library) -> tuple[str, tuple[str, ...]]`. Returns `(text, prompt version labels)`. A `str` is allowed only when `input_model` is `None`. A `Mapping` is validated into `input_model` (`ConfigurationValidationError` becomes `AgentConfigurationError`, with the field paths). A model instance must be an instance of `input_model`. Structured input is rendered with `task_template` when set, otherwise as `"Task input:\n```json\n<sorted JSON>\n```"`. |
-| `agent_result.py` | `@dataclass(frozen=True) class AgentResult(Generic[OutputT])`. Fields: `agent_name`, `thread_id`, `output: OutputT`, `output_json: Mapping[str, object]`, `usage: TokenUsage`, `model_call_count`, `tool_call_count`, `gate_verdict: GateVerdict \| None` and `prompt_version_labels: tuple[str, ...]`. `output_as(model_type: type[T]) -> T` raises `AgentConfigurationError` on a type mismatch. |
-| `agent_runner.py` | `class AgentRunner`, the shared run logic. All three classes compose it; none inherits it. `async run(task, *, runnable_config) -> AgentResult` (details below the table). |
-| `react_agent.py` | `class ReactAgent(Generic[OutputT])`: `__init__(settings: ReactAgentSettings, dependencies: AgentDependencies, *, checkpointer: BaseCheckpointSaver \| None = None)`. It assembles components, builds the graph without a gate, and composes an `AgentRunner`. Properties: `name`, `description`, `input_model`, `output_model` and `compiled_graph`. `async run(task, *, runnable_config) -> AgentResult[OutputT]`. |
-| `gated_react_agent.py` | `class GatedReactAgent(Generic[OutputT])`: `__init__(settings: GatedReactAgentSettings, dependencies, *, checkpointer=None)`. The same, plus `assemble_gate_components`. |
-| `agent_protocols.py` | `class DelegatableAgent(Protocol)`: `name`, `description`, `input_model`, `output_model`, and `async run(task, *, runnable_config) -> AgentResult[Any]`. All three classes satisfy it structurally. |
-| `workflow_node.py` | `agent_workflow_node(agent: DelegatableAgent, *, build_task: Callable[[StateT], str \| BaseModel \| Mapping], store_result: Callable[[AgentResult[Any]], Mapping[str, object]]) -> Callable[[StateT, RunnableConfig], Awaitable[dict]]`. It returns an async LangGraph node that builds the task from the workflow state, runs the agent with the node's own `config` (the cascade), and returns the update `store_result` produces. Workflow state must stay JSON-only, so store `result.output_json`. |
-| `__init__.py` | Re-exports the public API. |
-
-**`AgentRunner.run`.** In order:
-1. Reads the `RunContext` from `runnable_config`.
-2. Derives the child config: `derive_child_runnable_config(runnable_config, child_agent_name=name, recursion_limit=recursion_limit_for(effective max))`.
-3. Renders the task text.
-4. Emits `AgentRunStarted`.
-5. Awaits `compiled_graph.ainvoke({"task_text": ...}, child_config)`.
-6. Maps `GraphRecursionError` to `AgentIterationLimitError`.
-7. Validates `final_output` with the output model. A `ValidationError` here is a bug, so
-   it raises `AgentError`.
-8. Builds the `AgentResult` and emits `AgentRunFinished`, or emits a failure and
-   re-raises the `HarnessError` unchanged.
-
-### WP8: supervisor, delegation and factory
-
-| File | Contract |
-|---|---|
-| `delegation_tool.py` | `build_delegation_tool(subagent: DelegatableAgent, settings: DelegationSettings) -> BoundTool` (details below the table). |
-| `supervisor_agent.py` | `class SupervisorAgent(Generic[OutputT])`: `__init__(settings: SupervisorAgentSettings, dependencies, *, subagents: Sequence[DelegatableAgent], checkpointer=None)`. The subagents are **injected** and matched to `settings.delegations` by name; a missing or extra subagent raises `AgentConfigurationError`. It builds one delegation tool per subagent, calls `assemble_agent_components(settings.agent, extra_tools=delegation tools)`, assembles the gate when `settings.gate` is set, builds with `build_agent_graph`, and composes an `AgentRunner`. Properties: `subagents`, plus those of the other classes. |
-| `agent_factory.py` | `build_agent(settings: AgentSettings, dependencies, *, checkpointer=None) -> ReactAgent \| GatedReactAgent \| SupervisorAgent`. It recursively builds the subagents with `checkpointer=None`, so they inherit the parent's saver and get fresh state on every delegation. It checks that agent names are unique across the tree. `load_agent_settings(path, *, overrides=None) -> AgentSettings` uses `config.load_settings` with a `RootModel` wrapper over the discriminated union. |
-
-**`build_delegation_tool`.**
-- The arguments model is `subagent.input_model` when present. Otherwise it is
-  `DelegationArguments(ToolArguments){task: str (min 1, described as "complete, self-contained instructions; the subagent cannot see this conversation"), context: str | None}`.
-- The spec has `requires_invocation_context=True`.
-- The function:
-  - derives nothing itself: `AgentRunner` derives the child config from
-    `context.runnable_config`;
-  - emits `SubagentDelegationStarted` and `SubagentDelegationFinished`;
-  - returns `output_json` as sorted JSON.
-- A `HarnessError` from the subagent becomes a `ValueError`, so the executor returns an
-  error result and the supervisor can retry or re-plan. The exceptions are errors with
-  `configuration.*` or `agent.configuration` codes, which propagate.
-- The delegation tool's description is
-  `settings.tool_description or f"Delegate a task to the {name} subagent: {role}. Returns its validated {output model name} as JSON."`.
+| `unit/agents/test_agents_transcript.py` | 1: the block rendering, plus truncation keeping the tail. |
+| `integration/agents/conftest.py` | Shared fixtures: the dependencies opener on the fake server, the recorded events, the root config and the settings factory. |
+| `integration/agents/test_agents_react.py` | 6: emit on the first call; an invalid emit then a valid one (feedback is an `is_error` result in the journal, and the usage of both calls is summed); a text-only or an empty reply (parametrised), then the reminder, then emit; a tool call then emit (one results message; the agent selects one skill and the tool call is `load_skill`, so the test checks the skills index in the system prompt, `load_skill` in the tool list and the skill body in the `tool_result`: the end-to-end test of skills); emit alongside a tool (emit-alone error); the call cap raises `AgentIterationLimitError`. |
+| `integration/agents/test_agents_cancellation.py` | 1: a run cancelled during its second call finishes as failed, with the first call's usage. |
+| `integration/agents/test_agents_gated.py` | 2, with the verifier routed by its system-prompt marker and answering `text_reply(<verdict JSON>)`: (1) approved on the first review, where the verifier request has no tools, one user message, `output_config.format` set, the gate's own model id and the exact review text; (2) rejected, then a text reply, then the revised emit goes straight to END, so the gate ran exactly once. |
+| `integration/agents/test_agents_supervisor.py` | 3: a subagent refusal, which is not recoverable, ends the whole run; a delegation returns the subagent JSON as a tool result, and the subagent's requests never contain the supervisor's messages; a subagent `AgentIterationLimitError` becomes an error tool result, and the subagent's failed `AgentRunFinished` carries its code and the usage of its calls. |
+| `integration/agents/test_agents_supervisor_gated.py` | 1: a supervisor over a `GatedReactAgent` (the brief's fourth agent): the exact ordered events with their agent paths `(supervisor,)` and `(supervisor, subagent)`, all on one `thread_id`. |
+| `integration/agents/test_agents_output_round_trip.py` | 1: an output model with an aliased and a computed field survives emit, state and the final validation. |
+| `integration/agents/test_agents_workflow_node.py` | 1: a two-node parent graph with an SQLite checkpointer runs two agents and stores their outputs. |
+| `integration/agents/test_agents_overrides.py` | 1: `RunSettings` overrides change the model id, the effort and the call cap of one agent only. |
 
 ---
 
-## `composition/` (WP8, layer 6): the reusable composition root
+## composition/ (WP-N5, layer 6): the reusable composition root
 
-| File | Contract |
-|---|---|
-| `runtime_settings.py` | `class HarnessRuntimeSettings(HarnessSettings)`: `connection: BedrockConnectionSettings = BedrockConnectionSettings()`, `checkpointer: CheckpointerSettings = CheckpointerSettings()`, `observability: ObservabilitySettings = ObservabilitySettings()`, `logging: LoggingSettings = LoggingSettings()`, `prompt_directories: tuple[Path, ...] = ()`, `skill_directories: tuple[Path, ...] = ()`, `tool_modules: tuple[str, ...] = ()` and `include_built_in_tools: bool = True`. `resolve_relative_paths(settings, base_directory: Path) -> HarnessRuntimeSettings` returns a new object in which relative paths, including `sqlite_path` and `jsonl_event_path`, are resolved against `base_directory`. |
-| `harness_runtime.py` | `class HarnessRuntime`, an async context manager. `HarnessRuntime.open(settings, *, base_directory: Path, configure_process_logging: bool = True)` does the following, in order:<br>1. Resolves paths.<br>2. Configures logging, when requested.<br>3. Builds the `MetricsRegistry` and the event dispatcher.<br>4. Opens the checkpointer.<br>5. Opens the model client pool.<br>6. Builds the prompt library (`prompt_directories` + `default_prompt_directory()`).<br>7. Builds the tool registry (built-ins + `tool_modules`).<br>8. Builds the skill catalogue.<br>Exposes: `dependencies: AgentDependencies`, `checkpointer`, `metrics: MetricsRegistry` and `build_agent(settings) -> agent` (passes the checkpointer for top-level agents). `__aexit__` closes everything in reverse order, even when a step fails. |
-| `__init__.py` | Re-exports. |
+### `runtime_settings.py` (+, target 50 lines)
+```python
+class RuntimeSettings(HarnessSettings):
+    observability: ObservabilitySettings = Field(default_factory=ObservabilitySettings, description="Trace and export settings.")
+    logging: LoggingSettings = Field(default_factory=LoggingSettings, description="Process logging.")
+    checkpointer: CheckpointerSettings = Field(description="Which saver the workflow uses.")  # required
+    run_budget: RunBudgetSettings = Field(description="Per-run caps (cost safety).")  # required
+    recursion_limit: int = Field(default=200, ge=1, description="Root graph recursion limit.")
+```
 
-## Prompt templates shipped in `src/base_harness/prompt_templates/` (WP7)
+### `harness.py` (+, target 120 lines)
+```python
+@dataclass(frozen=True, slots=True)
+class Harness:
+    settings: RuntimeSettings
+    metrics: MetricsRegistry
+    checkpointer: BaseCheckpointSaver[str] | None
+    agent_dependencies: AgentDependencies
+    def root_config(self, *, thread_id: ThreadId, run_settings: RunSettings) -> RunnableConfig
+        # build_root_runnable_config(thread_id=..., run_settings=..., budget_settings=settings.run_budget, recursion_limit=settings.recursion_limit)
 
-The root templates are:
-- `react_agent_system`
-- `supervisor_agent_system`, which adds delegation guidance: delegate self-contained
-  tasks, never assume subagents see the conversation, and integrate the results
-- `gate_verifier_system`, which contains the marker `GATE-VERIFIER` so the fake server
-  can route it
-- `gate_verifier_request`
-- `gate_feedback`
-- `structured_output_missing_reminder`
-- `structured_output_invalid_feedback`
+@asynccontextmanager
+async def open_harness(settings: RuntimeSettings, provider_settings: ProviderSettings, *,
+                       tool_definitions: Sequence[ToolDefinition],
+                       provided_tool_configurations: Mapping[ToolName, BaseModel],
+                       prompt_directories: Sequence[Path],
+                       skills_directory: Path | None,
+                       git_commit: str | None) -> AsyncIterator[Harness]
+```
+`open_harness` does these steps in order, inside one `AsyncExitStack`:
+1. `configure_logging(settings.logging)`.
+2. `metrics = MetricsRegistry()`.
+3. The sinks are
+   `[TraceLoggingSink(settings.observability.trace_verbosity), MetricsSink(metrics)]`, plus
+   `JsonlEventSink(settings.observability.jsonl_event_path)` when that path is set, with
+   `stack.callback(sink.close)`.
+4. `events = EventDispatcher(sinks, max_preview_characters=settings.observability.max_preview_characters)`.
+5. `provider = await stack.enter_async_context(build_model_provider(provider_settings))`
+   (the provider is its own async context manager).
+6. `checkpointer = await stack.enter_async_context(open_checkpointer(settings.checkpointer))`.
+7. It builds `AgentDependencies`, with:
+   - `ClaudeModelClient(provider, events)`;
+   - `PromptLibrary([*prompt_directories, default_prompt_directory()])`;
+   - `ToolRegistry([*LIBRARY_TOOLS, *tool_definitions])`;
+   - the provided configurations;
+   - `load_skill_catalogue(skills_directory)`, or an empty `ImmutableMapping` when it is
+     `None`;
+   - `events` and `git_commit`.
+8. It yields the `Harness`.
 
-The fragments are in `fragments/`:
-- `emit_output_rules`
-- `tool_use_rules`: self-healing advice, "read tool errors and fix the arguments"
-- `skills_index`: lists the skills and says to call `load_skill` before relying on one
+### `__init__.py` (+)
+Re-exports `RuntimeSettings`, `Harness` and `open_harness`.
 
-Prompt rules:
-- Concise, general rules, not brittle if-else lists.
-- No dates and no ids, so the prompts stay cache-stable.
-- `prompt_versions.json` is recorded with the versioning CLI.
+### Tests
+`integration/composition/test_composition_harness.py` has 1 test: `open_harness` against
+`FakeClaudeServer` (anthropic settings with the fake `base_url`) runs a `ReactAgent` under
+`root_config`, `metrics.finish_run(run_id)` reports its usage, and the JSONL file set in the
+settings holds the run's events. The configured run budget stops a second model call, and
+the provider's SDK client is closed once the block ends.
 
-## Tests (WP7/WP8)
-
-**Unit tests:**
-- routing tables;
-- reducers;
-- each node, driven directly with a fake `ModelClient`. This is the one sanctioned test
-  double, a scripted Protocol implementation, used **only** in node unit tests;
-- transcript rendering;
-- task input;
-- settings validators;
-- the factory's uniqueness checks.
-
-**Integration tests** run the real agents through real graphs against `FakeBedrockServer`
-with the real SDK. They cover:
-- **The ReAct loop and output repair:**
-  - a happy path with tools;
-  - invalid emit, then repair;
-  - no tool call, then a reminder, then emit;
-  - an emit alongside other tools in one message, checking that all results land in one
-    message in the journal;
-  - consecutive tool failures reaching the limit;
-  - max model calls;
-  - refusal mapping.
-- **Gating:**
-  - the gate rejecting, then a revision, then finalize without a second gate (the journal
-    shows exactly one verifier request);
-  - the gate approving.
-- **Supervision:**
-  - a supervisor with a ReAct subagent and with a gated subagent;
-  - delegation failure recovery;
-  - nested `thread_id` constancy, by checking the run context captured inside a tool;
-  - structured input via the delegation schema.
-- **History integrity:**
-  - thinking blocks sent back byte-identical;
-  - cache markers on every request;
-  - a second turn on the same thread with an `AsyncSqliteSaver` in `tmp_path`, with the
-    history valid on the wire.
-- **Workflow integration:** an agent used as a node in a tiny parent workflow, using
-  `agent_workflow_node`.
+`open_harness` configures process logging, so every test that calls it uses the fixture
+`restored_logging`. It moves unchanged from `test_observability_logging_configuration.py` to
+the root `conftest.py` (not autouse there), its one owner.
