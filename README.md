@@ -38,7 +38,7 @@ graphs/             an example three-stage workflow and its CLI, harness-graphs
 evals/              AI-as-a-judge evals of that workflow, harness-evals
 tests/              library tests: unit, integration (fake Claude server), architecture
 docs/               architecture.md (how it works), contracts/ (exact API of each package),
-                    blueprint.md (design decisions), plan.md (progress, decision log)
+                    blueprint.md (design decisions), plan.md (principles, checks)
 conftest.py         the safety net that keeps every test off the real providers
 ```
 

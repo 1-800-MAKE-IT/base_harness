@@ -4,7 +4,7 @@ Contract
 --------
 Public name:
 - ``execute_tool_calls(calls, tools, *, config, events, scope) ->
-  list[ToolResultBlockParam]``: runs the calls sequentially, in call order (L11; no
+  list[ToolResultBlockParam]``: runs the calls sequentially, in call order (no
   timeouts). For each call:
   1. it emits ``ToolCallStarted`` with ``arguments_preview=events.preview(arguments)``;
   2. an unknown tool name gives the outcome ``"Unknown tool '<name>'. Available tools:

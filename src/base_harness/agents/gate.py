@@ -3,7 +3,7 @@
 Contract
 --------
 Public names:
-- ``GateVerdict(HarnessDataModel)``: the verifier's structured output (L10).
+- ``GateVerdict(HarnessDataModel)``: the verifier's structured output.
   - ``approved: bool``: true only if the output fully completes the task;
   - ``feedback: str``: concrete fixes when not approved; may be empty when approved.
   Its ``model_json_schema()`` is the request's ``output_config.format`` schema.

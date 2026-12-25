@@ -20,7 +20,7 @@ Public names:
     for failures the model can act on; any other exception ends the run.
 - ``tool_parameter_for(name, description, arguments_model) -> ToolParam``: the tool's
   entry in the API's ``tools`` list, ``{"name", "description", "input_schema"}``, with
-  ``input_schema = arguments_model.model_json_schema()`` (L7: Pydantic writes the
+  ``input_schema = arguments_model.model_json_schema()`` (Pydantic writes the
   schema).
 
 Invariants:

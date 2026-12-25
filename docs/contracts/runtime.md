@@ -1,14 +1,13 @@
-# Contracts: `runtime/`, `checkpointing/` (WP-L3)
+# Contracts: `runtime/`, `checkpointing/`
 
-Read `docs/blueprint.md` §1 first. Implement exactly this. Nothing else. Both packages are
-layer 2: they import `errors`, `types`, `config`, `pydantic`, `langchain_core`, `langgraph` and the
-standard library only. They never import `observability` or `providers`.
+Both packages are layer 2: they import `errors`, `types`, `config`, `pydantic`,
+`langchain_core`, `langgraph` and the standard library only. They never import `observability` or `providers`.
 
 ---
 
 ## runtime/
 
-### `run_settings.py` (~, target 95 lines)
+### `run_settings.py`
 ```python
 class AgentRuntimeOverrides(HarnessSettings):
     model_identifier: ModelIdentifierField | None = Field(default=None, description="None: the agent's configured model.")
@@ -26,16 +25,15 @@ class RunSettings(HarnessSettings):
         # (model_copy(update={field: value for non-None fields})). A name without an entry
         # gets default_overrides unchanged.
 ```
-Delete `OverrideTargetField`, `gate_override_target` and the `.gate` target syntax. The
-gate's single verifier call uses its own `GateSettings.model` and takes no run overrides
+The gate's single verifier call uses its own `GateSettings.model` and takes no run overrides
 (agents.md).
 
-### `run_budget_settings.py` (~, docstring only)
+### `run_budget_settings.py`
 `RunBudgetSettings{max_model_calls, max_input_tokens, max_output_tokens,
-max_estimated_cost}`, each `| None` (None means no cap). The fields are unchanged; the
-docstring names the new owners (`RuntimeSettings.run_budget`, `runtime.RunBudgetLedger`).
+max_estimated_cost}`, each `| None` (None means no cap). It is configured as
+`RuntimeSettings.run_budget` and enforced by `RunBudgetLedger`.
 
-### `run_budget_ledger.py` (+, target 110 lines)
+### `run_budget_ledger.py`
 ```python
 class RunBudgetLedger:
     def __init__(self, settings: RunBudgetSettings) -> None
@@ -67,7 +65,7 @@ class RunBudgetLedger:
 - No lock: one ledger lives in one event loop, and nothing awaits between a check and
   its update. The docstring says so.
 
-### `run_context.py` (R, target 70 lines)
+### `run_context.py`
 ```python
 RUN_CONTEXT_KEY: Final = "base_harness_run_context"
 
@@ -89,7 +87,7 @@ def read_run_context(config: RunnableConfig) -> RunContext
   `ConfigurationError("thread_id was changed below the root config.", hint="Never change
   thread_id; derive child configs with child_runnable_config.")`.
 
-### `runnable_config.py` (R, target 75 lines)
+### `runnable_config.py`
 ```python
 def build_root_runnable_config(*, thread_id: ThreadId, run_settings: RunSettings,
                                budget_settings: RunBudgetSettings, recursion_limit: int) -> RunnableConfig
@@ -108,14 +106,12 @@ def child_runnable_config(config: RunnableConfig, *, agent_name: AgentName,
   where `context = read_run_context(config)`. `patch_config` (langchain_core) returns a
   new dict and never mutates its input. `thread_id` is never touched.
 
-### `__init__.py` (~)
-Re-export exactly: `AgentRuntimeOverrides`, `RunSettings`, `RunBudgetSettings`,
+### `__init__.py`
+Re-exports exactly: `AgentRuntimeOverrides`, `RunSettings`, `RunBudgetSettings`,
 `RunBudgetLedger`, `RUN_CONTEXT_KEY`, `RunContext`, `read_run_context`,
 `build_root_runnable_config` and `child_runnable_config`.
 
-**Delete:** `runnable_config_builder.py`, `runnable_config_keys.py` and `settings_cascade.py`.
-
-### Tests (`tests/unit/runtime/`; delete every other file there)
+### Tests (`tests/unit/runtime/`)
 - `test_runtime_run_settings.py` has 2 tests:
   - an agent entry wins field by field over the defaults;
   - an unknown name gets the defaults.
@@ -129,8 +125,7 @@ Re-export exactly: `AgentRuntimeOverrides`, `RunSettings`, `RunBudgetSettings`,
      and leaves its input unchanged;
   3. a missing context raises;
   4. a changed `thread_id` raises.
-- `test_runtime_langgraph_cascade.py` keeps its single test, rewritten to the new API:
-  a real two-level LangGraph graph whose inner node sees the same `thread_id` and the
+- `test_runtime_langgraph_cascade.py` has 1 test: a real two-level LangGraph graph whose inner node sees the same `thread_id` and the
   extended agent path.
 
 ---

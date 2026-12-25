@@ -2,7 +2,7 @@
 
 Contract
 --------
-The library ships one tool (L14): ``sqlite_query``, the brief's config-injection
+The library ships one tool: ``sqlite_query``, the brief's config-injection
 example, which the example graph reuses.
 
 This package defines ``LIBRARY_TOOLS``, the tuple of every shipped ``ToolDefinition``

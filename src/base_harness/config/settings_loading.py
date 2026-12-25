@@ -1,4 +1,4 @@
-"""Load and crash: YAML text to a strict, frozen settings model, with raw errors (L3).
+"""Load and crash: YAML text to a strict, frozen settings model, with raw errors.
 
 Contract
 --------

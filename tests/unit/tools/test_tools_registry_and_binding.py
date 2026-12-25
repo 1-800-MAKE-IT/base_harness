@@ -12,7 +12,7 @@ Contract under test
 - A provided configuration of the wrong model, or one next to a YAML configuration, raises
   ``ConfigurationError``.
 - A YAML configuration that does not match the model raises the raw
-  ``pydantic.ValidationError`` (L3).
+  ``pydantic.ValidationError``.
 
 The configuration a bound tool received is observed through its output: the test tool
 greets with its configured greeting.

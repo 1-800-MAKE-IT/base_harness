@@ -13,7 +13,7 @@ Public name:
 
 The brief's two supervisors are ``SupervisorAgent(subagents=[a ReactAgent])`` and
 ``SupervisorAgent(subagents=[a GatedReactAgent])``. Each subagent is a separate compiled
-graph with its own state (L4); the supervisor also ends with validated output.
+graph with its own state; the supervisor also ends with validated output.
 
 This module does NOT run subagents (``delegation_tool.py`` does).
 """

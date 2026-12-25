@@ -31,7 +31,7 @@ Public names:
   the line ``Skills you can load with the <LOAD_SKILL_TOOL_NAME> tool:`` followed by one
   ``- <name>: <description>`` line per skill, in the given order (no final newline).
 
-Errors (load-and-crash, L3): a missing directory raises a raw ``FileNotFoundError`` and
+Errors (load-and-crash): a missing directory raises a raw ``FileNotFoundError`` and
 ``validate_yaml_text`` errors propagate raw, with a note that names the file;
 ``SkillFormatError`` has ``details={"path"}``.
 

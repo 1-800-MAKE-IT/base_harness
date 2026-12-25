@@ -12,7 +12,7 @@ Public name:
   - ``async run(task, config) -> AgentResult[OutputT]``: delegates to the loop.
 
 Behaviour (from the loop): the first valid ``emit_output`` goes to the verifier, once
-per invocation (L10); a rejection goes back to the model as feedback, and the next valid
+per invocation; a rejection goes back to the model as feedback, and the next valid
 emit ends the run.
 
 This module does NOT call the verifier (``gate_node.py`` does).

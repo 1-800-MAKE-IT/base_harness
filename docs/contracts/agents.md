@@ -1,19 +1,17 @@
-# Contracts: `agents/` (WP-N4) and `composition/` (WP-N5)
-
-Read `docs/blueprint.md` §1 first. Implement exactly this. Nothing else.
+# Contracts: `agents/` and `composition/`
 
 **The brief's four agents, with one engine:**
 
 | Brief | Built as |
 |---|---|
 | ReAct with structured output | `ReactAgent` |
-| Gated ReAct | `GatedReactAgent`: the same loop plus one gate node. The verifier is **one single model call** with structured output (L10). |
+| Gated ReAct | `GatedReactAgent`: the same loop plus one gate node. The verifier is **one single model call** with structured output. |
 | Supervisor with a ReAct subagent | `SupervisorAgent(subagents=[a ReactAgent])` |
 | Supervisor with a gated subagent | `SupervisorAgent(subagents=[a GatedReactAgent])` |
 
 All three classes wrap one `AgentLoop` (composition, not inheritance). A subagent is a
-separate compiled graph with its own `AgentState` (L4). Every agent ends with output
-validated by its Pydantic `output_model`, which is injected in code (L9).
+separate compiled graph with its own `AgentState`. Every agent ends with output
+validated by its Pydantic `output_model`, which is injected in code.
 
 `agents/` is layer 5. It imports every lower package and `langgraph`.
 
@@ -22,11 +20,6 @@ Conventions for every module below:
 - `context` is `read_run_context(config)`, and every event's scope is `scope_of(context)`;
 - previews go through `parts.dependencies.events.preview(...)`;
 - the calls of a message are `tool_calls_in_message(message)`.
-
-Types edit in this WP (`~`): `types/messages.user_tool_results_message` loses its unused
-`trailing_text` parameter (nothing in the design passes it). Update
-`tests/unit/types/test_types_messages.py` to match: delete the trailing-text test and the
-parametrisation of the empty-results test.
 
 ---
 
@@ -38,7 +31,7 @@ START → call_model → execute_tools ─┬─ output set ──────�
               └─────────────────────┴─ otherwise ─────────────────┴─ rejected → call_model
 ```
 
-### `agent_state.py` (+, target 50 lines)
+### `agent_state.py`
 ```python
 class AgentState(TypedDict):          # plain JSON values only
     messages: Annotated[list[ConversationMessage], operator.add]   # append-only
@@ -53,7 +46,7 @@ def initial_agent_state(task: str) -> AgentState
     # candidate_output=None, gate_has_run=False, output=None
 ```
 
-### `agent_settings.py` (+, target 70 lines)
+### `agent_settings.py`
 ```python
 class AgentSettings(HarnessSettings):
     name: AgentNameField = Field(description="Unique agent name; also the RunSettings override key.")
@@ -72,17 +65,18 @@ class GateSettings(HarnessSettings):
     transcript_max_characters: int = Field(default=40000, ge=1000, description="Transcript length shown to the verifier.")
 ```
 
-### `agent_result.py` (+, target 40 lines)
+### `agent_result.py`
 `@dataclass(frozen=True, slots=True) class AgentResult[OutputT: BaseModel]`, with fields:
 - `agent_name: AgentName`;
 - `output: OutputT`;
 - `output_json: dict[str, object]`;
-- `usage: TokenUsage` (own calls only; per-run totals are in `MetricsRegistry`);
-- `model_call_count: int`;
+- `usage: TokenUsage` (own calls only, the gate's included; per-run totals are in
+  `MetricsRegistry`);
+- `model_call_count: int` (the gate's call excluded);
 - `prompt_version_labels: tuple[str, ...]` (the system prompt's, then the gate's);
 - `git_commit: str | None`.
 
-### `agent_protocol.py` (+, target 30 lines)
+### `agent_protocol.py`
 ```python
 class Agent(Protocol):
     @property
@@ -92,7 +86,7 @@ class Agent(Protocol):
     async def run(self, task: str, config: RunnableConfig) -> AgentResult[Any]: ...
 ```
 
-### `agent_dependencies.py` (+, target 40 lines)
+### `agent_dependencies.py`
 `@dataclass(frozen=True, slots=True) class AgentDependencies`, with fields:
 - `model_client: ClaudeModelClient`;
 - `prompts: PromptLibrary`;
@@ -102,12 +96,12 @@ class Agent(Protocol):
 - `events: EventDispatcher`;
 - `git_commit: str | None` (the application's commit).
 
-### `emit_output.py` (+, target 40 lines)
+### `emit_output.py`
 - `EMIT_OUTPUT_TOOL_NAME: Final = ToolName("emit_output")`.
 - `emit_output_tool_parameter(output_model) -> ToolParam` is `tool_parameter_for(EMIT_OUTPUT_TOOL_NAME, EMIT_OUTPUT_DESCRIPTION, output_model)`.
 - `EMIT_OUTPUT_DESCRIPTION = "Submit your final answer. Call this alone, when the task is complete. The arguments must match the schema exactly."`.
 
-### `gate.py` (+, target 40 lines)
+### `gate.py`
 - `class GateVerdict(HarnessDataModel)`, with fields:
   - `approved: bool = Field(description="True only if the output fully completes the task.")`;
   - `feedback: str = Field(description="Concrete fixes when not approved; may be empty when approved.")`.
@@ -116,7 +110,7 @@ class Agent(Protocol):
   - `system_prompt` is rendered once, with the reviewed agent's `agent_name` and
     `description`.
 
-### `transcript.py` (+, target 70 lines)
+### `transcript.py`
 `render_transcript(messages: Sequence[ConversationMessage], *, max_characters: int) -> str`
 writes one entry per block, joined with `"\n"`; the further lines of an entry are indented, so
 no text in the conversation can pass for another entry or for a heading of the review prompt:
@@ -129,7 +123,7 @@ no text in the conversation can pass for another entry or for a heading of the r
 the **last** `max_characters` characters, prefixed with
 `"[earlier transcript truncated]\n"`.
 
-### `loop_parts.py` (+, target 40 lines)
+### `loop_parts.py`
 `@dataclass(frozen=True, slots=True) class LoopParts` holds what the nodes need:
 - `settings: AgentSettings`;
 - `output_model: type[BaseModel]`;
@@ -149,7 +143,7 @@ Plus two helpers:
 Every node builder returns `Callable[..., Awaitable[dict[str, object]]]`: LangGraph's
 `add_node` protocols name their parameters, so mypy rejects a positional `Callable`.
 
-### `model_node.py` (+, target 80 lines)
+### `model_node.py`
 `build_model_node(parts) -> async node(state: AgentState, config: RunnableConfig) -> dict`
 does these steps in order:
 1. `context = read_run_context(config)` and
@@ -162,7 +156,7 @@ does these steps in order:
    Add `"messages": [response.message]` **only if** its content is not empty: an empty
    assistant message is never appended.
 
-### `tools_node.py` (+, target 120 lines)
+### `tools_node.py`
 Fixed texts:
 - `REMINDER_TEXT = "You have not called emit_output. Call emit_output alone with your final answer."`;
 - `EMIT_ALONE_TEXT = "emit_output must be called alone, after you have read the other tool results."`;
@@ -189,7 +183,7 @@ message:
 4. Otherwise: `blocks = await execute_tool_calls(calls, parts.tools, config=config, events=..., scope=scope_of(context))`,
    and return `{"messages": [user_tool_results_message(blocks)]}`.
 
-### `gate_node.py` (+, target 80 lines)
+### `gate_node.py`
 `build_gate_node(parts) -> async node(state, config) -> dict` does these steps in order:
 1. `emit_call` is the single `emit_output` call of the last message; `task` is
    `text_of_message(state["messages"][0])`.
@@ -217,7 +211,7 @@ message:
 8. In both cases the update adds
    `"messages": [user_tool_results_message([tool_result_block(emit_call.tool_call_identifier, result_text, is_error=not verdict.approved)])]`.
 
-### `graph_builder.py` (+, target 70 lines)
+### `graph_builder.py`
 - Node names: `CALL_MODEL = "call_model"`, `EXECUTE_TOOLS = "execute_tools"`,
   `GATE = "gate"`.
 - `route_after_tools(state) -> str`: `END` if `output` is not None; `GATE` if
@@ -231,7 +225,7 @@ message:
 - `recursion_limit_for(max_model_calls: int) -> int` returns `3 * max_model_calls + 5`.
   This is a backstop only: the call cap raises first.
 
-### `agent_loop.py` (+, target 150 lines)
+### `agent_loop.py`
 ```python
 class AgentLoop[OutputT: BaseModel]:
     def __init__(self, *, settings: AgentSettings, agent_kind: Literal["react", "gated_react", "supervisor"],
@@ -245,7 +239,7 @@ The constructor builds everything once:
    unknown name raises
    `SkillNotFoundError(f"Agent {settings.name} selects the unknown skill '{name}'.", details={"available_skills": ", ".join(sorted(dependencies.skills))})`.
    If any are selected, add `LoadSkillTool(skills)`.
-3. Add `extra_tools`. A repeated name raises
+3. Add `extra_tools`. Over all the tools of the agent, a repeated name raises
    `DuplicateToolError(f"Agent {settings.name} has two tools named '{name}'.")`; a tool
    named `emit_output` raises
    `DuplicateToolError(f"The tool name '{EMIT_OUTPUT_TOOL_NAME}' is reserved for the output.")`.
@@ -276,7 +270,7 @@ The constructor builds everything once:
    model-call event has its usage.
 6. It returns `AgentResult(name, output, final["output"], TokenUsage.from_dict(final["usage"]), final["model_call_count"], <the labels of step 3>, dependencies.git_commit)`.
 
-### The three agent classes (+, each target 50 lines)
+### The three agent classes
 Each has `name`, `description` and `run`, and delegates to its `AgentLoop`.
 - `react_agent.py`: `ReactAgent[OutputT](settings: AgentSettings, *, output_model, dependencies)`.
 - `gated_react_agent.py`: `GatedReactAgent[OutputT](settings, gate_settings: GateSettings, *, output_model, dependencies)`.
@@ -288,7 +282,7 @@ Each has `name`, `description` and `run`, and delegates to its `AgentLoop`.
   `ConfigurationError("A supervisor needs at least one subagent.")`. It passes
   `extra_tools=[DelegationTool(s) for s in subagents]`.
 
-### `delegation_tool.py` (+, target 70 lines)
+### `delegation_tool.py`
 `class DelegationTool` implements `AgentTool`.
 - `__init__(subagent: Agent)`. The name is
   `validate_tool_name(f"delegate_to_{subagent.name}")`, which raises `ConfigurationError`
@@ -304,16 +298,26 @@ Each has `name`, `description` and `run`, and delegates to its `AgentLoop`.
      `outcome_for_recoverable_error(error)`. Every other exception propagates.
   4. Success gives `ToolOutcome(json.dumps(result.output_json, sort_keys=True), is_error=False)`.
 
-### `workflow_node.py` (+, target 50 lines)
+### `workflow_node.py`
 `agent_workflow_node[StateT](agent: Agent, *, task_from_state: Callable[[StateT], str], update_from_result: Callable[[AgentResult[Any]], dict[str, object]]) -> Callable[..., Awaitable[dict[str, object]]]`
 (typed like the node builders, so `add_node` accepts it).
 The node runs `agent.run(task_from_state(state), config)` and returns
 `update_from_result(result)`.
 
-### `__init__.py` (+)
+### `__init__.py`
 Re-exports exactly: `AgentSettings`, `GateSettings`, `AgentResult`, `Agent`,
 `AgentDependencies`, `GateVerdict`, `ReactAgent`, `GatedReactAgent`, `SupervisorAgent`,
 `DelegationTool` and `agent_workflow_node`. Everything else is imported from its module.
+
+### Resuming a run
+A run that failed or was stopped continues from its last checkpoint: open the same checkpointer
+file, build a config with `root_config` on the same `thread_id`, and call
+`workflow.ainvoke(None, config)`. Finished nodes and model calls are not repeated.
+- Keep the prompts, YAML, tools and skills as they were. The conversation goes on, and Claude can
+  reject a changed system prompt or tool list after a turn with thinking.
+- A tool that was interrupted runs again, so a tool with side effects must tolerate that.
+- The resumed run has a new run identifier and a new budget. An agent resumed midway still counts
+  the calls and usage of its earlier attempt in its `AgentResult` and its cap.
 
 ### Library templates (`prompt_templates/`)
 - `react_agent_system.md.j2` gets `agent_name`, `description` and `skills_index`.
@@ -339,9 +343,9 @@ Re-exports exactly: `AgentSettings`, `GateSettings`, `AgentResult`, `Agent`,
 
 ---
 
-## composition/ (WP-N5, layer 6): the reusable composition root
+## composition/ (layer 6): the reusable composition root
 
-### `runtime_settings.py` (+, target 50 lines)
+### `runtime_settings.py`
 ```python
 class RuntimeSettings(HarnessSettings):
     observability: ObservabilitySettings = Field(default_factory=ObservabilitySettings, description="Trace and export settings.")
@@ -351,7 +355,7 @@ class RuntimeSettings(HarnessSettings):
     recursion_limit: int = Field(default=200, ge=1, description="Root graph recursion limit.")
 ```
 
-### `harness.py` (+, target 120 lines)
+### `harness.py`
 ```python
 @dataclass(frozen=True, slots=True)
 class Harness:
@@ -381,7 +385,14 @@ async def open_harness(settings: RuntimeSettings, provider_settings: ProviderSet
 4. It opens the provider, then the checkpointer.
 5. It yields the `Harness`, whose `agent_dependencies` hold all of these and `git_commit`.
 
-### `__init__.py` (+)
+One harness runs any number of runs at the same time. Three things to know:
+- Call `root_config` once per run: it creates the run's identifier and budget.
+- The trace is meant for one run at a time. For concurrent runs use the JSONL file, where every
+  event has its thread and run identifiers. Give each harness its own file.
+- Logging belongs to the process, so open one harness at a time per process if the logging
+  settings differ.
+
+### `__init__.py`
 Re-exports `RuntimeSettings`, `Harness` and `open_harness`.
 
 ### Tests

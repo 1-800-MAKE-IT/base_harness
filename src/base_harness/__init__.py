@@ -4,7 +4,7 @@ Contract
 --------
 This top-level package is the public entry point of the library. The library runs
 Claude through the Anthropic API or Amazon Bedrock, chosen by the injected
-``ModelProvider``, and is a flat set of subpackages in layers (architecture §1), each a
+``ModelProvider``, and is a flat set of subpackages in layers (see its README), each a
 folder of small single-purpose modules:
 
 - ``errors``, ``types``: the central error catalogue (every raised error is a

@@ -1,4 +1,4 @@
-"""Architecture tests: the import layer table and the restricted imports (architecture §1).
+"""Architecture tests: the import layers and the restricted imports.
 
 Contract under test
 -------------------

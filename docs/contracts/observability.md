@@ -45,7 +45,8 @@ starts with `scope: EventScope` and `occurred_at: float`, then has exactly:
 ## Metrics
 - `MetricsRegistry` (`metrics_registry.py`), thread-safe: `record(event)`;
   `snapshot(run_identifier=None)` gives the process totals or one run's (empty when unknown);
-  `finish_run(run_identifier)` returns the run's snapshot and forgets the run.
+  `finish_run(run_identifier)` returns the run's snapshot and forgets the run. A long-lived
+  application calls it for failed runs too, or their entries stay in memory.
 - `MetricsSink(registry)` (`metrics_sink.py`) forwards every event.
 - `MetricsSnapshot` (`metrics_snapshot.py`): `total_usage`, `models: ModelMetrics` by model id,
   `agents: AgentMetrics` by agent path (`lead/analyst`), `tools: ToolMetrics` by tool name,

@@ -9,7 +9,7 @@ Public name (a ``HarnessError`` subclass; it sets only ``error_code`` and
   detects outside settings validation, for example an identifier that breaks its rule
   (``base_harness.types.identifiers``) or a ``RunnableConfig`` without a run context.
 
-Loading a settings file never raises it: config is load-and-crash (L3), so
+Loading a settings file never raises it: config is load-and-crash, so
 ``base_harness.config`` lets ``FileNotFoundError``, ``yaml.YAMLError``, ``TypeError``
 and ``pydantic.ValidationError`` propagate raw.
 

@@ -2,8 +2,9 @@
 
 Read before changing anything:
 1. `.scratch/STATE.md` (local, git-ignored) if it exists: the current position and next actions.
-2. `docs/plan.md`: work packages, validation gates, runbook, decision log.
-3. `docs/architecture.md`: layers, import rules, runtime flows, coding rules (§9).
+2. `docs/plan.md`: principles, requirements and how a change is checked.
+3. `docs/architecture.md`: how it works, and the coding rules (§9). The packages and their
+   layers are in `src/base_harness/README.md`, the design decisions in `docs/blueprint.md`.
 4. `docs/contracts/<package>.md`: the exact API of the package you touch. The contracts are
    the source of truth; update them in the same commit as any API change.
 
@@ -47,7 +48,7 @@ Read before changing anything:
 - Flexibility lives in the architecture (dependency injection, protocols, composition),
   never in lenient inputs.
 - Every agent (including supervisors) ends in Pydantic-validated output via `emit_output`.
-- Respect the import layers (architecture §1). The library never imports `harness_graphs`,
+- Respect the import layers (`src/base_harness/README.md`). The library never imports `harness_graphs`,
   `harness_evals` or `base_harness.testing`; nothing imports `harness_evals`.
 - Every file starts with a long contract docstring; ≤200 lines; no acronyms in names.
 - Message history is append-only; all `tool_result`s for one assistant message go in one user

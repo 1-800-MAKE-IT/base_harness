@@ -6,7 +6,7 @@ The brief's rule: a skill is ``<skills_directory>/<skill-name>/SKILL.md``, YAML
 frontmatter (``name``, ``description``) then a Markdown body. An agent selects skills by
 name in its YAML; its system prompt lists the selected skills (the skills index), and the
 ``load_skill`` tool returns a skill's full body on demand, so long instructions stay out
-of the prompt until needed. Loading is load-and-crash (L3): a malformed file raises.
+of the prompt until needed. Loading is load-and-crash: a malformed file raises.
 
 This package re-exports exactly, from its modules:
 - ``skill_catalogue.py``: ``Skill``, ``load_skill_catalogue`` and ``skills_index_text``.

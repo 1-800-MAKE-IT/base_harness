@@ -1,4 +1,4 @@
-"""The ``gate`` node: one structured-output verifier call on the candidate output (L10).
+"""The ``gate`` node: one structured-output verifier call on the candidate output.
 
 Contract
 --------

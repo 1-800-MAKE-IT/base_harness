@@ -5,24 +5,22 @@ runs Claude through the **Anthropic API or Amazon Bedrock**, chosen by the injec
 `ModelProvider`, and never OpenAI.
 
 Documents:
-- `docs/blueprint.md`: the decisions (§1), the file map and layers (§2), one run end to
-  end (§3) and the build order (§4).
-- `docs/contracts/<package>.md`: the exact per-file specification.
+- `src/base_harness/README.md`: every package, its layer and what it owns.
+- `docs/blueprint.md`: the design decisions and their reasons.
+- `docs/contracts/<package>.md`: the exact API of each package.
 
 This file explains the mechanisms and the coding rules.
 
-## 1. Principles
-- **Lean and deliberate** (plan.md principle 0). Every part traces to the brief and
-  passes the big 3: is it worth its lines, does it fit with one clear owner, and is it
-  the most elegant, reusable, simple and readable way.
-- **Out-of-the-box first.** Use stdlib, Jinja, LangGraph, langchain_core and the SDK
-  where they are simpler. Build from scratch only where that buys extensibility: the
-  error catalogue, the custom types, observability and prompt versioning.
-- **Composition and dependency injection.** The composition root constructs every agent
-  explicitly. Collaborators arrive through constructors. There are no factories, globals
-  or singletons.
-- **Fail fast, no fault tolerance.** A wrong config or a programming error crashes with
-  the raw exception. Only errors the model can act on are turned into feedback.
+## 1. One run, end to end
+1. A command loads two configs: the workflow's settings and the provider's.
+2. `open_harness` (`composition/`) opens the shared collaborators and closes them at the end:
+   logging, prompts, tools, skills, event sinks, the provider and the checkpointer.
+3. The application's composition root constructs its agents with `harness.agent_dependencies`,
+   and compiles its workflow with `harness.checkpointer`.
+4. `harness.root_config(...)` starts a run: a thread, a new run identifier, the run's overrides
+   and a new budget.
+5. Each workflow node calls `agent.run(task, config)`, and stores the validated output.
+6. `harness.metrics.finish_run(run_identifier)` returns what the run used.
 
 ## 2. The agent loop
 One engine, `AgentLoop`, serves `ReactAgent`, `GatedReactAgent` and `SupervisorAgent`.
@@ -54,7 +52,7 @@ START → call_model → execute_tools ─┬─ output set ──────�
   `checkpointer=None`, so they use the parent's saver.
 
 ## 3. Configuration and the RunnableConfig cascade
-- **Config is load-and-crash** (L3): `yaml.safe_load`, then strict Pydantic JSON-mode
+- **Config is load-and-crash**: `yaml.safe_load`, then strict Pydantic JSON-mode
   validation of a frozen `HarnessSettings` model. Wrong input raises the raw
   `ValidationError`, `YAMLError` or `FileNotFoundError`. Only
   `config/settings_loading.py` imports `yaml`.
@@ -124,7 +122,7 @@ message, a hint and details. `ERROR_CATALOGUE` maps every code to its class (26 
   server.
   - It speaks the three wire surfaces: the Anthropic API, Bedrock Mantle and
     bedrock-runtime with AWS eventstream.
-  - The real SDK runs against it, driven by scripted, rule-based or routed policies.
+  - The real SDK runs against it, driven by scripted or routed policies.
   - It records a journal and rejects the protocol mistakes our loop could make (roles,
     tool pairing, cache markers, forced tool choice, sampling parameters).
 - **Safety net.** The root `conftest.py` applies `applied_fake_credentials()`. No normal
@@ -133,17 +131,16 @@ message, a hint and details. `ERROR_CATALOGUE` maps every code to its class (26 
   - Unit tests check each contract clause.
   - Integration tests run real graphs, tools, prompts and SQLite against the fake server.
   - CLI tests use `CliRunner`.
-  - Architecture tests check the import layers, the docstrings, the 200-line limit and
-    the catalogue's completeness.
+  - Architecture tests check the import layers, the docstrings and the 200-line limit.
 - **Lean.** One sharp test per behaviour, and no duplicate coverage.
 - **Live tests** run only with the user's approval and a run budget.
 
-## 9. Coding rules (give these to every subagent)
-1. Implement the contract **exactly**. No extra modules, names, settings, events,
-   errors, checks, helpers or tests. If something is missing or unclear, stop and report.
+## 9. Coding rules
+1. The contract is the exact API. Change it in the same commit as the code; if it is
+   missing or unclear, ask before you decide.
 2. Every `.py` file starts with a long contract docstring: purpose, public names, inputs
    and outputs, errors, invariants, and what the file does not do.
-3. Files have at most 200 lines; the contract's target is the goal.
+3. Files have at most 200 lines, ideally fewer.
 4. Use verbose names, no acronyms. External names keep their spelling (`thread_id`,
    API fields).
 5. Write explicit, spread-out code: early returns, blank lines, and banner comments
@@ -155,7 +152,7 @@ message, a hint and details. `ERROR_CATALOGUE` maps every code to its class (26 
    Protocols.
 8. Raise only catalogue errors, with an actionable hint, for conditions the library
    detects. Let config and programming errors raise raw. Never swallow an exception.
-9. No `print` in the library; use `logging`. Trace output goes through the trace sink.
+9. No `print` outside command-line modules; use `logging`. Trace output goes through the trace sink.
 10. Run `uv run python -m mypy` (strict) and `uv run ruff check`. Use
     `uv run python -m pytest`.
 11. Never call a real provider. Never weaken the safety net. Never read, print or commit

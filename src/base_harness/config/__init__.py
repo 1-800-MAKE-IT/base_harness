@@ -1,4 +1,4 @@
-"""Configuration: load and crash, from YAML to a strict, frozen settings model (L3).
+"""Configuration: load and crash, from YAML to a strict, frozen settings model.
 
 Contract
 --------

@@ -1,4 +1,4 @@
-"""``AgentState``: the one simple LangGraph state of an agent invocation (L4).
+"""``AgentState``: the one simple LangGraph state of an agent invocation.
 
 Contract
 --------

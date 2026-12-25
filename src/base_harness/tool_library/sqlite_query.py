@@ -2,7 +2,7 @@
 
 Contract
 --------
-The brief's config-injection example (L14): the database path is a run-time value, so
+The brief's config-injection example: the database path is a run-time value, so
 the composition root provides the configuration object; graphs reuse this tool.
 
 Public names:

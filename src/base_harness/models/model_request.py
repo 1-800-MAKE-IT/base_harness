@@ -12,7 +12,7 @@ Public names (frozen, slotted dataclasses):
   - ``tools: tuple[ToolParam, ...]``: the tool definitions, already in their final order;
   - ``budget: RunBudgetLedger``: the run's ledger, which the call reserves and records in;
   - ``output_schema: Mapping[str, object] | None`` (default ``None``): ``None`` asks for a
-    free-form reply; a JSON schema asks for structured output (the gate, L10).
+    free-form reply; a JSON schema asks for structured output (the gate).
 - ``ModelResponse``: one completed call.
   - ``message: ConversationMessage``: ``{"role": "assistant", "content": [block dicts]}``;
   - ``tool_calls: tuple[ToolCall, ...]``: the message's ``tool_use`` blocks, in order;

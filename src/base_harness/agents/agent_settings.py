@@ -14,15 +14,15 @@ Public names (both ``HarnessSettings``: strict, frozen, unknown keys rejected):
   - ``tools`` (default ``()``): the registered tools bound to this agent;
   - ``skills`` (default ``()``): the skills selected from the skills directory;
   - ``max_model_calls`` (default 20, at least 1): model calls per invocation, which also
-    bounds every self-healing retry (L5).
-- ``GateSettings``: the single verifier call of a gated agent (L10).
+    bounds every self-healing retry.
+- ``GateSettings``: the single verifier call of a gated agent.
   - ``model`` (required): the verifier call's ``ModelSettings``;
   - ``system_prompt`` (required) and ``review_prompt`` (required): the template names
     of the verifier's system prompt and of its one user message;
   - ``transcript_max_characters`` (default 40000, at least 1000): how much of the
     transcript the verifier sees.
 
-Settings are flat (L9): no agent unions, no subagent lists and no output model
+Settings are flat: no agent unions, no subagent lists and no output model
 references. The composition root injects those in code.
 
 This module does NOT build agents or render prompts.

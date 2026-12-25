@@ -23,7 +23,7 @@ Public names:
   ``Annotated[str, AfterValidator(...)]`` aliases for settings models. They apply the
   same rules but raise ``ValueError`` (rule and hint in the message) inside Pydantic, so
   the failure becomes a ``ValidationError`` that keeps its field path; the
-  ``ValidationError`` propagates raw (L3).
+  ``ValidationError`` propagates raw.
 
 Invariants:
 - Rules are checked with a full match, so a trailing newline is rejected.

@@ -5,13 +5,13 @@ Contract
 The brief's four agents, with one engine (``AgentLoop``, composition, not inheritance):
 - ReAct with structured output: ``ReactAgent``;
 - gated ReAct: ``GatedReactAgent``, the same loop plus one gate node whose verifier is
-  one single structured-output model call (L10);
+  one single structured-output model call;
 - a supervisor with a ReAct subagent: ``SupervisorAgent(subagents=[a ReactAgent])``;
 - a supervisor with a gated subagent: ``SupervisorAgent(subagents=[a GatedReactAgent])``.
-Every agent is a compiled graph with one simple ``AgentState`` (L4) and ends with output
-validated by its injected Pydantic ``output_model`` through the ``emit_output`` tool
-(L9); invalid output goes back to the model as feedback, bounded by
-``max_model_calls``. Subagents are separate graphs run through a ``DelegationTool``.
+Every agent is a compiled graph with one simple ``AgentState`` and ends with output
+validated by its injected Pydantic ``output_model`` through the ``emit_output`` tool.
+Invalid output goes back to the model as feedback, bounded by ``max_model_calls``.
+Subagents are separate graphs run through a ``DelegationTool``.
 
 This package re-exports exactly: ``AgentSettings``, ``GateSettings``, ``AgentResult``,
 ``Agent``, ``AgentDependencies``, ``GateVerdict``, ``ReactAgent``, ``GatedReactAgent``,
