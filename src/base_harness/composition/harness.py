@@ -11,9 +11,10 @@ Public names:
 - ``open_harness(settings, provider_settings, *, tool_definitions,
   provided_tool_configurations, prompt_directories, skills_directory, git_commit)``: an
   async context manager. In order, inside one ``AsyncExitStack``, it configures process
-  logging (until the block ends), builds the metrics registry, the event sinks (trace,
-  metrics, and JSONL when a path is set) and the dispatcher, opens the provider, then the
-  checkpointer, and yields the ``Harness``.
+  logging (until the block ends), loads the prompts, the tools and the skills (so a wrong
+  directory fails before anything is opened), builds the metrics registry, the event sinks
+  (trace, metrics, and JSONL when a path is set) and the dispatcher, opens the provider, then
+  the checkpointer, and yields the ``Harness``.
   - ``tool_definitions`` are added to the library's own ``LIBRARY_TOOLS``;
   - ``prompt_directories`` are searched before the library's default directory;
   - ``skills_directory`` of ``None`` means no skills;
@@ -51,10 +52,10 @@ from base_harness.observability import (
 from base_harness.prompts import PromptLibrary, default_prompt_directory
 from base_harness.providers import ProviderSettings, build_model_provider
 from base_harness.runtime import RunSettings, build_root_runnable_config
-from base_harness.skills import load_skill_catalogue
+from base_harness.skills import Skill, load_skill_catalogue
 from base_harness.tool_library import LIBRARY_TOOLS
 from base_harness.tools import ToolDefinition, ToolRegistry
-from base_harness.types import ImmutableMapping, ThreadId, ToolName
+from base_harness.types import SkillName, ThreadId, ToolName
 
 # ---- The opened collaborators ----
 
@@ -94,11 +95,17 @@ async def open_harness(
 ) -> AsyncIterator[Harness]:
     """Open every collaborator, yield the ``Harness``, and close them in reverse order."""
     async with AsyncExitStack() as stack:
-        # ---- 1. Logging and metrics ----
+        # ---- 1. Logging, then what is only read ----
         stack.enter_context(configured_logging(settings.logging))
-        metrics = MetricsRegistry()
 
-        # ---- 2. The event sinks and their dispatcher ----
+        prompts = PromptLibrary([*prompt_directories, default_prompt_directory()])
+        tool_registry = ToolRegistry([*LIBRARY_TOOLS, *tool_definitions])
+        skills: Mapping[SkillName, Skill] = (
+            {} if skills_directory is None else load_skill_catalogue(skills_directory)
+        )
+
+        # ---- 2. The metrics, the event sinks and their dispatcher ----
+        metrics = MetricsRegistry()
         observability = settings.observability
         sinks: list[EventSink] = [
             TraceLoggingSink(observability.trace_verbosity),
@@ -119,14 +126,10 @@ async def open_harness(
         # ---- 4. What every agent is constructed with ----
         agent_dependencies = AgentDependencies(
             model_client=ClaudeModelClient(provider, events),
-            prompts=PromptLibrary([*prompt_directories, default_prompt_directory()]),
-            tool_registry=ToolRegistry([*LIBRARY_TOOLS, *tool_definitions]),
+            prompts=prompts,
+            tool_registry=tool_registry,
             provided_tool_configurations=provided_tool_configurations,
-            skills=(
-                ImmutableMapping()
-                if skills_directory is None
-                else load_skill_catalogue(skills_directory)
-            ),
+            skills=skills,
             events=events,
             git_commit=git_commit,
         )

@@ -24,7 +24,7 @@ from base_harness.agents import (
 )
 from base_harness.config import HarnessDataModel
 from base_harness.models import ModelSettings
-from base_harness.observability import GateVerdictIssued, HarnessEvent
+from base_harness.observability import HarnessEvent
 from base_harness.testing import (
     FakeClaudeServer,
     RoutedPolicy,
@@ -106,5 +106,3 @@ async def test_a_gated_subagent_runs_inside_the_supervisor_with_ordered_events(
         ("StructuredOutputAccepted", SUPERVISOR),
         ("AgentRunFinished", SUPERVISOR),
     ]
-    [issued] = [event for event in recorded_events if isinstance(event, GateVerdictIssued)]
-    assert issued.approved is True

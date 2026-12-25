@@ -155,7 +155,7 @@ does these steps in order:
 1. `context = read_run_context(config)` and
    `overrides = context.run_settings.overrides_for(parts.settings.name)`.
 2. `max_calls = effective_max_model_calls(parts.settings, context)`. If `state["model_call_count"] >= max_calls`, raise
-   `AgentIterationLimitError(f"{name} reached its cap of {max_calls} model calls.", hint="Raise max_model_calls, or simplify the task.")`.
+   `AgentIterationLimitError(f"{name} reached its cap of {max_calls} model calls.")`.
 3. `model_settings = parts.settings.model.model_copy(update=<model_identifier and effort from overrides, each only if not None>)`.
 4. `response = await parts.dependencies.model_client.call(ModelRequest(scope_of(context), model_settings, parts.system_prompt.text, tuple(state["messages"]), parts.tool_parameters, context.budget))`.
 5. Return `{"model_call_count": +1, "usage": (TokenUsage.from_dict(state["usage"]) + response.usage).to_dict()}`.
@@ -327,13 +327,14 @@ Re-exports exactly: `AgentSettings`, `GateSettings`, `AgentResult`, `Agent`,
 |---|---|
 | `unit/agents/test_agents_transcript.py` | 1: the block rendering, plus truncation keeping the tail. |
 | `integration/agents/conftest.py` | Shared fixtures: the dependencies opener on the fake server, the recorded events, the root config and the settings factory. |
-| `integration/agents/test_agents_react.py` | 6: emit on the first call; an invalid emit then a valid one (feedback is an `is_error` result in the journal, and the usage of both calls is summed); a text-only or an empty reply (parametrised), then the reminder, then emit; a tool call then emit (one results message; the agent selects one skill and the tool call is `load_skill`, so the test checks the skills index in the system prompt, `load_skill` in the tool list and the skill body in the `tool_result`: the end-to-end test of skills); emit alongside a tool (emit-alone error); the call cap raises `AgentIterationLimitError`. |
+| `integration/agents/test_agents_react.py` | 5: emit on the first call; an invalid emit then a valid one (the feedback is an `is_error` result, and the usage of both calls is summed); a text-only or an empty reply (parametrised), then the reminder, then emit; a reply that thinks and calls `load_skill` and a tool goes back unchanged, with both results in one message (the end-to-end test of skills); an emit alongside a tool, or twice in one reply (parametrised), gets the emit-alone error. |
+| `integration/agents/test_agents_construction.py` | 1, parametrised: an unknown skill, a repeated tool and the reserved name `emit_output` fail when the agent is built. |
 | `integration/agents/test_agents_cancellation.py` | 1: a run cancelled during its second call finishes as failed, with the first call's usage. |
-| `integration/agents/test_agents_gated.py` | 2, with the verifier routed by its system-prompt marker and answering `text_reply(<verdict JSON>)`: (1) approved on the first review, where the verifier request has no tools, one user message, `output_config.format` set, the gate's own model id and the exact review text; (2) rejected, then a text reply, then the revised emit goes straight to END, so the gate ran exactly once. |
-| `integration/agents/test_agents_supervisor.py` | 3: a subagent refusal, which is not recoverable, ends the whole run; a delegation returns the subagent JSON as a tool result, and the subagent's requests never contain the supervisor's messages; a subagent `AgentIterationLimitError` becomes an error tool result, and the subagent's failed `AgentRunFinished` carries its code and the usage of its calls. |
+| `integration/agents/test_agents_gated.py` | 2, with the verifier routed by its system-prompt marker and answering `text_reply(<verdict JSON>)`: (1) approved on the first review, where the verifier request has no tools, one user message, `output_config.format` set, the gate's own model id despite a run override, and the exact review text; (2) rejected, then a text reply, then the revised emit goes straight to END, so the gate ran exactly once. |
+| `integration/agents/test_agents_supervisor.py` | 3: a subagent refusal, which is not recoverable, ends the whole run; a delegation returns the subagent JSON as a tool result, each delegation starts with only its task, and every call counts towards one run budget; a subagent `AgentIterationLimitError` becomes an error tool result, and the subagent's failed `AgentRunFinished` carries its code and the usage of its calls. |
 | `integration/agents/test_agents_supervisor_gated.py` | 1: a supervisor over a `GatedReactAgent` (the brief's fourth agent): the exact ordered events with their agent paths `(supervisor,)` and `(supervisor, subagent)`, all on one `thread_id`. |
 | `integration/agents/test_agents_output_round_trip.py` | 1: an output model with an aliased and a computed field survives emit, state and the final validation. |
-| `integration/agents/test_agents_workflow_node.py` | 1: a two-node parent graph with an SQLite checkpointer runs two agents and stores their outputs. |
+| `integration/agents/test_agents_workflow_node.py` | 1: a two-node workflow fails inside its second agent, then resumes from its SQLite file through a newly opened saver: the first agent does not run again and the second continues its own conversation. |
 | `integration/agents/test_agents_overrides.py` | 1: `RunSettings` overrides change the model id, the effort and the call cap of one agent only. |
 
 ---
@@ -370,25 +371,15 @@ async def open_harness(settings: RuntimeSettings, provider_settings: ProviderSet
                        git_commit: str | None) -> AsyncIterator[Harness]
 ```
 `open_harness` does these steps in order, inside one `AsyncExitStack`:
-1. `stack.enter_context(configured_logging(settings.logging))`: undone when the block ends.
-2. `metrics = MetricsRegistry()`.
-3. The sinks are
-   `[TraceLoggingSink(settings.observability.trace_verbosity), MetricsSink(metrics)]`, plus
-   `JsonlEventSink(settings.observability.jsonl_event_path)` when that path is set, with
-   `stack.callback(sink.close)`.
-4. `events = EventDispatcher(sinks, max_preview_characters=settings.observability.max_preview_characters)`.
-5. `provider = await stack.enter_async_context(build_model_provider(provider_settings))`
-   (the provider is its own async context manager).
-6. `checkpointer = await stack.enter_async_context(open_checkpointer(settings.checkpointer))`.
-7. It builds `AgentDependencies`, with:
-   - `ClaudeModelClient(provider, events)`;
-   - `PromptLibrary([*prompt_directories, default_prompt_directory()])`;
-   - `ToolRegistry([*LIBRARY_TOOLS, *tool_definitions])`;
-   - the provided configurations;
-   - `load_skill_catalogue(skills_directory)`, or an empty `ImmutableMapping` when it is
-     `None`;
-   - `events` and `git_commit`.
-8. It yields the `Harness`.
+1. It enters `configured_logging(settings.logging)`, undone when the block ends.
+2. It loads what is only read, so a wrong directory fails before anything is opened: the
+   `PromptLibrary` (`prompt_directories`, then the library's own), the `ToolRegistry`
+   (`LIBRARY_TOOLS`, then `tool_definitions`) and the skills (none when `skills_directory` is
+   `None`).
+3. It builds the metrics registry, the trace and metrics sinks, a JSONL sink when
+   `jsonl_event_path` is set (closed when the block ends), and the dispatcher over them.
+4. It opens the provider, then the checkpointer.
+5. It yields the `Harness`, whose `agent_dependencies` hold all of these and `git_commit`.
 
 ### `__init__.py` (+)
 Re-exports `RuntimeSettings`, `Harness` and `open_harness`.
@@ -397,5 +388,6 @@ Re-exports `RuntimeSettings`, `Harness` and `open_harness`.
 `integration/composition/test_composition_harness.py` has 1 test: `open_harness` against
 `FakeClaudeServer` (anthropic settings with the fake `base_url`) runs a `ReactAgent` under
 `root_config`, `metrics.finish_run(run_id)` reports its usage, and the JSONL file set in the
-settings holds the run's events. The configured run budget stops a second model call, and
-the provider's SDK client is closed and process logging undone once the block ends.
+settings holds the run's events. The application's tool, the checkpointer and the recursion limit
+are wired, and the configured run budget stops a second model call. Once the block ends, the
+provider's SDK client and the JSONL file are closed and process logging is undone.

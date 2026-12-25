@@ -137,39 +137,19 @@ Re-export exactly: `AgentRuntimeOverrides`, `RunSettings`, `RunBudgetSettings`,
 
 ## checkpointing/
 
-### `checkpointer_settings.py` (~, target 60 lines)
-```python
-class CheckpointerKind(StrEnum):
-    NONE = "none"
-    MEMORY = "memory"
-    SQLITE = "sqlite"
+- `checkpointer_settings.py`: `CheckpointerKind` (`none`, `memory`, `sqlite`) and
+  `CheckpointerSettings{kind, sqlite_path}`. `kind` is required. `sqlite_path` is required for
+  `sqlite` and refused for the other kinds; a relative path is relative to the current directory.
+- `checkpointer_factory.py`: `open_checkpointer(settings)`, an async context manager that yields
+  `None`, an `InMemorySaver` or an `AsyncSqliteSaver`. For SQLite it creates the parent folder and
+  closes the connection at the end. A bad path raises the library's own exception. LangGraph can
+  rebuild Python objects from a checkpoint file, so open only files this application wrote.
 
-class CheckpointerSettings(HarnessSettings):
-    kind: CheckpointerKind = Field(description="Which LangGraph saver to open.")  # required
-    sqlite_path: Path | None = Field(default=None, description="Required when kind is sqlite; None otherwise.")
-```
-A `model_validator(mode="after")` raises `ValueError` when `kind is SQLITE` and
-`sqlite_path is None`, or when another kind has a path.
-
-### `checkpointer_factory.py` (~, target 50 lines)
-```python
-@asynccontextmanager
-async def open_checkpointer(settings: CheckpointerSettings) -> AsyncIterator[BaseCheckpointSaver[str] | None]:
-    # NONE -> yield None; MEMORY -> yield InMemorySaver();
-    # SQLITE -> async with AsyncSqliteSaver.from_conn_string(str(settings.sqlite_path)) as saver: yield saver
-```
-No write probe and no error wrapping: a bad path raises the library's own exception.
-
-### `__init__.py` (~)
-Re-export `CheckpointerKind`, `CheckpointerSettings` and `open_checkpointer`.
-
-**Delete:** `checkpoint_inspection.py`.
+The package re-exports `CheckpointerKind`, `CheckpointerSettings` and `open_checkpointer`.
 
 ### Tests
-- `tests/unit/checkpointing/test_checkpointing_settings.py` has 2 tests:
-  - sqlite without a path raises;
-  - memory with a path raises.
-- Delete `test_checkpointing_factory.py`.
-- `tests/integration/checkpointing/test_checkpointing_sqlite_persistence.py` keeps 1
-  test: a tiny graph persists to SQLite and `graph.aget_state(config)` reads the values
-  back after reopening.
+- `tests/unit/checkpointing/test_checkpointing_settings.py`: sqlite without a path raises; another
+  kind with a path raises.
+- The SQLite saver is tested end to end by
+  `tests/integration/agents/test_agents_workflow_node.py`, which resumes a failed workflow from a
+  reopened file.

@@ -15,7 +15,7 @@ Errors: a ``model_validator(mode="after")`` raises ``ValueError`` (so Pydantic r
 ``ValidationError``) when ``kind`` is sqlite and ``sqlite_path`` is ``None``, or when
 another kind has a path.
 
-Invariants: a relative ``sqlite_path`` is resolved by the composition root, never here.
+A relative ``sqlite_path`` is relative to the current working directory.
 
 This module does NOT open savers (``checkpointer_factory.py`` does).
 """
