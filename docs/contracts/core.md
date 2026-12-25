@@ -52,8 +52,11 @@ refusal ends the call; there is no refusal fallback, L6): `recoverable_by_model 
 | `__init__.py` | `~` Re-export exactly the 26 classes, `HarnessError`, `ErrorCode`, `ERROR_CATALOGUE`, `ErrorCatalogueEntry` and `describe_error_catalogue`. |
 
 ### Tests (`tests/unit/errors/`)
-- Keep `test_errors_base_error.py`, `test_errors_copying_and_pickling.py` and
-  `test_errors_import_order.py`, updating only the class names they use.
+- `test_errors_base_error.py`: 4 tests: `render` and `str`; the default hint; read-only
+  copied details; `HarnessError` itself cannot be raised.
+- `test_errors_copying_and_pickling.py`: 2 tests: a copy, deep copy and pickle keep the class,
+  message, hint and read-only details; notes survive.
+- `test_errors_import_order.py`: each low-layer package imports first in a fresh interpreter.
 - `test_errors_catalogue.py`: one test that the catalogue is complete (every `ErrorCode`
   maps to one class whose code matches, and every concrete class appears once).
 - `test_errors_recoverable.py`: one test pinning the recoverable set to exactly
@@ -66,7 +69,8 @@ refusal ends the call; there is no refusal fallback, L6): `recoverable_by_model 
 Every file stays as it is. Only imports of deleted errors change. These are the custom
 types the user asked to keep (L8).
 
-Tests (`tests/unit/types/`): keep. Delete any test that exercises a deleted error class.
+Tests (`tests/unit/types/`): one file per module, one test per behaviour its docstring lists.
+They never test Python, Pydantic or the standard library, nor the same rule twice.
 
 ---
 
@@ -148,7 +152,7 @@ The docstring states:
 
 ### Tests (`tests/unit/config/`)
 Delete every file except `test_config_frozen_mapping_fields.py`, which you keep and trim
-to its behaviour tests. Write `test_config_settings_loading.py` with exactly these 5
+to the behaviour of `FrozenMapping` as a model field. Write `test_config_settings_loading.py` with exactly these 5
 tests:
 1. a valid YAML file loads into a frozen model, with an enum from a string and a tuple
    from a list;

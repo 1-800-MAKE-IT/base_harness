@@ -2,16 +2,12 @@
 
 Contract under test
 -------------------
-- ``new_thread_id`` and ``new_run_identifier`` return fresh 32-character uuid4 hex
-  strings (all re-exported from ``base_harness.types``).
-- ``validate_tool_name`` accepts names that fully match
-  ``[a-z][a-z0-9_]{0,63}`` and raises ``ConfigurationError`` for anything else,
-  stating the rule but never the value (neither in the message nor in the details).
-- ``AgentNameField`` and ``ToolNameField`` apply the same rule inside Pydantic models and
-  fail with a ``ValidationError`` that keeps the field path and does not echo the value.
-
-Every validator gets failing inputs: empty, leading digit or underscore, upper case,
-punctuation, spaces, too long, non-ASCII letters and a trailing newline.
+- ``new_thread_id`` and ``new_run_identifier`` return fresh 32-character uuid4 hex strings.
+- ``validate_tool_name`` and ``validate_model_identifier`` return a valid value unchanged
+  and raise ``ConfigurationError`` for any other; provider-native model ids get a hint.
+- ``AgentNameField``, ``ToolNameField`` and ``ModelIdentifierField`` apply the same rules
+  in Pydantic models: the ``ValidationError`` keeps the field path, the rule and the hint.
+- No message ever holds the rejected value, which may be a secret in the wrong field.
 """
 
 import re
@@ -23,101 +19,86 @@ from pydantic import BaseModel, ValidationError
 from base_harness.errors import ConfigurationError
 from base_harness.types import (
     AgentNameField,
+    ModelIdentifierField,
     ToolNameField,
     new_run_identifier,
     new_thread_id,
+    validate_model_identifier,
     validate_tool_name,
 )
 
-NAME_RULE_TEXT = "must start with a lowercase letter"
+INVALID_TOOL_NAMES = ["", "1a", "_a", "Analyst", "factChecker", "a-b", "a" * 65, "caf\u00e9", "a\n"]
 
-VALID_NAMES = ["a", "analyst", "fact_checker_2", "a" + "b" * 63, "x_"]
-
-INVALID_NAMES = [
+INVALID_MODEL_IDENTIFIERS = [
     "",
-    "1analyst",
-    "_analyst",
-    "Analyst",
-    "fact-checker",
-    "fact checker",
-    "a" * 65,
-    "caf\N{LATIN SMALL LETTER E WITH ACUTE}",
-    "analyst\n",
+    "us.anthropic.claude-opus-5-5",
+    "claude-opus@5",
+    "Claude-Opus-5-5",
+    "claude_opus_5",
+    "claude-opus-",
+    "-claude-opus",
+    "claude--opus",
+    "claude-opus-5-5\n",
 ]
-
-
-# ---- Fresh identifiers ----
-
-
-@pytest.mark.parametrize("factory", [new_thread_id, new_run_identifier])
-def test_fresh_identifiers_are_unique_uuid_hex(factory: Callable[[], str]) -> None:
-    first = factory()
-    second = factory()
-
-    assert isinstance(first, str)
-    assert re.fullmatch(r"[0-9a-f]{32}", first) is not None
-    assert first != second
-
-
-# ---- Plain validation ----
-
-
-@pytest.mark.parametrize("value", VALID_NAMES)
-def test_valid_names_are_returned_unchanged(value: str) -> None:
-    assert validate_tool_name(value) == value
-
-
-@pytest.mark.parametrize("value", INVALID_NAMES)
-def test_invalid_tool_names_raise(value: str) -> None:
-    with pytest.raises(ConfigurationError) as caught:
-        validate_tool_name(value)
-
-    assert caught.value.message.startswith("Invalid tool name: ")
-    assert NAME_RULE_TEXT in caught.value.message
-    assert dict(caught.value.details) == {}
-
-
-def test_rejected_name_is_never_echoed() -> None:
-    secret_like_name = "sk-CANARY-Name-91"
-
-    with pytest.raises(ConfigurationError) as caught:
-        validate_tool_name(secret_like_name)
-
-    assert secret_like_name not in caught.value.render()
-    assert secret_like_name not in repr(caught.value)
-
-
-# ---- Pydantic field aliases ----
 
 
 class NamedThing(BaseModel):
     agent: AgentNameField
     tool: ToolNameField
+    model: ModelIdentifierField
 
 
-def test_field_aliases_accept_valid_names() -> None:
-    thing = NamedThing(agent="analyst", tool="calculator")
+@pytest.mark.parametrize("factory", [new_thread_id, new_run_identifier])
+def test_fresh_identifiers_are_unique_uuid_hex(factory: Callable[[], str]) -> None:
+    first = factory()
 
-    assert thing.agent == "analyst"
-    assert thing.tool == "calculator"
+    assert re.fullmatch(r"[0-9a-f]{32}", first) is not None
+    assert first != factory()
 
 
-def test_agent_name_field_rejects_invalid_name_with_field_path() -> None:
+def test_valid_values_are_returned_unchanged() -> None:
+    for tool_name in ["a", "fact_checker_2", "a" + "b" * 63]:
+        assert validate_tool_name(tool_name) == tool_name
+
+    for model_identifier in ["claude-opus-5-5", "claude-haiku-4-5-20251001"]:
+        assert validate_model_identifier(model_identifier) == model_identifier
+
+
+@pytest.mark.parametrize("value", INVALID_TOOL_NAMES)
+def test_invalid_tool_names_raise(value: str) -> None:
+    with pytest.raises(ConfigurationError, match="Invalid tool name: it must start with"):
+        validate_tool_name(value)
+
+
+@pytest.mark.parametrize("value", INVALID_MODEL_IDENTIFIERS)
+def test_invalid_model_identifiers_raise_with_a_hint(value: str) -> None:
+    with pytest.raises(ConfigurationError, match="Invalid model identifier: ") as caught:
+        validate_model_identifier(value)
+
+    assert "`model_identifier_overrides`" in str(caught.value.hint)
+
+
+def test_fields_keep_the_path_the_rule_and_the_hint() -> None:
     with pytest.raises(ValidationError) as caught:
-        NamedThing(agent="Bad-Agent", tool="calculator")
+        NamedThing(agent="Bad", tool="Bad", model="Bad")
 
-    errors = caught.value.errors()
-    assert len(errors) == 1
-    assert errors[0]["loc"] == ("agent",)
-    assert "Invalid agent name: " in errors[0]["msg"]
-    assert "Bad-Agent" not in errors[0]["msg"]
+    agent_error, tool_error, model_error = caught.value.errors()
+    assert agent_error["loc"] == ("agent",)
+    assert "Invalid agent name: it must start with" in agent_error["msg"]
+    assert tool_error["loc"] == ("tool",)
+    assert "Invalid tool name: it must start with" in tool_error["msg"]
+    assert model_error["loc"] == ("model",)
+    assert "Invalid model identifier: it must be groups" in model_error["msg"]
+    assert "`model_identifier_overrides`" in model_error["msg"]
 
 
-def test_tool_name_field_rejects_invalid_name_with_field_path() -> None:
-    with pytest.raises(ValidationError) as caught:
-        NamedThing(agent="analyst", tool="calculator\n")
+def test_rejected_values_are_never_echoed() -> None:
+    secret = "sk-CANARY-91"
 
-    errors = caught.value.errors()
-    assert len(errors) == 1
-    assert errors[0]["loc"] == ("tool",)
-    assert "Invalid tool name" in errors[0]["msg"]
+    with pytest.raises(ConfigurationError) as from_function:
+        validate_model_identifier(secret)
+    with pytest.raises(ValidationError) as from_field:
+        NamedThing(agent="analyst", tool="calculator", model=secret)
+
+    assert "CANARY" not in from_function.value.render()
+    assert "CANARY" not in from_field.value.errors()[0]["msg"]

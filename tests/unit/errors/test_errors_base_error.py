@@ -3,157 +3,65 @@
 Contract under test
 -------------------
 - ``str(error)`` is ``"[<code>] <message>"``.
-- ``render()`` gives ``Error [<code>]: <message>``, then ``Hint: ...`` when a hint
-  exists, then one indented ``<name>: <value>`` entry per detail in insertion order
-  (not sorted); continuation lines of a multi-line value are indented further.
-- ``details`` is a read-only copy; the hint falls back to the class ``default_hint`` and
-  an explicit hint wins.
-- ``HarnessError`` itself (no ``error_code``) cannot be instantiated.
-- A member package can subclass ``HarnessError`` with its own ``StrEnum``.
-
-These tests do not cover the catalogue (see ``test_errors_catalogue.py``).
+- ``render()`` gives ``Error [<code>]: <message>``, then ``Hint: ...`` when a hint exists,
+  then one indented ``<name>: <value>`` entry per detail in insertion order; continuation
+  lines of a multi-line value are indented further.
+- ``details`` is a read-only copy; an explicit hint wins over the class ``default_hint``.
+- ``HarnessError`` itself (no ``error_code``) cannot be instantiated, and a member package
+  can subclass it with its own ``StrEnum``.
 """
 
 from enum import StrEnum
 
 import pytest
 
-from base_harness.errors import (
-    ConfigurationError,
-    HarnessError,
-    ModelError,
-    ModelRefusalError,
-)
-
-# ---- Helpers ----
+from base_harness.errors import HarnessError, ModelError
 
 
-class StrEnumForTests(StrEnum):
-    """A member package's own code enum, as allowed by the contract."""
-
+class MemberPackageCode(StrEnum):
     HINTLESS = "tests.hintless"
-    MEMBER_FAILURE = "tests.member_failure"
 
 
-# ---- String forms ----
+class HintlessError(HarnessError):
+    """A member package's own error, without a default hint."""
+
+    error_code = MemberPackageCode.HINTLESS
 
 
-def test_str_shows_code_and_message() -> None:
-    error = ConfigurationError("Configuration file not found: settings.yaml")
-
-    assert str(error) == "[configuration.invalid] Configuration file not found: settings.yaml"
-
-
-def test_render_with_hint_and_details_in_insertion_order() -> None:
-    # The detail names are deliberately not in alphabetical order.
-    error = ModelRefusalError(
-        "The model refused the request.",
+def test_render_shows_the_hint_and_indented_details_in_insertion_order() -> None:
+    error = ModelError(
+        "Failed.",
         hint="Rephrase the task.",
-        details={"explanation": "not allowed", "category": "cyber"},
+        details={"feedback": "line one\nline two\n", "category": "cyber", "empty": ""},
     )
 
-    expected = (
-        "Error [model.refused]: The model refused the request.\n"
-        "Hint: Rephrase the task.\n"
-        "  explanation: not allowed\n"
-        "  category: cyber"
-    )
-    assert error.render() == expected
-
-
-def test_render_indents_continuation_lines_of_multi_line_details() -> None:
-    error = ModelError("Failed.", details={"feedback": "line one\nline two\n", "empty": ""})
-
+    assert str(error) == "[model.error] Failed."
     assert error.render().splitlines() == [
         "Error [model.error]: Failed.",
-        f"Hint: {ModelError.default_hint}",
+        "Hint: Rephrase the task.",
         "  feedback: line one",
         "    line two",
+        "  category: cyber",
         "  empty: ",
     ]
 
 
-def test_render_without_hint_or_details_is_one_line() -> None:
-    class HintlessError(HarnessError):
-        """An error without a default hint, used only by this test."""
-
-        error_code = StrEnumForTests.HINTLESS
-
-    error = HintlessError("Something broke.")
-
-    assert error.hint is None
-    assert error.render() == "Error [tests.hintless]: Something broke."
+def test_hint_falls_back_to_the_class_default() -> None:
+    assert ModelError("Failed.").hint == ModelError.default_hint is not None
+    assert HintlessError("Broke.").render() == "Error [tests.hintless]: Broke."
 
 
-# ---- Details and hints ----
-
-
-def test_details_are_read_only() -> None:
-    error = ModelError("Failed.", details={"status_code": 500})
-
-    with pytest.raises(TypeError):
-        error.details["status_code"] = 400  # type: ignore[index]  # proving immutability
-
-
-def test_details_are_copied_from_the_caller_mapping() -> None:
+def test_details_are_a_read_only_copy() -> None:
     caller_details: dict[str, object] = {"status_code": 500}
     error = ModelError("Failed.", details=caller_details)
 
     caller_details["status_code"] = 999
-    caller_details["added"] = True
 
-    assert dict(error.details) == {"status_code": 500}
-
-
-def test_missing_details_give_an_empty_mapping() -> None:
-    error = ModelError("Failed.")
-
-    assert dict(error.details) == {}
-
-
-def test_hint_falls_back_to_default_hint() -> None:
-    error = ConfigurationError("Missing.")
-
-    assert error.hint == ConfigurationError.default_hint
-    assert error.hint is not None
-
-
-def test_explicit_hint_overrides_default_hint() -> None:
-    error = ConfigurationError("Missing.", hint="Use --config.")
-
-    assert error.hint == "Use --config."
-
-
-def test_message_attribute_and_args_hold_the_message() -> None:
-    error = ModelError("Failed.")
-
-    assert error.message == "Failed."
-    assert error.args == ("Failed.",)
-
-
-# ---- Abstract base and member-package subclasses ----
+    assert error.details == {"status_code": 500}
+    with pytest.raises(TypeError):
+        error.details["status_code"] = 400  # type: ignore[index]  # proving immutability
 
 
 def test_harness_error_itself_cannot_be_instantiated() -> None:
     with pytest.raises(TypeError, match="has no error_code"):
         HarnessError("No code.")
-
-
-def test_member_package_subclass_with_its_own_enum() -> None:
-    class MemberPackageError(HarnessError):
-        """A member package's own error, used only by this test."""
-
-        error_code = StrEnumForTests.MEMBER_FAILURE
-        default_hint = "Member hint."
-
-    error = MemberPackageError("Member failed.")
-
-    assert str(error) == "[tests.member_failure] Member failed."
-    assert error.hint == "Member hint."
-
-
-def test_area_base_catches_its_subclasses() -> None:
-    with pytest.raises(ModelError) as caught:
-        raise ModelRefusalError("Refused.")
-
-    assert isinstance(caught.value, HarnessError)

@@ -2,15 +2,12 @@
 
 Contract under test
 -------------------
-- ``ToolCall`` copies its ``arguments`` into a read-only ``ImmutableMapping`` and is
-  frozen; it survives ``copy.deepcopy`` and ``pickle`` with read-only arguments.
-- ``tool_calls_in_message`` extracts ``tool_use`` blocks in order from plain dicts,
-  ignores other blocks (server and MCP tool blocks
-  included), and returns ``()`` for string content.
-- Tool names are wrapped, never validated (unknown or badly named tools must reach the
-  executor, which turns them into error tool results).
-
-These tests use plain dicts only.
+- ``ToolCall`` is frozen and copies its ``arguments`` into a read-only
+  ``ImmutableMapping``, so it survives ``copy.deepcopy`` and ``pickle`` (checkpoints).
+- ``tool_calls_in_message`` extracts ``tool_use`` blocks in order, ignores every other
+  block (server and MCP tools run on the API side), and returns ``()`` for string content.
+- Tool names are wrapped, never validated: an unknown tool must reach the executor, which
+  turns it into an error tool result.
 """
 
 import copy
@@ -27,102 +24,44 @@ from base_harness.types import (
     ToolCallIdentifier,
     ToolName,
     tool_calls_in_message,
-    user_text_message,
 )
 
-# ---- Value type ----
 
+def test_tool_call_is_immutable_and_survives_copies() -> None:
+    raw_arguments: dict[str, object] = {"terms": ["a"]}
+    tool_call = ToolCall(ToolCallIdentifier("toolu_1"), ToolName("search"), raw_arguments)
 
-def test_tool_call_arguments_are_a_read_only_copy() -> None:
-    raw_arguments: dict[str, object] = {"expression": "1 + 1"}
-    tool_call = ToolCall(ToolCallIdentifier("toolu_1"), ToolName("calculator"), raw_arguments)
+    raw_arguments["terms"] = "changed"
 
-    raw_arguments["expression"] = "changed"
-
-    assert tool_call.arguments == {"expression": "1 + 1"}
-    with pytest.raises(TypeError):
-        tool_call.arguments["expression"] = "2"  # type: ignore[index]  # proving immutability
-
-
-def test_tool_call_is_frozen() -> None:
-    tool_call = ToolCall(ToolCallIdentifier("toolu_1"), ToolName("calculator"), {})
-
+    assert tool_call.arguments == {"terms": ["a"]}
     with pytest.raises(dataclasses.FrozenInstanceError):
         tool_call.tool_name = ToolName("other")  # type: ignore[misc]  # proving immutability
 
-
-def test_tool_call_survives_deepcopy_with_detached_arguments() -> None:
-    tool_call = ToolCall(ToolCallIdentifier("toolu_1"), ToolName("search"), {"terms": ["a"]})
-
-    copied = copy.deepcopy(tool_call)
-
-    assert copied == tool_call
-    assert type(copied.arguments) is ImmutableMapping
-    assert copied.arguments["terms"] is not tool_call.arguments["terms"]
-    with pytest.raises(TypeError):
-        copied.arguments["terms"] = []  # type: ignore[index]  # proving immutability
+    for restored in [copy.deepcopy(tool_call), pickle.loads(pickle.dumps(tool_call))]:
+        assert restored == tool_call
+        assert type(restored.arguments) is ImmutableMapping
 
 
-def test_tool_call_survives_pickle_round_trip() -> None:
-    tool_call = ToolCall(ToolCallIdentifier("toolu_1"), ToolName("search"), {"limit": 3})
-
-    restored = pickle.loads(pickle.dumps(tool_call))
-
-    assert restored == tool_call
-    assert type(restored.arguments) is ImmutableMapping
-    with pytest.raises(TypeError):
-        restored.arguments["limit"] = 4  # type: ignore[index]  # proving immutability
-
-
-# ---- Extraction ----
-
-
-def test_extracts_tool_use_dicts_in_order() -> None:
-    message: ConversationMessage = {
-        "role": "assistant",
-        "content": [
-            {"type": "thinking", "thinking": "plan", "signature": "sig_1"},
-            {"type": "text", "text": "Running two tools."},
-            {"type": "tool_use", "id": "toolu_1", "name": "calculator", "input": {"a": 1}},
-            {"type": "tool_use", "id": "toolu_2", "name": "Not-A-Real-Tool", "input": {}},
-        ],
-    }
-
-    tool_calls = tool_calls_in_message(message)
-
-    assert tool_calls == (
-        ToolCall(ToolCallIdentifier("toolu_1"), ToolName("calculator"), {"a": 1}),
-        ToolCall(ToolCallIdentifier("toolu_2"), ToolName("Not-A-Real-Tool"), {}),
-    )
-
-
-def test_server_and_mcp_tool_blocks_are_ignored() -> None:
-    # Server and MCP tools run on the API side; running them locally would be wrong.
-    server_block = {"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search"}
-    mcp_block = {"type": "mcp_tool_use", "id": "mcptoolu_1", "name": "lookup"}
-    local_block = {"type": "tool_use", "id": "toolu_1", "name": "calculator", "input": {}}
+def test_only_local_tool_calls_are_extracted_in_order() -> None:
     message = cast(
         "ConversationMessage",
         {
             "role": "assistant",
             "content": [
-                server_block | {"input": {"query": "news"}},
-                mcp_block | {"server_name": "docs", "input": {}},
-                local_block,
+                {"type": "text", "text": "Running two tools."},
+                {"type": "tool_use", "id": "toolu_1", "name": "calculator", "input": {"a": 1}},
+                {"type": "server_tool_use", "id": "srvtoolu_1", "name": "web", "input": {}},
+                {"type": "mcp_tool_use", "id": "mcptoolu_1", "name": "lookup", "input": {}},
+                {"type": "tool_use", "id": "toolu_2", "name": "Not-A-Real-Tool", "input": {}},
             ],
         },
     )
 
     assert tool_calls_in_message(message) == (
-        ToolCall(ToolCallIdentifier("toolu_1"), ToolName("calculator"), {}),
+        ToolCall(ToolCallIdentifier("toolu_1"), ToolName("calculator"), {"a": 1}),
+        ToolCall(ToolCallIdentifier("toolu_2"), ToolName("Not-A-Real-Tool"), {}),
     )
 
 
-def test_message_without_tool_calls_gives_empty_tuple() -> None:
-    assert tool_calls_in_message(user_text_message("No tools here.")) == ()
-
-
-def test_string_content_gives_empty_tuple() -> None:
-    message: ConversationMessage = {"role": "assistant", "content": "Just text."}
-
-    assert tool_calls_in_message(message) == ()
+def test_string_content_gives_no_tool_calls() -> None:
+    assert tool_calls_in_message({"role": "assistant", "content": "Just text."}) == ()

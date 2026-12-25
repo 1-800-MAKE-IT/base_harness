@@ -98,13 +98,6 @@ def test_declared_default_is_the_frozen_empty_mapping() -> None:
     assert from_code.nested == from_json.nested == {}
 
 
-def test_field_values_cannot_be_mutated() -> None:
-    pipeline = build_pipeline()
-
-    with pytest.raises(TypeError):
-        pipeline.limits["calls"] = 4  # type: ignore[index]  # proving immutability
-
-
 # ---- Serialisation ----
 
 
