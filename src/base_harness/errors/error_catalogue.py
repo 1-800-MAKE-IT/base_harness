@@ -2,14 +2,9 @@
 
 Contract
 --------
-Public names:
+Public name:
 - ``ERROR_CATALOGUE: Mapping[ErrorCode, type[HarnessError]]``: a ``MappingProxyType``
   written out by hand (no reflection), in ``ErrorCode`` order.
-- ``ErrorCatalogueEntry``: frozen dataclass ``{error_code, error_type_name,
-  default_hint, recoverable_by_model, summary}`` describing one catalogue entry.
-- ``describe_error_catalogue() -> tuple[ErrorCatalogueEntry, ...]``: one entry per
-  code, in ``ErrorCode`` order. The summary is the first line of the class docstring
-  (an empty string if the class has none).
 
 Invariants (checked by the unit tests):
 - Every ``ErrorCode`` member maps to exactly one class, whose ``error_code`` equals it.
@@ -19,7 +14,6 @@ This module does NOT define error classes and holds no mutable state.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 from types import MappingProxyType
 
 from base_harness.errors import (
@@ -71,50 +65,3 @@ ERROR_CATALOGUE: Mapping[ErrorCode, type[HarnessError]] = MappingProxyType(
         ErrorCode.AGENT_ITERATION_LIMIT_EXCEEDED: agent_errors.AgentIterationLimitError,
     }
 )
-
-
-# ---- Catalogue description ----
-
-
-@dataclass(frozen=True, slots=True)
-class ErrorCatalogueEntry:
-    """One catalogue entry, described for documentation and diagnostics."""
-
-    error_code: ErrorCode
-    error_type_name: str
-    default_hint: str | None
-    recoverable_by_model: bool
-    summary: str
-
-
-def describe_error_catalogue() -> tuple[ErrorCatalogueEntry, ...]:
-    """Describe every catalogue entry, in ``ErrorCode`` order.
-
-    Returns:
-        One ``ErrorCatalogueEntry`` per error code.
-    """
-    entries: list[ErrorCatalogueEntry] = []
-
-    for error_code in ErrorCode:
-        error_type = ERROR_CATALOGUE[error_code]
-
-        entry = ErrorCatalogueEntry(
-            error_code=error_code,
-            error_type_name=error_type.__name__,
-            default_hint=error_type.default_hint,
-            recoverable_by_model=error_type.recoverable_by_model,
-            summary=_first_docstring_line(error_type),
-        )
-        entries.append(entry)
-
-    return tuple(entries)
-
-
-def _first_docstring_line(error_type: type[HarnessError]) -> str:
-    """Return the first line of the class's own docstring, or an empty string."""
-    docstring = error_type.__doc__
-
-    if docstring is None or docstring.strip() == "":
-        return ""
-
-    return docstring.strip().splitlines()[0]

@@ -138,7 +138,7 @@ async def test_a_subagent_iteration_limit_becomes_an_error_tool_result(
     assert limit_result["is_error"] is True
     assert limit_result["content"] == (
         "researcher reached its cap of 1 model calls. "
-        "Hint: Raise max_model_calls, or simplify the task."
+        "Hint: Give a smaller task, or raise `max_model_calls` in the agent's settings."
     )
     assert result.output == Answer(total=0)
     [failed] = [

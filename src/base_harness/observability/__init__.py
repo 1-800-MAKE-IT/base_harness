@@ -11,8 +11,8 @@ This package re-exports exactly, from its modules:
 - ``events.py``: ``HarnessEvent``, ``event_name`` and the ten event types (defined in
   ``agent_events.py`` and ``call_events.py``).
 - ``event_dispatcher.py``: ``EventSink`` (Protocol) and ``EventDispatcher``.
-- ``trace_sink.py``: ``TraceLoggingSink``, ``TRACE_LOGGER_NAME``,
-  ``TRACE_OUTCOME_ATTRIBUTE`` and ``TraceOutcome``.
+- ``trace_sink.py``: ``TraceLoggingSink``, ``TRACE_LOGGER_NAME`` and
+  ``TRACE_OUTCOME_ATTRIBUTE``.
 - ``metrics_registry.py``: ``MetricsRegistry``; ``metrics_sink.py``: ``MetricsSink``;
   ``metrics_snapshot.py``: ``MetricsSnapshot``, ``ModelMetrics``, ``AgentMetrics``,
   ``ToolMetrics`` and ``OutputMetrics``.
@@ -61,7 +61,6 @@ from base_harness.observability.trace_sink import (
     TRACE_LOGGER_NAME,
     TRACE_OUTCOME_ATTRIBUTE,
     TraceLoggingSink,
-    TraceOutcome,
 )
 
 __all__ = [
@@ -92,7 +91,6 @@ __all__ = [
     "ToolCallStarted",
     "ToolMetrics",
     "TraceLoggingSink",
-    "TraceOutcome",
     "configured_logging",
     "event_name",
 ]

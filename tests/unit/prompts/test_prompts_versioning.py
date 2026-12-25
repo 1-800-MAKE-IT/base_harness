@@ -77,4 +77,4 @@ def test_the_manifest_text_is_sorted_and_reads_back() -> None:
 
     assert text.startswith('{\n  "prompts": {\n    "alpha": {\n      "fingerprint": "111')
     assert text.endswith("}\n")
-    assert parse_manifest_text(text) == manifest
+    assert parse_manifest_text(text, source="test") == manifest

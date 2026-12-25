@@ -50,19 +50,27 @@ def test_cache_creation_and_total_input_tokens_are_derived() -> None:
     assert USAGE.total_input_tokens == 13
 
 
+@pytest.mark.parametrize("field_name", [field.name for field in dataclasses.fields(TokenUsage)])
 @pytest.mark.parametrize("bad_count", [-1, 1.0, True, None])
-def test_bad_counts_are_rejected(bad_count: object) -> None:
+def test_bad_counts_are_rejected(bad_count: object, field_name: str) -> None:
     with pytest.raises(ModelResponseInvalidError) as caught:
-        TokenUsage(output_tokens=bad_count)  # type: ignore[arg-type]  # proving the guard
+        TokenUsage(**{field_name: bad_count})  # type: ignore[arg-type]  # proving the guard
 
-    assert caught.value.details["field"] == "output_tokens"
+    assert caught.value.details["field"] == field_name
 
 
 def test_dict_round_trip() -> None:
     assert TokenUsage.from_dict(USAGE.to_dict()) == USAGE
 
 
-@pytest.mark.parametrize("data", [{"output_tokens": 9}, {**USAGE.to_dict(), "thinking_tokens": 1}])
-def test_from_dict_requires_exactly_the_five_keys(data: dict[str, int]) -> None:
-    with pytest.raises(ModelResponseInvalidError, match="exactly the five counts"):
+def test_from_dict_names_missing_and_unknown_keys() -> None:
+    data = {**USAGE.to_dict(), "thinking_tokens": 1}
+    del data["output_tokens"]
+
+    with pytest.raises(ModelResponseInvalidError, match="exactly the five counts") as caught:
         TokenUsage.from_dict(cast("TokenUsageDict", data))
+
+    assert caught.value.details == {
+        "missing_keys": "output_tokens",
+        "unknown_keys": "thinking_tokens",
+    }

@@ -14,7 +14,7 @@ Public names:
   PromptVersionEntry]``, empty by default.
 - ``read_manifest(directory) -> PromptVersionManifest``: the manifest of ``directory``;
   a missing file gives an empty manifest.
-- ``parse_manifest_text(text) -> PromptVersionManifest``: strict validation of the JSON
+- ``parse_manifest_text(text, *, source) -> PromptVersionManifest``: strict validation of the JSON
   text with ``model_validate_json``.
 - ``serialise_manifest(manifest) -> str``: the canonical text: sorted keys, a 2-space
   indent and a trailing newline, so equal manifests always give equal text.
@@ -72,11 +72,11 @@ def read_manifest(directory: Path) -> PromptVersionManifest:
     except FileNotFoundError:
         return PromptVersionManifest()
 
-    return parse_manifest_text(text)
+    return parse_manifest_text(text, source=str(manifest_path))
 
 
-def parse_manifest_text(text: str) -> PromptVersionManifest:
-    """Validate manifest JSON text strictly.
+def parse_manifest_text(text: str, *, source: str) -> PromptVersionManifest:
+    """Validate manifest JSON text strictly; ``source`` says where it came from.
 
     Raises:
         PromptManifestError: The text is not valid JSON or fails validation.
@@ -85,7 +85,7 @@ def parse_manifest_text(text: str) -> PromptVersionManifest:
         return PromptVersionManifest.model_validate_json(text)
     except ValidationError as error:
         raise PromptManifestError(
-            "The prompt version manifest is not valid JSON or does not match its schema."
+            f"The prompt version manifest {source} is not valid JSON or does not match its schema."
         ) from error
 
 

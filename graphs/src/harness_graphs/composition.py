@@ -43,8 +43,8 @@ from base_harness.observability import MetricsSnapshot
 from base_harness.prompts import git_commit_of
 from base_harness.providers import ProviderSettings
 from base_harness.runtime import RunSettings, read_run_context
-from base_harness.tool_library import SqliteQueryConfiguration
-from base_harness.types import ToolName, new_thread_id
+from base_harness.tool_library import SQLITE_QUERY_TOOL, SqliteQueryConfiguration
+from base_harness.types import new_thread_id
 from harness_graphs.output_models import Analysis, AnalysisPlan, Report, SqlFindings
 from harness_graphs.workflow_builder import build_sales_analysis_workflow
 from harness_graphs.workflow_settings import (
@@ -98,7 +98,7 @@ async def open_sales_analysis(
         provider_settings,
         tool_definitions=(),
         provided_tool_configurations={
-            ToolName("sqlite_query"): SqliteQueryConfiguration(database_path=database_path)
+            SQLITE_QUERY_TOOL.name: SqliteQueryConfiguration(database_path=database_path)
         },
         prompt_directories=[*extra_prompt_directories, graphs_prompt_directory()],
         skills_directory=graphs_skills_directory(),

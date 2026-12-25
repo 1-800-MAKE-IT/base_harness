@@ -6,7 +6,7 @@ Contract under test
   fresh interpreter succeeds. ``types`` imports ``errors``, so if ``errors`` ever
   imported any ``types`` module (even the dependency-free ``types.immutable_mapping``),
   ``types/__init__.py`` would run while ``errors`` is half-initialised and fail.
-- The same holds when ``types``, ``types.immutable_mapping`` or ``config`` is first.
+- The same holds when ``types`` or ``config`` is first.
 
 An import cycle only shows when the right module is imported first. Inside pytest the
 modules are already imported in some other order, so each case runs a fresh
@@ -21,7 +21,6 @@ import pytest
 FIRST_IMPORTS = [
     "base_harness.errors",
     "base_harness.types",
-    "base_harness.types.immutable_mapping",
     "base_harness.config",
 ]
 

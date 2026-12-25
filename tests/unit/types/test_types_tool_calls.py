@@ -3,7 +3,7 @@
 Contract under test
 -------------------
 - ``ToolCall`` is frozen and copies its ``arguments`` into a read-only
-  ``ImmutableMapping``, so it survives ``copy.deepcopy`` and ``pickle`` (checkpoints).
+  ``ImmutableMapping``, so later changes to the block do not leak in.
 - ``tool_calls_in_message`` extracts ``tool_use`` blocks in order, ignores every other
   block (server and MCP tools run on the API side), and returns ``()`` for string content.
 - Tool names are wrapped, never validated: an unknown tool must reach the executor, which

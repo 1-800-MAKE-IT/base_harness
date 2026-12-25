@@ -115,7 +115,7 @@ class ModelOutputTruncatedError(ModelError):
     """The model output was cut off at the output token limit (``stop_reason == "max_tokens"``)."""
 
     error_code = ErrorCode.MODEL_OUTPUT_TRUNCATED
-    default_hint = "Raise max_tokens in the model settings, or ask for a shorter answer."
+    default_hint = "Ask for a shorter answer, or raise `max_tokens` in the model settings."
     recoverable_by_model = True
 
 

@@ -20,8 +20,8 @@ Validation:
   bool and a string for a list all fail.
 - ``yaml.safe_load`` follows YAML 1.1 and is used as is: ``yes``/``on``/``off`` load as
   booleans, ``010`` as octal, ``1:30`` as sexagesimal, a repeated key keeps its last
-  value, and ``json.dumps`` turns non-string keys into strings. Quote a value to keep
-  it a string.
+  value, ``.nan`` and ``.inf`` load as floats, and ``json.dumps`` turns non-string keys
+  into strings. Quote a value to keep it a string.
 - Missing keys take the defaults declared on the model and nothing else. One file is
   one model: there are no overrides, layers, environment lookups or other loaders.
 
@@ -29,7 +29,8 @@ Errors: every error propagates raw (nothing here catches, wraps or rewords an
 exception), for example:
 - read errors (``FileNotFoundError``, ``PermissionError``, ``UnicodeDecodeError``);
 - package import errors (``ModuleNotFoundError``);
-- ``yaml.YAMLError``: the text is not valid YAML;
+- ``yaml.YAMLError``: the text is not valid YAML; its message quotes the line, so never
+  put a secret in a YAML file;
 - ``TypeError`` from ``json.dumps``, for example for a YAML date;
 - ``pydantic.ValidationError``: the data does not match ``settings_type``.
 

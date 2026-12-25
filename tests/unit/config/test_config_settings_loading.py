@@ -4,8 +4,8 @@ Contract under test
 -------------------
 - A valid YAML file loads through ``load_settings`` into a frozen model; strict JSON
   mode turns a string into an enum member and a list into a tuple.
-- An unknown key raises the raw ``pydantic.ValidationError``, for a ``HarnessSettings``
-  and a ``HarnessDataModel`` subclass alike (this pins both bases' config).
+- ``HarnessSettings`` and ``HarnessDataModel`` alike are frozen, reject an unknown key and a
+  loosely typed value, and never print the rejected value: it may be a secret.
 - ``"3"`` for an int field raises the raw ``pydantic.ValidationError`` (strict mode).
 - A missing file raises the raw ``FileNotFoundError``.
 - A packaged YAML resource loads through ``load_packaged_settings``.
@@ -27,7 +27,7 @@ from base_harness.config import (
 )
 from base_harness.types import EffortLevel
 
-VALID_YAML = "name: analyst\neffort: high\ntools: [search, sql]\nretries: 2\n"
+VALID_YAML = "name: analyst é\neffort: high\ntools: [search, sql]\nretries: 2\n"
 
 FIXTURE_PACKAGE_NAME = "core_settings_loading_fixture_package"
 
@@ -39,15 +39,8 @@ class AgentSettings(HarnessSettings):
     retries: int
 
 
-class AgentRecord(HarnessDataModel):
-    name: str
-    effort: EffortLevel
-    tools: tuple[str, ...]
-    retries: int
-
-
 EXPECTED_SETTINGS = AgentSettings(
-    name="analyst",
+    name="analyst é",
     effort=EffortLevel.HIGH,
     tools=("search", "sql"),
     retries=2,
@@ -75,23 +68,25 @@ def test_a_valid_file_loads_into_a_frozen_model(tmp_path: Path) -> None:
     assert settings.effort is EffortLevel.HIGH
     assert type(settings.tools) is tuple
 
+
+@pytest.mark.parametrize("base", [HarnessSettings, HarnessDataModel])
+def test_both_bases_are_strict_frozen_and_closed(base: type[BaseModel]) -> None:
+    class Record(base):  # type: ignore[valid-type, misc]  # the base is the parameter
+        retries: int
+
+    record = Record(retries=2)
+
     with pytest.raises(ValidationError, match="frozen"):
-        settings.name = "other"  # type: ignore[misc]  # proving immutability
+        record.retries = 3
+    with pytest.raises(ValidationError, match="colour"):
+        Record(retries=2, colour="blue")
+    with pytest.raises(ValidationError, match="retries") as caught:
+        Record(retries="sk-CANARY")
+
+    assert "CANARY" not in str(caught.value)
 
 
-@pytest.mark.parametrize("settings_type", [AgentSettings, AgentRecord])
-def test_an_unknown_key_raises_a_validation_error(
-    tmp_path: Path, settings_type: type[BaseModel]
-) -> None:
-    path = write_settings(tmp_path, VALID_YAML + "colour: blue\n")
-
-    with pytest.raises(ValidationError) as caught:
-        load_settings(path, settings_type)
-
-    assert caught.value.errors()[0]["loc"] == ("colour",)
-
-
-def test_a_string_for_an_int_raises_a_validation_error(tmp_path: Path) -> None:
+def test_a_wrong_value_in_a_file_raises_the_raw_validation_error(tmp_path: Path) -> None:
     path = write_settings(tmp_path, VALID_YAML.replace("retries: 2", "retries: '3'"))
 
     with pytest.raises(ValidationError) as caught:

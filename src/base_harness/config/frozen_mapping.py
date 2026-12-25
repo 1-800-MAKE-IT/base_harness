@@ -28,28 +28,14 @@ This module does NOT load configuration; ``settings_loading.py`` does.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
-from typing import Annotated, Any, TypeVar
-
-from pydantic import GetCoreSchemaHandler
-from pydantic_core import CoreSchema
+from typing import Annotated, TypeVar
 
 from base_harness.types.immutable_mapping import ImmutableMapping
-
-
-@dataclass(frozen=True, slots=True)
-class _ImmutableMappingSchema:
-    """``Annotated`` marker that gives ``FrozenMapping`` fields the ``ImmutableMapping`` schema."""
-
-    def __get_pydantic_core_schema__(
-        self, source_type: Any, handler: GetCoreSchemaHandler
-    ) -> CoreSchema:
-        return ImmutableMapping.__get_pydantic_core_schema__(source_type, handler)
-
 
 _KeyT = TypeVar("_KeyT")
 _ValueT = TypeVar("_ValueT")
 
 # A classic generic alias (not a PEP 695 ``type`` alias): Pydantic inlines it, so JSON
-# schemas stay plain objects without one ``$defs`` entry per parameterisation.
-FrozenMapping = Annotated[Mapping[_KeyT, _ValueT], _ImmutableMappingSchema()]
+# schemas stay plain objects without one ``$defs`` entry per parameterisation. Pydantic
+# takes the field's schema from ``ImmutableMapping``, its last annotation.
+FrozenMapping = Annotated[Mapping[_KeyT, _ValueT], ImmutableMapping]

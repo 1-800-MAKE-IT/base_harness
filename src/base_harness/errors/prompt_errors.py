@@ -6,8 +6,7 @@ Public names (all ``HarnessError`` subclasses; each sets only ``error_code`` and
 ``default_hint``):
 - ``PromptError``: the base of this area (code ``prompt.error``).
 - ``PromptNotFoundError``: no prompt directory holds a template with the requested name.
-- ``PromptRenderError``: rendering failed: a missing variable, a dynamic include, or a
-  Jinja error.
+- ``PromptRenderError``: a variable is missing, or an include is dynamic.
 - ``PromptManifestError``: a ``prompt_versions.json`` manifest is invalid.
 
 The raisers live in ``base_harness.prompts``; they add the template name, the searched
@@ -45,7 +44,7 @@ class PromptNotFoundError(PromptError):
 
 
 class PromptRenderError(PromptError):
-    """Rendering a prompt failed (a missing variable, a dynamic include, or a Jinja error)."""
+    """A prompt cannot be rendered: a variable is missing, or an include is dynamic."""
 
     error_code = ErrorCode.PROMPT_RENDER_FAILED
     default_hint = "Pass every variable the template uses, and keep its includes static."
@@ -55,4 +54,6 @@ class PromptManifestError(PromptError):
     """A ``prompt_versions.json`` manifest is invalid."""
 
     error_code = ErrorCode.PROMPT_MANIFEST_INVALID
-    default_hint = "Fix the manifest JSON, or regenerate it with `base-harness-prompts record`."
+    default_hint = (
+        "Restore the manifest from git, then run `base-harness-prompts record <directory>`."
+    )

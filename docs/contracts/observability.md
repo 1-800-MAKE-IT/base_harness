@@ -72,7 +72,7 @@ flushes it at once. `close()` closes the file.
 ## `__init__.py`
 Re-exports exactly: `EventScope`, `HarnessEvent`, `event_name`, the ten event classes, `EventSink`,
 `EventDispatcher`, `TraceLoggingSink`, `TRACE_LOGGER_NAME`, `TRACE_OUTCOME_ATTRIBUTE`,
-`TraceOutcome`, `MetricsRegistry`, `MetricsSink`, `MetricsSnapshot`, `ModelMetrics`,
+`MetricsRegistry`, `MetricsSink`, `MetricsSnapshot`, `ModelMetrics`,
 `AgentMetrics`, `ToolMetrics`, `OutputMetrics`, `JsonlEventSink`, `LoggingSettings`,
 `configured_logging` and `ObservabilitySettings`.
 

@@ -34,6 +34,7 @@ INVALID_MODEL_IDENTIFIERS = [
     "",
     "us.anthropic.claude-opus-5-5",
     "claude-opus-5-5-v1:0",
+    "arn:aws:bedrock:us-east-1:123456789012:inference-profile/claude",
     "claude-opus@5",
     "Claude-Opus-5-5",
     "claude_opus_5",
@@ -67,7 +68,9 @@ def test_valid_values_are_returned_unchanged() -> None:
 
 
 @pytest.mark.parametrize("value", INVALID_TOOL_NAMES)
-def test_invalid_tool_names_raise(value: str) -> None:
+def test_invalid_tool_and_agent_names_raise(value: str) -> None:
+    with pytest.raises(ValidationError, match="Invalid agent name"):
+        NamedThing(agent=value, tool="calculator", model="claude-opus-5-5")
     with pytest.raises(ConfigurationError, match="Invalid tool name: it must start with"):
         validate_tool_name(value)
 
@@ -86,9 +89,9 @@ def test_fields_keep_the_path_the_rule_and_the_hint() -> None:
 
     agent_error, tool_error, model_error = caught.value.errors()
     assert agent_error["loc"] == ("agent",)
-    assert "Invalid agent name: it must start with" in agent_error["msg"]
+    assert agent_error["msg"].endswith("and underscores, 52 characters at most.")
     assert tool_error["loc"] == ("tool",)
-    assert "Invalid tool name: it must start with" in tool_error["msg"]
+    assert tool_error["msg"].endswith("and underscores, 64 characters at most.")
     assert model_error["loc"] == ("model",)
     assert "Invalid model identifier: it must be groups" in model_error["msg"]
     assert "`model_identifier_overrides`" in model_error["msg"]

@@ -9,9 +9,8 @@ name in its YAML; its system prompt lists the selected skills (the skills index)
 of the prompt until needed. Loading is load-and-crash (L3): a malformed file raises.
 
 This package re-exports exactly, from its modules:
-- ``skill_catalogue.py``: ``SKILL_FILE_NAME``, ``SkillMetadata``, ``Skill``,
-  ``load_skill_catalogue`` and ``skills_index_text``.
-- ``load_skill_tool.py``: ``LoadSkillArguments`` and ``LoadSkillTool``.
+- ``skill_catalogue.py``: ``Skill``, ``load_skill_catalogue`` and ``skills_index_text``.
+- ``load_skill_tool.py``: ``LoadSkillTool``.
 
 Layering: layer 4. It imports ``tools``, ``config``, ``errors`` and ``types``, plus
 ``pydantic`` and, for the ``AgentTool`` signature, ``anthropic.types`` (``ToolParam``)
@@ -21,21 +20,16 @@ This package does NOT select an agent's skills or render the system prompt (``ag
 does both).
 """
 
-from base_harness.skills.load_skill_tool import LoadSkillArguments, LoadSkillTool
+from base_harness.skills.load_skill_tool import LoadSkillTool
 from base_harness.skills.skill_catalogue import (
-    SKILL_FILE_NAME,
     Skill,
-    SkillMetadata,
     load_skill_catalogue,
     skills_index_text,
 )
 
 __all__ = [
-    "SKILL_FILE_NAME",
-    "LoadSkillArguments",
     "LoadSkillTool",
     "Skill",
-    "SkillMetadata",
     "load_skill_catalogue",
     "skills_index_text",
 ]

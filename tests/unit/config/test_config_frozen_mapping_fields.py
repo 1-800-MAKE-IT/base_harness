@@ -9,18 +9,12 @@ Contract under test
   ``ImmutableMapping``) and a non-mapping input fail with field paths.
 - ``model_dump`` and ``model_dump_json`` give plain dicts and JSON objects, nested
   values included; a JSON dump validates back to an equal model.
-- Frozen models holding such fields are hashable and survive ``copy.deepcopy``,
-  ``model_copy(deep=True)`` and pickling.
-- A ``default_factory=ImmutableMapping`` default is the frozen empty mapping in both
-  validation modes.
 - The JSON schema is a plain object schema without ``$defs`` entries for the mapping.
 
 Building ``Pipeline(stages={...})`` with dict literals also proves that mypy --strict
 accepts the field type.
 """
 
-import copy
-import pickle
 from types import MappingProxyType
 
 import pytest
@@ -89,15 +83,6 @@ def test_nested_values_are_immutable_mappings() -> None:
     assert pipeline.stages["first"] == Stage(retries=2)
 
 
-def test_declared_default_is_the_frozen_empty_mapping() -> None:
-    from_code = Pipeline(limits={})
-    from_json = Pipeline.model_validate_json('{"limits": {}}', strict=True)
-
-    assert type(from_code.nested) is ImmutableMapping
-    assert type(from_json.nested) is ImmutableMapping
-    assert from_code.nested == from_json.nested == {}
-
-
 # ---- Serialisation ----
 
 
@@ -133,21 +118,3 @@ def test_json_schema_is_a_plain_object_schema() -> None:
         "type": "object",
     }
     assert set(schema["$defs"]) == {"Stage"}
-
-
-# ---- Hashing, copying and pickling ----
-
-
-def test_frozen_models_with_mappings_are_hashable() -> None:
-    assert hash(build_pipeline()) == hash(build_pipeline())
-
-
-def test_models_survive_deepcopy_and_pickle() -> None:
-    pipeline = build_pipeline()
-
-    copied = copy.deepcopy(pipeline)
-    model_copied = pipeline.model_copy(deep=True)
-    restored = pickle.loads(pickle.dumps(pipeline))
-
-    assert copied == model_copied == restored == pipeline
-    assert type(restored.nested["outer"]) is ImmutableMapping

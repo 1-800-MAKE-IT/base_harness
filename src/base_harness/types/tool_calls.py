@@ -5,8 +5,8 @@ Contract
 Public names:
 - ``ToolCall``: frozen, slotted dataclass ``{tool_call_identifier: ToolCallIdentifier,
   tool_name: ToolName, arguments: Mapping[str, object]}``. ``arguments`` is copied into
-  a read-only ``ImmutableMapping`` on construction, so a ``ToolCall`` survives
-  ``copy.deepcopy`` and ``pickle`` (LangGraph checkpoints and copies state values).
+  a read-only ``ImmutableMapping`` on construction. A ``ToolCall`` never enters the graph
+  state: the state holds the messages, and the calls are read from them.
 - ``tool_calls_in_message(message) -> tuple[ToolCall, ...]``: the ``tool_use`` blocks
   of a message, in order. It reads plain block dicts,
   returns ``()`` for string content or a message without tool calls, and ignores every

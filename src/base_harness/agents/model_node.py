@@ -9,8 +9,7 @@ Public name:
      ``overrides = context.run_settings.overrides_for(parts.settings.name)``;
   2. ``max_calls = effective_max_model_calls(parts.settings, context)``. When
      ``state["model_call_count"] >= max_calls`` it raises
-     ``AgentIterationLimitError("<name> reached its cap of <max_calls> model calls.",
-     hint="Raise max_model_calls, or simplify the task.")``;
+     ``AgentIterationLimitError("<name> reached its cap of <max_calls> model calls.")``;
   3. ``model_settings`` is ``parts.settings.model`` with the overrides'
      ``model_identifier`` and ``effort`` applied, each only when it is not ``None``;
   4. ``response = await model_client.call(ModelRequest(scope_of(context),
@@ -55,8 +54,7 @@ def build_model_node(
 
         if state["model_call_count"] >= max_calls:
             raise AgentIterationLimitError(
-                f"{settings.name} reached its cap of {max_calls} model calls.",
-                hint="Raise max_model_calls, or simplify the task.",
+                f"{settings.name} reached its cap of {max_calls} model calls."
             )
 
         # ---- 3. Model settings with the run's overrides ----

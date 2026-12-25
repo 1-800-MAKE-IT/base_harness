@@ -6,7 +6,7 @@ Contract under test
 - ``render()`` gives ``Error [<code>]: <message>``, then ``Hint: ...`` when a hint exists,
   then one indented ``<name>: <value>`` entry per detail in insertion order; continuation
   lines of a multi-line value are indented further.
-- ``details`` is a read-only copy; an explicit hint wins over the class ``default_hint``.
+- ``details`` is a copy; an explicit hint wins over the class ``default_hint``.
 - ``HarnessError`` itself (no ``error_code``) cannot be instantiated, and a member package
   can subclass it with its own ``StrEnum``.
 """
@@ -51,15 +51,13 @@ def test_hint_falls_back_to_the_class_default() -> None:
     assert HintlessError("Broke.").render() == "Error [tests.hintless]: Broke."
 
 
-def test_details_are_a_read_only_copy() -> None:
+def test_details_are_a_copy() -> None:
     caller_details: dict[str, object] = {"status_code": 500}
     error = ModelError("Failed.", details=caller_details)
 
     caller_details["status_code"] = 999
 
     assert error.details == {"status_code": 500}
-    with pytest.raises(TypeError):
-        error.details["status_code"] = 400  # type: ignore[index]  # proving immutability
 
 
 def test_harness_error_itself_cannot_be_instantiated() -> None:

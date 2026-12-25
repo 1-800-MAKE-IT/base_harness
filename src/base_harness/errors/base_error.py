@@ -12,13 +12,8 @@ Public names:
     tool, shorten the output, try again), so the tool executor and delegation turn it
     into an error tool result. When False the error propagates and ends the run.
   - ``__init__(message, *, hint=None, details=None)`` stores ``message``, ``hint``
-    (falling back to the class's ``default_hint`` when ``None``) and ``details`` (a copy
-    wrapped in a read-only ``MappingProxyType``).
-  - Instances survive ``copy.copy``, ``copy.deepcopy`` and ``pickle`` (LangGraph
-    checkpoints and copies values), keeping class, message, hint and details.
-    ``__reduce__`` rebuilds the error through ``__init__`` from a plain-dict copy of
-    the details, then restores any other instance attribute (for example
-    ``__notes__``). A pickled error's class must be importable, as for any pickle.
+    (falling back to the class's ``default_hint`` when ``None``) and ``details`` (a copy,
+    so later changes to the caller's mapping do not leak in).
   - ``str(error)`` is ``"[<code>] <message>"``.
   - ``render() -> str`` is a multi-line terminal message: ``Error [<code>]: <message>``,
     then ``Hint: <hint>`` when a hint exists, then one ``  <name>: <value>`` entry per
@@ -28,8 +23,6 @@ Public names:
 Invariants:
 - Subclasses only set ``error_code``, ``default_hint`` and ``recoverable_by_model``;
   they never override ``__init__``.
-- ``details`` cannot be changed after construction (the mapping is read-only and holds
-  a copy, so later changes to the caller's mapping do not leak in).
 - ``HarnessError`` is abstract: instantiating a class that has no ``error_code`` raises
   ``TypeError``, like instantiating an abstract base class. An inherited code counts, so
   a member package may subclass a concrete error (``class X(ToolExecutionError)``) and
@@ -42,13 +35,9 @@ This module does NOT translate SDK or LangGraph exceptions (``models`` and ``age
 that at their boundaries) and never logs.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from enum import StrEnum
-from types import MappingProxyType
-from typing import Any, ClassVar
-
-# Attributes that __init__ sets from its arguments; __reduce__ passes them as arguments.
-_CONSTRUCTOR_ATTRIBUTE_NAMES = frozenset({"message", "hint", "details"})
+from typing import ClassVar
 
 # ---- Base error ----
 
@@ -77,30 +66,10 @@ class HarnessError(Exception):
 
         self.message: str = message
         self.hint: str | None = hint if hint is not None else type(self).default_hint
-
-        copied_details: dict[str, object] = dict(details) if details is not None else {}
-        self.details: Mapping[str, object] = MappingProxyType(copied_details)
+        self.details: Mapping[str, object] = dict(details or {})
 
     def __str__(self) -> str:
         return f"[{self.error_code}] {self.message}"
-
-    # ---- Copying and pickling ----
-
-    def __reduce__(
-        self,
-    ) -> tuple[Callable[..., "HarnessError"], tuple[object, ...], dict[str, Any]]:
-        # A MappingProxyType cannot be pickled or deep-copied, so hand over a plain dict
-        # and let __init__ wrap it again. BaseException.__setstate__ then restores the
-        # remaining instance attributes, such as notes added with add_note().
-        constructor_arguments = (type(self), self.message, self.hint, dict(self.details))
-
-        other_attributes = {
-            attribute_name: attribute_value
-            for attribute_name, attribute_value in self.__dict__.items()
-            if attribute_name not in _CONSTRUCTOR_ATTRIBUTE_NAMES
-        }
-
-        return (_rebuild_harness_error, constructor_arguments, other_attributes)
 
     # ---- Presentation ----
 
@@ -125,16 +94,3 @@ class HarnessError(Exception):
             lines.extend(f"    {continuation_line}" for continuation_line in value_lines[1:])
 
         return "\n".join(lines)
-
-
-# ---- Unpickling ----
-
-
-def _rebuild_harness_error(
-    error_type: type[HarnessError],
-    message: str,
-    hint: str | None,
-    details: Mapping[str, object],
-) -> HarnessError:
-    """Rebuild an error from ``__reduce__`` arguments (module level, so pickle finds it)."""
-    return error_type(message, hint=hint, details=details)

@@ -109,7 +109,9 @@ def committed_manifest(directory: Path) -> PromptVersionManifest:
     if completed.returncode != 0:
         return PromptVersionManifest()
 
-    return parse_manifest_text(completed.stdout.decode("utf-8"))
+    return parse_manifest_text(
+        completed.stdout.decode("utf-8"), source=f"committed at HEAD in {directory}"
+    )
 
 
 # ---- Planning ----

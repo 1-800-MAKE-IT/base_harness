@@ -3,8 +3,9 @@
 Contract under test
 -------------------
 - It copies its input, so later changes to the source do not leak in.
-- Item and attribute assignment and deletion raise ``TypeError``.
-- It equals a plain dict with the same items; equal mappings hash equal.
+- Attribute assignment and deletion raise ``TypeError``.
+- It equals a plain dict with the same items; equal mappings hash equal, and an unhashable
+  value raises ``TypeError``.
 - ``copy.copy``, ``copy.deepcopy`` (which detaches nested values) and ``pickle`` keep its
   type and items.
 
@@ -26,16 +27,11 @@ def test_copies_its_input() -> None:
     source["a"] = 2
 
     assert mapping == {"a": 1}
-    assert repr(mapping) == "ImmutableMapping({'a': 1})"
 
 
-def test_every_mutation_raises_type_error() -> None:
+def test_attribute_changes_raise_type_error() -> None:
     mapping = ImmutableMapping({"a": 1})
 
-    with pytest.raises(TypeError):
-        mapping["a"] = 2  # type: ignore[index]  # proving immutability
-    with pytest.raises(TypeError):
-        del mapping["a"]  # type: ignore[attr-defined]  # proving immutability
     with pytest.raises(TypeError, match="read-only"):
         mapping._items = {}
     with pytest.raises(TypeError, match="read-only"):
@@ -48,6 +44,8 @@ def test_hash_is_consistent_with_equality() -> None:
 
     assert first == second
     assert hash(first) == hash(second)
+    with pytest.raises(TypeError, match="unhashable"):
+        hash(ImmutableMapping({"a": []}))
 
 
 def test_copies_and_pickles_keep_the_type() -> None:

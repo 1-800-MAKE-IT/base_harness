@@ -44,7 +44,8 @@ def default_prompt_directory() -> Path                                      # ba
   template and every template it references. Line endings do not matter.
 - `version_manifest.py`: `PromptVersionEntry{version, fingerprint}`,
   `PromptVersionManifest{prompts}`, `read_manifest` (a missing file is an empty manifest),
-  `write_manifest`, `parse_manifest_text` (invalid text raises `PromptManifestError`) and
+  `write_manifest`, `parse_manifest_text` (invalid text raises `PromptManifestError`, which
+  says which copy is invalid) and
   `serialise_manifest` (sorted, indented JSON).
 
 ### `versioning.py`
@@ -66,9 +67,8 @@ version is stale and prints the `record` command to run. `.githooks/pre-commit` 
 every prompts directory of this repository. It reads the files on disk, not the git index.
 
 ### `__init__.py`
-Re-exports exactly: `PromptLibrary`, `RenderedPrompt`, `TEMPLATE_SUFFIX`,
-`default_prompt_directory`, `PromptVersionEntry`, `PromptVersionManifest`, `MANIFEST_FILE_NAME`,
-`read_manifest`, `template_fingerprint`, `record`, `stale_prompts` and `git_commit_of`.
+Re-exports exactly: `PromptLibrary`, `RenderedPrompt`, `default_prompt_directory`,
+`PromptVersionEntry`, `PromptVersionManifest`, `read_manifest`, `template_fingerprint`, `record`, `stale_prompts` and `git_commit_of`.
 
 ### Tests
 
@@ -108,8 +108,7 @@ then a Markdown body.
 name give an error outcome the model can act on.
 
 ### `__init__.py`
-Re-exports exactly: `SKILL_FILE_NAME`, `SkillMetadata`, `Skill`, `load_skill_catalogue`,
-`skills_index_text`, `LoadSkillArguments` and `LoadSkillTool`.
+Re-exports exactly: `Skill`, `load_skill_catalogue`, `skills_index_text` and `LoadSkillTool`.
 
 ### Tests (`tests/unit/skills/`)
 - `test_skills_catalogue.py`: two skills load, with the index text; missing `---` lines, a wrong
