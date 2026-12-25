@@ -97,8 +97,11 @@ def test_run_prints_the_report_and_delegates_real_sql(tmp_path: Path) -> None:
         next(request for request in journal.requests if marker in request.system_text)
         for marker in ("You are analyst.", "You are reporter.")
     )
-    assert "Units per region?" in str(analyst_request.messages[0])
-    assert "South sold 188." in str(reporter_request.messages[0])
+    analyst_task, reporter_task = analyst_request.last_user_text, str(reporter_request.messages[0])
+    assert QUESTION in analyst_task
+    assert "Units per region?" in analyst_task
+    assert QUESTION in reporter_task
+    assert "South sold 188." in reporter_task
 
     tool_results = {
         str(block["content"]) for request in journal.requests for block in request.last_tool_results

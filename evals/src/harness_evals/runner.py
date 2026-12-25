@@ -5,8 +5,8 @@ Contract
 Public names:
 - ``CaseResult``: one case's ``score``, ``passed``, ``reasoning`` and ``report_json``.
 - ``SuiteResult``: every ``CaseResult`` in suite order, the ``pass_rate`` (0 to 1), the
-  process-wide ``metrics`` (workflow and judge together, prompt versions included) and the
-  application's ``git_commit``.
+  suite's ``pass_threshold``, the process-wide ``metrics`` (workflow and judge together,
+  prompt versions included) and the application's ``git_commit``.
 - ``AnswerQuestion``: the workflow under test, as one async function ``(question, config)
   -> report JSON``. It must run under ``config``, which carries the case's thread and budget.
 - ``async run_suite(suite, *, harness, answer_question) -> SuiteResult``: runs the cases one
@@ -15,7 +15,8 @@ Public names:
 - ``evals_prompt_directory()``: this package's prompts directory, which the caller adds to
   its harness so that the judge finds its prompt.
 
-Errors propagate unchanged and stop the suite: a case that cannot run is not a low score.
+Errors propagate unchanged and stop the suite, without a report: a case that cannot run is not
+a low score. What the finished cases did is in the trace and the JSONL file.
 
 This module does NOT know any workflow (``cli.py`` does) or print results (``report.py``
 does).
@@ -58,6 +59,7 @@ class SuiteResult:
 
     cases: tuple[CaseResult, ...]
     pass_rate: float
+    pass_threshold: int
     metrics: MetricsSnapshot
     git_commit: str | None
 
@@ -100,5 +102,9 @@ async def run_suite(
     pass_rate = sum(result.passed for result in results) / len(results)
 
     return SuiteResult(
-        tuple(results), pass_rate, harness.metrics.snapshot(), dependencies.git_commit
+        cases=tuple(results),
+        pass_rate=pass_rate,
+        pass_threshold=suite.pass_threshold,
+        metrics=harness.metrics.snapshot(),
+        git_commit=dependencies.git_commit,
     )

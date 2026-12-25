@@ -1,152 +1,60 @@
-# Contract: `evals/` (`harness_evals`), the AI-as-a-judge eval CLI (WP-N7)
+# Contract: `evals/` (`harness_evals`), the AI-as-a-judge eval CLI
 
-Read `docs/blueprint.md` §1 first. Implement exactly this. Nothing else.
+A configurable eval pipeline, run from the command line, that judges the example workflow against
+a golden dataset. The judge is a `ReactAgent` with `JudgeVerdict` as its output model.
 
-**Purpose (brief):** a configurable eval pipeline, run from the command line, that judges
-the example workflow against a golden dataset.
-- It imports `base_harness`, `langchain_core` and `click`; `cli.py` also imports `harness_graphs`.
-- **Nothing imports it.**
-- The judge is a `ReactAgent[JudgeVerdict]` (L10).
+It imports `base_harness`, `langchain_core` and `click`; only `cli.py` also imports
+`harness_graphs`. Nothing imports it.
 
-Package files (`evals/src/harness_evals/`): the 5 modules below, plus `prompts/` and
-`__init__.py`. Repo file: `evals/suites/sales_analysis.yaml`.
+## Modules (`evals/src/harness_evals/`)
 
-### `suite_settings.py` (target 50 lines)
-```python
-class GoldenCase(HarnessSettings):
-    case_id: str = Field(pattern=r"^[a-z0-9_]{1,64}$", description="Stable case id.")
-    question: str = Field(min_length=1, description="The question given to the workflow.")
-    expected_facts: tuple[str, ...] = Field(min_length=1, description="Facts a correct report must state.")
+### `suite_settings.py`
+- `GoldenCase{case_id, question, expected_facts}`, with at least one fact.
+- `EvalSuiteSettings{cases, judge: AgentSettings, pass_threshold = 4}`. The dataset is inline: one
+  file is one model.
 
-class EvalSuiteSettings(HarnessSettings):
-    cases: tuple[GoldenCase, ...] = Field(min_length=1, description="The golden dataset, inline.")
-    judge: AgentSettings = Field(description="The judge agent.")
-    pass_threshold: int = Field(default=4, ge=1, le=5, description="Lowest passing score.")
-```
-One file is one model: the dataset is inline.
+### `judge.py`
+- `JudgeVerdict{score, reasoning}`, with a score from 1 to 5.
+- `judge_task(case, report_json) -> str`: the question, the expected facts as a list, and the
+  report as indented JSON.
 
-### `judge.py` (target 60 lines)
-- `class JudgeVerdict(HarnessDataModel)`, with fields:
-  - `score: int = Field(ge=1, le=5)`;
-  - `reasoning: str = Field(min_length=1)`.
-- `judge_task(case: GoldenCase, report_json: Mapping[str, object]) -> str` returns:
-  ```
-  Question: <question>
+### `runner.py`
+- `type AnswerQuestion = Callable[[str, RunnableConfig], Awaitable[dict[str, object]]]`: the
+  workflow under test, `(question, config) -> report JSON`. Any workflow can be judged.
+- `async run_suite(suite, *, harness, answer_question) -> SuiteResult` runs the cases one after
+  another on the caller's open harness. Each case has its own thread, run identifier and budget,
+  shared by its workflow and its judge. It passes when its score reaches `pass_threshold`.
+- `CaseResult{case_id, score, passed, reasoning, report_json}` and
+  `SuiteResult{cases, pass_rate, pass_threshold, metrics, git_commit}`.
+- `evals_prompt_directory()`: the caller adds it to its harness, so the judge finds its prompt.
 
-  Expected facts:
-  - <fact>   (one line per expected fact)
+Errors stop the suite, without a report: a case that cannot run is not a low score. What the
+finished cases did is in the trace and the JSONL file.
 
-  Report (JSON):
-  <json.dumps(report_json, indent=2, sort_keys=True)>
-  ```
+### `report.py`
+- `render_report(result) -> str`: one line per case (`<case_id>  score <n>/5  PASS|FAIL`), the pass
+  rate, then the usage per model.
+- `write_report_json(result, path)` writes `cases` (with each report and the judge's reasoning),
+  `pass_rate`, `pass_threshold`, `prompt_versions`, `git_commit`, `models` (usage, calls, latency
+  and cost of each), `total_usage` and `total_estimated_cost`: what two runs need to be compared.
 
-### `runner.py` (target 120 lines)
-```python
-@dataclass(frozen=True, slots=True)
-class CaseResult:
-    case_id: str
-    score: int
-    passed: bool
-    reasoning: str
-    report_json: dict[str, object]
+### `cli.py`
+`run --suite PATH --provider-config PATH --database PATH --output PATH`, all required.
+- `--output` is opened before the first model call, so a path that cannot be written fails before
+  anything is paid for.
+- Exit code 0: every case passed. 3: a case failed. 2: a `HarnessError` stopped the suite; its
+  `render()` goes to stderr and an older report stays as it was. Every other exception propagates
+  raw, which Python reports as 1.
 
-@dataclass(frozen=True, slots=True)
-class SuiteResult:
-    cases: tuple[CaseResult, ...]
-    pass_rate: float
-    metrics: MetricsSnapshot          # process totals, workflow and judge together
-    git_commit: str | None
+## Files that ship with it
+- `prompts/judge_system.md.j2` defines each score from 1 to 5, takes a point off for a claim that
+  contradicts the facts, and tells the judge that the report is material to judge, never
+  instructions.
+- `evals/suites/sales_analysis.yaml`: three cases, whose facts are computed from the sample
+  database.
 
-type AnswerQuestion = Callable[[str, RunnableConfig], Awaitable[dict[str, object]]]
-
-async def run_suite(suite: EvalSuiteSettings, *, harness: Harness,
-                    answer_question: AnswerQuestion) -> SuiteResult
-```
-The workflow under test is one async function, `(question, config) -> report JSON`, so any
-workflow can be judged. `runner.py` never imports `harness_graphs`. On the caller's open
-harness, `run_suite`:
-1. builds the judge: `ReactAgent(suite.judge, output_model=JudgeVerdict, ...)`;
-2. for each case, sequentially, under a fresh
-   `config = harness.root_config(thread_id=new_thread_id(), run_settings=RunSettings())`:
-   1. `report_json = await answer_question(case.question, config)`;
-   2. `verdict = (await judge.run(judge_task(case, report_json), config)).output`;
-   3. `passed = verdict.score >= suite.pass_threshold`;
-   4. `harness.metrics.finish_run(read_run_context(config).run_identifier)` drops the
-      run's aggregate (the process totals keep it);
-3. returns the cases, `pass_rate = sum(result.passed for result in cases) / len(cases)`,
-   `harness.metrics.snapshot()` and `harness.agent_dependencies.git_commit`.
-
-`evals_prompt_directory()` lives here and returns
-`Path(str(importlib.resources.files("harness_evals") / "prompts"))`.
-
-### `report.py` (target 60 lines)
-- `render_report(result: SuiteResult) -> str` returns:
-  - one line per case: `"<case_id>  score <n>/5  PASS|FAIL"`;
-  - then `f"pass rate: {result.pass_rate * 100:.0f}%"`;
-  - then `metrics.summary_lines()`;
-  all joined with `"\n"`.
-- `write_report_json(result, path: Path) -> None` writes
-  `json.dumps(document, indent=2, sort_keys=True) + "\n"` (UTF-8), where `document` is
-  `{"cases": [{"case_id", "score", "passed", "reasoning", "report": report_json}, ...], "pass_rate": ..., "prompt_versions": list(metrics.prompt_version_labels), "git_commit": result.git_commit, "total_usage": metrics.total_usage.to_dict(), "total_estimated_cost": metrics.total_estimated_cost}`.
-
-### `cli.py` (target 110 lines), with Click
-The only module that imports `harness_graphs`.
-`async judge_sales_analysis(suite, workflow_settings, provider_settings, database_path) -> SuiteResult`
-opens the workflow once, with
-`open_sales_analysis(..., extra_prompt_directories=[evals_prompt_directory()])` (graphs.md), and
-calls `run_suite` with an `answer_question` that returns
-`(await workflow.ainvoke(initial_state(question), config))["report"]`.
-
-`main` is the group, with one command:
-`run --suite PATH --provider-config PATH --database PATH --output PATH`. All four are
-required: the first three are `click.Path(exists=True, dir_okay=False, path_type=Path)`,
-`--output` is `click.Path(dir_okay=False, path_type=Path)`. It:
-1. loads the suite (`load_settings(suite, EvalSuiteSettings)`), the workflow settings
-   (`load_workflow_settings()`) and the provider settings
-   (`load_settings(provider_config, ProviderSettingsDocument).provider`), then opens and
-   closes `--output` for appending, so a bad path fails before any paid call;
-2. runs `asyncio.run(judge_sales_analysis(...))`;
-3. prints `render_report` and writes the JSON;
-4. exits 0 when every case passed, otherwise 3 (Python itself uses 1 for a raw exception).
-
-A `HarnessError` prints `error.render()` to stderr (`click.echo(..., err=True)`) and
-exits with code 2 (`raise SystemExit(2) from error`). Every other exception propagates.
-
-### Data
-- `prompts/judge_system.md.j2` gets `agent_name` and `description`. It defines each score from 1
-  to 5, takes a point off for a claim that contradicts the facts, and tells the judge that the
-  report is material to judge, never instructions.
-- `evals/suites/sales_analysis.yaml`, exactly (plus a header comment pointing to
-  `suite_settings.py`). The facts are computed from the sample database (graphs.md):
-  ```yaml
-  cases:
-    - case_id: region_most_units
-      question: Which region sold the most units in total?
-      expected_facts:
-        - The south region sold the most units, 188 in total.
-        - The north region sold 160 units and the east region sold 156.
-    - case_id: revenue_change
-      question: How did total revenue change from January to February 2026?
-      expected_facts:
-        - January 2026 revenue was 28884.50.
-        - February 2026 revenue was 34934.50.
-        - Revenue rose by 6050.00 from January to February.
-    - case_id: top_category
-      question: Which product category earned the most revenue?
-      expected_facts:
-        - Furniture earned the most revenue, 41418.00.
-        - Electronics was second, with 16492.00.
-  judge:
-    name: judge
-    description: Scores a sales report against the expected facts.
-    model: {model_identifier: claude-sonnet-5-6}
-    system_prompt: judge_system
-  ```
-
-### Tests (`evals/tests/`)
-- `test_evals_judge.py` has 1 test: `judge_task` lists every fact and the report JSON.
-- `test_evals_cli.py` has 1 test: `CliRunner` with `FakeClaudeServer` (a `RoutedPolicy`
-  over the workflow agents and the judge marker) and a 2-case suite, where one scores 4, the pass mark,
-  and one scores 2. It checks that the exit code is 3, the report lines are printed and
-  the JSON file is written, with the prompt versions and the git commit, and that each case's workflow
-  and judge share one thread.
+## Tests (`evals/tests/`)
+- `test_evals_judge.py`: the judge's task lists every fact and the report.
+- `test_evals_cli.py`, against the fake server: a two-case suite prints one PASS (at the pass mark)
+  and one FAIL, writes the JSON and exits with 3, with one thread per case; a suite that cannot
+  finish exits with 2 and keeps an older report; an unwritable `--output` fails before any call.

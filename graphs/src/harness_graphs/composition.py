@@ -143,6 +143,7 @@ async def run_sales_analysis(
         config = harness.root_config(thread_id=new_thread_id(), run_settings=run_settings)
         final = await workflow.ainvoke(initial_state(question), config)
 
+        # Through JSON, because the state holds lists where the strict model wants tuples.
         report = Report.model_validate_json(json.dumps(final["report"]), strict=True)
         metrics = harness.metrics.finish_run(read_run_context(config).run_identifier)
 

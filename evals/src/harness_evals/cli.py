@@ -14,7 +14,8 @@ Contract
 before anything is paid for.
 
 Exit codes: 0 when every case passed, 3 when any case failed, 2 when the suite could not
-finish (a ``HarnessError``, printed to stderr with ``error.render()``). Every other
+finish (a ``HarnessError``, printed to stderr with ``error.render()``); no report is written
+then, and an older file at ``--output`` stays as it was. Every other
 exception, such as a wrong config file, propagates raw, which Python reports as 1.
 """
 

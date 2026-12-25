@@ -9,7 +9,11 @@ question about a small sales database:
 | analyse | `SupervisorAgent` over a `ReactAgent` subagent with the `sqlite_query` tool and a skill |
 | report | `GatedReactAgent`: one verifier call reviews the report before it is accepted |
 
+Give your provider's credentials first: a profile (`ant auth login`, or an AWS profile), or
+`ANTHROPIC_API_KEY` (or the AWS variables) in your shell.
+
 ```
+uv sync --locked
 uv run harness-graphs create-sample-database sales.sqlite
 uv run harness-graphs run "Which region sold the most units?" --provider-config graphs/configs/providers/anthropic.yaml --database sales.sqlite
 ```
