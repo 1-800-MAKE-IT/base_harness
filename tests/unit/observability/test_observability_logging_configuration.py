@@ -16,6 +16,7 @@ The tests use the real handlers on the real root logger; the console is read wit
 import contextlib
 import logging
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -49,8 +50,7 @@ def test_console_and_file_formats_apply_until_the_block_ends(
             trace_logger.info(outcome, extra={TRACE_OUTCOME_ATTRIBUTE: outcome})
         logging.getLogger("application").info("Not a trace line.")
         assert QUIET_LOGGER.level == logging.WARNING
-        file_handler = logging.getLogger().handlers[-1]
-        assert isinstance(file_handler, logging.FileHandler)
+        file_handler = cast(logging.FileHandler, logging.getLogger().handlers[-1])
         raise RuntimeError("The run broke")
 
     assert logging_state() == state_before
